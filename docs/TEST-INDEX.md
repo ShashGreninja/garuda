@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 411 | 164 | — | — | 77 | 12 | 575 |
+| python | 411 | 165 | — | — | 77 | 12 | 576 |
 | rust | 509 | 24 | 2 | — | 92 | 7 | 535 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 53 | — | — | — | 4 | — | 53 |
-| **all** | 1057 | 188 | 2 | — | 182 | 19 | 1247 |
+| js | 55 | — | — | — | 5 | — | 55 |
+| **all** | 1059 | 189 | 2 | — | 183 | 19 | 1250 |
 
 ## Blocks × tiers
 
@@ -29,7 +29,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-ORCH](#pl-orch) | 10 | 37 | 2 | — | 12 | — |
 | [PL-READ](#pl-read) | 79 | 23 | — | — | 10 | — |
 | [PL-SERVE](#pl-serve) | 1 | 50 | 2 | — | 4 | — |
-| [PL-DEV](#pl-dev) | 10 | 3 | — | — | 3 | — |
+| [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 12 | 2 | — | — | 4 | — |
 | [PE-INPUT](#pe-input) | 25 | — | — | — | — | — |
@@ -45,7 +45,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-WALLET](#fe-wallet) | 171 | — | 2 | — | 21 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 8 | 3 | 2 | — | 4 | — |
 | [FE-BRIDGE](#fe-bridge) | 32 | 3 | — | — | 9 | — |
-| [FE-EXT](#fe-ext) | 53 | — | — | — | 4 | — |
+| [FE-EXT](#fe-ext) | 55 | — | — | — | 5 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 2 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
@@ -576,6 +576,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
+| test_companion_node_serves_the_pinned_chain_and_preserves_balances | `pipeline/tests/devtools/test_companion_anvil.py:51` | integration |  | anvil |  |
 | test_every_hook_target_exists | `pipeline/tests/devtools/test_flowtrace.py:31` | unit |  |  |  |
 | test_a_turn_is_logged_stage_by_stage | `pipeline/tests/devtools/test_flowtrace.py:41` | integration |  |  |  |
 | test_flowtrace_off_in_setgid_mode | `pipeline/tests/devtools/test_flowtrace.py:56` | unit |  |  |  |
@@ -1333,20 +1334,22 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | nice turns field names into labels | `extension/tests/cards.test.js:86` | unit |  | node |  |
 | a payment result says Sent only when every payment was sent | `extension/tests/cards.test.js:93` | unit |  | node |  |
 | errorCard is a refusal and shows the code | `extension/tests/cards.test.js:101` | unit |  | node |  |
-| refused local Anvil connections explain how to recover | `extension/tests/cards.test.js:110` | unit |  | node |  |
-| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:118` | unit | D184 | node |  |
-| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:140` | unit |  | node |  |
-| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:150` | unit |  | node |  |
-| a prompt that looks like it holds a secret is never kept in the history | `extension/tests/cards.test.js:158` | unit | pipeline D123 | node |  |
-| the caps card shows each wallet's own limit beside the payees' caps | `extension/tests/cards.test.js:173` | unit | D205 | node |  |
+| refused local Anvil connections explain how to recover | `extension/tests/cards.test.js:111` | unit | D202 | node |  |
+| refused rates show a highlighted warning and all pool quotes | `extension/tests/cards.test.js:119` | unit | D184 | node |  |
+| insightCard shows wei and gwei columns in ETH | `extension/tests/cards.test.js:141` | unit |  | node |  |
+| meter clamps to 0..100 and warns past 85% | `extension/tests/cards.test.js:151` | unit |  | node |  |
+| a prompt that looks like it holds a secret is never kept in the history | `extension/tests/cards.test.js:159` | unit | pipeline D123 | node |  |
+| the caps card shows each wallet's own limit beside the payees' caps | `extension/tests/cards.test.js:174` | unit | D205 | node |  |
 | payment defaults show saved values and submit fixed actions | `extension/tests/menu.test.js:6` | unit |  | node |  |
-| settings show model preferences, document filtering and onboarding | `extension/tests/menu.test.js:48` | unit |  | node |  |
-| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:77` | unit |  | node |  |
-| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:106` | unit |  | node |  |
-| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:115` | unit |  | node |  |
-| onboarding resumes on the review step and preserves an existing composer draft | `extension/tests/menu.test.js:156` | unit |  | node |  |
-| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:181` | unit |  | node |  |
-| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:190` | unit |  | node |  |
+| settings show model preferences, filtering and onboarding | `extension/tests/menu.test.js:48` | unit |  | node |  |
+| Filtering saves wire values and restores the previous level after a storage error | `extension/tests/menu.test.js:67` | unit |  | node |  |
+| the privacy slider exposes zkAPI controls only in applied Maximum mode | `extension/tests/menu.test.js:96` | unit |  | node |  |
+| a connected older engine gets a companion update message in Privacy | `extension/tests/menu.test.js:138` | unit |  | node |  |
+| payments discard late reads on switch and wallet shortcut uses the existing read | `extension/tests/menu.test.js:147` | unit |  | node |  |
+| onboarding resumes legacy review and Privacy while preserving a composer draft | `extension/tests/menu.test.js:188` | unit |  | node |  |
+| onboarding model edits require a save or discard before continuing | `extension/tests/menu.test.js:220` | unit |  | node |  |
+| Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:250` | unit |  | node |  |
+| the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:259` | unit |  | node |  |
 
 ### FE-AGENT
 
@@ -1554,15 +1557,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D169 | startup_rejects_a_client_that_disappears_after_initial_readiness (`policy-engine/bridge/src/zk.rs:596`) |
 | D182 | fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor (`policy-engine/bridge/src/camel.rs:1014`)<br>fresh_model_config_uses_remote_planner_and_local_extractor (`policy-engine/wallet/src/models.rs:168`) |
 | D183 | a_skewed_usdt_tier_refuses_the_quote (`policy-engine/engine/src/rates.rs:619`)<br>consistent_usdt_pools_quote_both_directions (`policy-engine/engine/src/rates.rs:645`) |
-| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:118`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:9285`) |
+| D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:119`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:9285`) |
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1313`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:4122`) |
 | D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`) |
 | D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:117`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1947`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
-| D202 | a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
+| D202 | refused local Anvil connections explain how to recover (`extension/tests/cards.test.js:111`)<br>a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
 | D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1125`) |
 | D204 | a_denial_names_the_rules_that_made_it (`policy-engine/engine/src/policy.rs:338`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`)<br>only_eth_usdc_and_usdt (`policy-engine/verify/tests/proofs.rs:89`)<br>never_looser_than_the_policy_before_d204 (`policy-engine/verify/tests/proofs.rs:147`) |
-| D205 | the caps card shows each wallet's own limit beside the payees' caps (`extension/tests/cards.test.js:173`)<br>test_a_wallet_limit_is_released_with_its_amounts_grounded (`pipeline/tests/gate/test_release.py:634`)<br>a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password (`policy-engine/engine/src/config.rs:405`)<br>a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset (`policy-engine/engine/src/daemon/pay.rs:1321`)<br>a_wallet_limit_counts_every_payee_and_the_password_overrides_it (`policy-engine/engine/src/policy.rs:365`)<br>a_wallets_week_counts_its_own_payments_and_those_from_before_d205 (`policy-engine/engine/src/store.rs:727`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`) |
+| D205 | the caps card shows each wallet's own limit beside the payees' caps (`extension/tests/cards.test.js:174`)<br>test_a_wallet_limit_is_released_with_its_amounts_grounded (`pipeline/tests/gate/test_release.py:634`)<br>a_wallet_limit_is_set_in_every_asset_and_loosening_it_takes_the_password (`policy-engine/engine/src/config.rs:405`)<br>a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset (`policy-engine/engine/src/daemon/pay.rs:1321`)<br>a_wallet_limit_counts_every_payee_and_the_password_overrides_it (`policy-engine/engine/src/policy.rs:365`)<br>a_wallets_week_counts_its_own_payments_and_those_from_before_d205 (`policy-engine/engine/src/store.rs:727`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`) |
 | D206 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>the_rule_for_unsaved_payees (`policy-engine/engine/src/policy.rs:408`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`)<br>payment_card_preserves_payee_policy_settings (`policy-engine/wallet/src/prefs.rs:1389`) |
 | D207 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>a_new_payee_inside_the_cool_off_needs_the_password (`policy-engine/engine/src/policy.rs:432`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`)<br>payment_card_preserves_payee_policy_settings (`policy-engine/wallet/src/prefs.rs:1389`) |
 | D208 | no_request_makes_any_rule_error (`policy-engine/verify/tests/proofs.rs:39`) |
@@ -1597,7 +1600,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D119 | test_a_token_or_dollars_in_an_earlier_message_dont_stop_an_eth_payment (`pipeline/tests/gate/test_release.py:415`)<br>test_an_amount_typed_only_as_a_token_or_dollars_is_never_paid_in_eth (`pipeline/tests/gate/test_release.py:425`)<br>test_a_token_named_in_this_message_must_still_be_paid_as_that_token (`pipeline/tests/gate/test_release.py:434`)<br>test_the_same_number_typed_bare_too_is_grounded_for_eth (`pipeline/tests/gate/test_release.py:444`)<br>test_a_recurring_payment_typed_in_a_token_is_not_set_up_in_eth (`pipeline/tests/gate/test_release.py:451`) |
 | pipeline D121 | test_stablecoin_chat_cannot_claim_unsupported_features (`pipeline/tests/flows/test_turns.py:48`)<br>test_payment_support_comes_from_the_engines_assets (`pipeline/tests/test_planner_prompt.py:20`) |
 | pipeline D122 | test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth (`pipeline/tests/gate/test_release.py:548`)<br>test_units_still_ground_what_they_mean (`pipeline/tests/gate/test_release.py:557`)<br>test_a_cap_typed_in_eth_is_confirmed_for_the_token_caps_not_refused (`pipeline/tests/gate/test_release.py:567`)<br>test_a_payee_the_user_negated_is_asked_about (`pipeline/tests/gate/test_release.py:579`)<br>test_a_payee_named_without_a_negation_is_not_asked_about (`pipeline/tests/gate/test_release.py:591`) |
-| pipeline D123 | a prompt that looks like it holds a secret is never kept in the history (`extension/tests/cards.test.js:158`)<br>test_a_mandate_number_typed_as_a_reference_is_grounded (`pipeline/tests/gate/test_release.py:600`)<br>test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate (`pipeline/tests/gate/test_release.py:607`)<br>test_a_request_number_needs_a_reference_or_a_label (`pipeline/tests/gate/test_release.py:615`)<br>test_typed_values_are_whole_words (`pipeline/tests/gate/test_release.py:624`) |
+| pipeline D123 | a prompt that looks like it holds a secret is never kept in the history (`extension/tests/cards.test.js:159`)<br>test_a_mandate_number_typed_as_a_reference_is_grounded (`pipeline/tests/gate/test_release.py:600`)<br>test_a_number_that_isnt_a_reference_doesnt_ground_a_mandate (`pipeline/tests/gate/test_release.py:607`)<br>test_a_request_number_needs_a_reference_or_a_label (`pipeline/tests/gate/test_release.py:615`)<br>test_typed_values_are_whole_words (`pipeline/tests/gate/test_release.py:624`) |
 | pipeline D124 | test_flowtrace_masks_a_bare_key_and_cuts_urls_to_their_host (`pipeline/tests/core/test_log_redaction.py:18`)<br>test_flowtrace_redacts_key_shaped_values_under_any_name (`pipeline/tests/core/test_log_redaction.py:28`)<br>test_scrub_urls (`pipeline/tests/core/test_log_redaction.py:33`)<br>test_a_logged_traceback_is_redacted_too (`pipeline/tests/core/test_log_redaction.py:53`)<br>test_stderr_writes_are_redacted_and_trace_lines_pass (`pipeline/tests/core/test_log_redaction.py:65`)<br>test_setup_guards_stderr_once (`pipeline/tests/core/test_log_redaction.py:78`) |
 | pipeline D125 | test_the_sandbox_is_asked_for_first (`pipeline/tests/web/test_browser_launch.py:26`)<br>test_without_a_usable_sandbox_it_falls_back_and_says_so (`pipeline/tests/web/test_browser_launch.py:32`)<br>test_a_missing_browser_is_not_retried (`pipeline/tests/web/test_browser_launch.py:39`) |
 | pipeline D127 | test_maximum_leaves_a_local_role_on_ollama (`pipeline/tests/core/test_zkapi_routing.py:169`) |

@@ -296,10 +296,10 @@ a.link:hover { background-size: 100% 1px; }
 .menu-body { flex: 1; overflow-y: auto; padding: 4px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
 .payment-tabs { flex: none; }
 .payment-content { display: flex; flex-direction: column; gap: 12px; }
-.privacy-slider { display: block; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.privacy-labels { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 13px; }
-.privacy-slider ~ [role="status"] { margin-top: 10px; }
-.privacy-slider ~ [role="status"] .btn { margin-inline-start: 6px; }
+.level-slider { display: block; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.level-labels { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 13px; }
+.privacy-descriptions { display: grid; gap: 6px; }
+.privacy-descriptions .note { margin: 0; }
 .privacy-zk { display: contents; }
 .menu-section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .menu-section > summary { cursor: pointer; padding: 10px 13px; font-weight: 600; }

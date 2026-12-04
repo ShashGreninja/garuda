@@ -45,12 +45,8 @@ function menuContext(globals = {}) {
     });
 }
 
-test("settings show model preferences, document filtering and onboarding", async () => {
-    const saved = [];
-    const c = menuContext({
-        extensionPrefs: { safety: "medium" },
-        chrome: { storage: { local: { set: async ({ extension_prefs }) => saved.push({ ...extension_prefs }) } } },
-    });
+test("settings show model preferences, filtering and onboarding", () => {
+    const c = menuContext();
     const tabs = c.document.getElementById("tabs");
     const body = c.document.getElementById("menuBody");
     const gear = c.document.getElementById("settingsBtn");
@@ -59,19 +55,42 @@ test("settings show model preferences, document filtering and onboarding", async
     assert.equal(gear.getAttribute("aria-expanded"), "true");
     assert.equal(find(tabs, "button", "Settings").getAttribute("aria-selected"), "true");
     assert.equal(body.firstChild.className, "setup-models");
+    assert.ok(find(body, "legend", "Filtering"));
+    assert.ok(find(body, "summary", "Wallet security"));
     assert.ok(find(body, "div", "Local fallback"));
     assert.ok(find(body, "summary", "Onboarding"));
     assert.ok(find(body, "button", "Run setup again"));
     assert.equal(find(body, "summary", "Wallet and network"), undefined);
-    const filtering = body.all().find(e => e.tagName === "LABEL" && e.textContent.startsWith("Document filtering"));
-    const select = filtering.children[0];
-    assert.deepEqual(select.children.map(e => [e.value, e.textContent]), [
-        ["easy", "Regular"], ["medium", "Enhanced"], ["hard", "Maximum"],
-    ]);
-    assert.equal(select.value, "medium");
-    select.value = "hard";
-    await select.onchange();
-    assert.deepEqual(saved, [{ safety: "hard" }]);
+    assert.equal(body.all().find(e => e.type === "range").getAttribute("aria-valuetext"), "Enhanced (default)");
+});
+
+test("Filtering saves wire values and restores the previous level after a storage error", async () => {
+    const saves = [];
+    let fail = false;
+    const c = menuContext({
+        chrome: { storage: { local: { set: async ({ extension_prefs }) => {
+            if (fail) throw Error("storage unavailable");
+            saves.push(extension_prefs.safety);
+        } } } },
+    });
+    c.get('extensionPrefs.safety = "easy"');
+    c.get("openOverlay")("Settings");
+    const body = c.document.getElementById("menuBody");
+    const slider = body.all().find(e => e.type === "range");
+    assert.equal(slider.getAttribute("aria-valuetext"), "Regular");
+    slider.value = "2";
+    slider.oninput();
+    assert.match(body.textContent, /one line is flagged/);
+    assert.deepEqual(saves, []);
+    await slider.onchange();
+    assert.deepEqual(saves, ["hard"]);
+    fail = true;
+    slider.value = "1";
+    slider.oninput();
+    await slider.onchange();
+    assert.equal(c.get("filteringLevel()"), "hard");
+    assert.equal(slider.getAttribute("aria-valuetext"), "Maximum");
+    assert.match(body.textContent, /Could not save Filtering/);
 });
 
 test("the privacy slider exposes zkAPI controls only in applied Maximum mode", () => {
@@ -86,14 +105,27 @@ test("the privacy slider exposes zkAPI controls only in applied Maximum mode", (
     assert.equal(tabs.children[0].tabIndex, 0);
     const slider = body.all().find(e => e.type === "range");
     assert.equal(slider.getAttribute("aria-valuetext"), "Regular");
+    assert.match(body.textContent, /direct connections/);
+    assert.match(body.textContent, /configured zkAPI client/);
     find(body, "button", "Apply Regular").onclick();
     assert.equal(requests.at(-1).mode, "regular");
     slider.value = "1";
     slider.onchange();
+    assert.equal(requests.at(-1).mode, "regular");
+    find(body, "button", "Apply Enhanced").onclick();
     assert.equal(requests.at(-1).mode, "enhanced");
+    assert.equal(requests.filter(r => r.mode === "enhanced").length, 1);
+    state.privacy = { target: "enhanced", changing: true, blocked: true };
+    c.get("refreshPrivacyPanel")();
+    assert.equal(slider.disabled, true);
+    assert.match(body.textContent, /Check the approval window/);
+    state.privacy = { error: "The privacy change was declined." };
+    c.get("refreshPrivacyPanel")();
+    assert.equal(slider.getAttribute("aria-valuetext"), "Enhanced");
+    assert.match(body.textContent, /was declined/);
     state.privacy = { mode: "enhanced", chain: true, model: true };
     c.get("refreshPrivacyPanel")();
-    assert.ok(body.textContent.includes("Tor is used"));
+    assert.match(body.textContent, /Enhanced is active/);
     assert.equal(find(body, "summary", "zkAPI funding"), undefined);
     state.privacy.mode = "maximum";
     c.get("refreshPrivacyPanel")();
@@ -107,9 +139,9 @@ test("a connected older engine gets a companion update message in Privacy", () =
     const c = menuContext({ state: { ready: { network: "sepolia" } } });
     c.get("openOverlay")("Privacy");
     const body = c.document.getElementById("menuBody");
-    assert.equal(body.all().find(e => e.type === "range").disabled, true);
+    assert.equal(body.all().find(e => e.type === "range").disabled, false);
     assert.match(body.textContent, /Wallet connected\. Update the wallet companion/);
-    assert.equal(find(body, "button", "Apply Regular").hidden, true);
+    assert.equal(find(body, "button", "Apply Regular").disabled, true);
 });
 
 test("payments discard late reads on switch and wallet shortcut uses the existing read", async () => {
@@ -153,7 +185,7 @@ test("payments discard late reads on switch and wallet shortcut uses the existin
     assert.equal(body.textContent, "");
 });
 
-test("onboarding resumes on the review step and preserves an existing composer draft", async () => {
+test("onboarding resumes legacy review and Privacy while preserving a composer draft", async () => {
     const filled = [];
     const c = menuContext({
         state: { conn: "up", ready: { network: "anvil" } },
@@ -163,19 +195,56 @@ test("onboarding resumes on the review step and preserves an existing composer d
         chrome: { storage: { local: { set: async () => {} } } },
     });
     c.get('extensionPrefs.setup = 2; showSetup()');
-    assert.ok(find(c.document.body, "h2", "Models and privacy"));
-    find(c.document.body, "button", "Configure models").onclick();
-    assert.equal(c.get("setupBox.hidden"), true);
-    c.get("closeOverlay")();
-    assert.equal(c.get("setupBox.hidden"), false);
+    assert.ok(find(c.document.body, "h2", "Models and filtering"));
+    assert.ok(find(c.document.body, "legend", "Filtering"));
+    assert.equal(c.document.body.all().find(e => e.type === "range").getAttribute("aria-valuetext"), "Enhanced (default)");
+    await find(c.document.body, "button", "Continue").onclick();
+    assert.equal(c.get("extensionPrefs.setup"), "privacy");
+    assert.ok(find(c.document.body, "h2", "Privacy"));
+    await find(c.document.body, "button", "Back").onclick();
+    assert.ok(find(c.document.body, "h2", "Models and filtering"));
+    c.get('extensionPrefs.setup = "privacy"; showSetup()');
     c.document.getElementById("ask").value = "My draft";
-    await find(c.document.body, "button", "Start chatting").onclick();
+    const slider = c.document.body.all().find(e => e.type === "range");
+    slider.value = "2";
+    slider.oninput();
+    await find(c.document.body, "button", "Keep current routing").onclick();
     assert.deepEqual(filled, []);
     assert.equal(c.get("extensionPrefs.setup"), "done");
-    c.get('extensionPrefs.setup = "review"; showSetup()');
+    c.get('extensionPrefs.setup = "privacy"; showSetup()');
     c.document.getElementById("ask").value = "";
     await find(c.document.body, "button", "Start chatting").onclick();
     assert.deepEqual(filled, ["Show my balance"]);
+});
+
+test("onboarding model edits require a save or discard before continuing", async () => {
+    const requests = [];
+    const c = menuContext({ link: { postMessage: message => requests.push(message) } });
+    c.get('extensionPrefs.setup = "review"; showSetup()');
+    const body = c.document.body;
+    body.all().find(e => e.className === "setup-models").isConnected = true;
+    c.get("onModelSettings")({ tag: requests[0].id, ok: true,
+        settings: { planner: { provider: "ollama", model: "old" }, extractor: null } });
+    await new Promise(resolve => setImmediate(resolve));
+    const planner = find(body, "legend", "Planner").parentNode;
+    const next = find(body, "button", "Continue");
+    const model = planner.all().find(e => e.tagName === "INPUT" && e.type === "text");
+    model.value = "new";
+    model.oninput();
+    assert.equal(next.disabled, true);
+    c.get("refreshSetup")();
+    assert.equal(model.value, "new");
+    find(planner, "button", "Discard Planner edits").onclick();
+    assert.equal(model.value, "old");
+    assert.equal(next.disabled, false);
+    model.value = "new";
+    model.oninput();
+    const saving = find(planner, "button", "Save Planner").onclick();
+    assert.equal(requests.at(-1).model, "new");
+    assert.equal(next.disabled, true);
+    c.get("onModelSettings")({ tag: requests.at(-1).id, ok: true });
+    await saving;
+    assert.equal(next.disabled, false);
 });
 
 test("Analytics keeps history separate from inspection and export", async () => {
