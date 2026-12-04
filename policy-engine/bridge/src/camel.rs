@@ -992,6 +992,8 @@ mod model_settings_tests {
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "Ollama is unavailable");
+    }
+
     // regression: pipeline D132
     #[test]
     fn a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine() {
