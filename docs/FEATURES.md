@@ -151,7 +151,7 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Slash commands | Live | `wallet/src/pipeline.rs` | Only text that starts with `/`, and only the forms `/help` lists (D138); plain words always go to the pipeline (D137) |
+| Slash commands | Live | `wallet/src/pipeline.rs` | `/help` and autocomplete share the command list. `/balance` reads wallet balances directly. Invalid deposit amounts and history, export, and activity filters produce usage guidance (D138, D224). Plain prompts go to the pipeline (D137). |
 | Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The front end (the wallet, or `wallet-host` for the extension) reads a balance, cap left or SQL value; the model never sees it |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D81) | Sandboxed by Landlock (D110); no CLI of its own |

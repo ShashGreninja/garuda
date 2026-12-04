@@ -2,7 +2,7 @@
 
     .venv/bin/python -I -m pipeline.serve
 
-The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `safety`, `ping` or
+The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `detach`, `clear`, `safety`, `ping` or
 `config` at a time (`agent`: a script an external agent wrote, with the user's words, D75). A turn's released requests go back as one `reply`; the wallet runs them on the
 engine, so the pipeline never holds `engine.sock`, an engine prompt or a password. Engine
 reads go out as `query` lines (engine/client.py `RelayEngine`); the user is asked through
@@ -103,6 +103,8 @@ FIELDS = {
     "turn": ({"id", "segments"}, {"hint", "trace"}),
     "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
     "attach": ({"id", "path"}, {"name", "private"}),
+    "detach": ({"id"}, set()),
+    "clear": ({"id"}, set()),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
     "answer": ({"re", "value"}, set()),
@@ -379,6 +381,15 @@ class Server:
         handle = self.session.attach(path, msg.get("name") or None, private=private)
         band = self.session.documents[handle].get("band") or "proceed"
         self.send({"type": "attached", "re": rid, "handle": handle, "band": band})
+
+    def on_detach(self, rid: str, msg: dict) -> None:
+        self.session.remove_documents()
+        self.send({"type": "ok", "re": rid})
+
+    def on_clear(self, rid: str, msg: dict) -> None:
+        self.session.clear_conversation()
+        self.graph = build(self.session)
+        self.send({"type": "ok", "re": rid})
 
     def on_safety(self, rid: str, msg: dict) -> None:
         self.session.set_level(msg["level"])
