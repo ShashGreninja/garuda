@@ -1,0 +1,24 @@
+[Unit]
+Description=AI Wallet local Anvil test network
+Before=policy-engine.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=ef-wallet-anvil
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ef-wallet-anvil
+Environment=HOME=/var/lib/ef-wallet-anvil
+ExecStart=/usr/local/lib/ef-wallet/anvil --host 127.0.0.1 --port 8545 --chain-id 31337 --accounts 0 --no-cors --quiet --state /var/lib/ef-wallet-anvil/chain.json --state-interval 60
+ExecStartPost=/bin/bash -c 'until test "$$(/usr/bin/timeout 1 /usr/local/bin/cast chain-id --rpc-url http://127.0.0.1:8545 2>/dev/null)" = 31337; do sleep 0.2; done'
+TimeoutStartSec=10s
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

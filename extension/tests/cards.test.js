@@ -107,11 +107,12 @@ test("errorCard is a refusal and shows the code", () => {
     assert.match(e.card.textContent, /policy_denied$/);
 });
 
+// regression: policy engine D202
 test("refused local Anvil connections explain how to recover", () => {
     const c = ui();
     const local = "checking the RPC's chain id: HTTP request to http://127.0.0.1:8545/ failed: Connection refused";
-    assert.match(c.errorCard({ code: "bad_rpc", message: local }).card.textContent, /local RPC on port 8545 is offline.*Start Anvil/);
-    assert.doesNotMatch(c.codeWords({ code: "bad_rpc", message: local.replace("127.0.0.1", "rpc.example") }), /Start Anvil/);
+    assert.match(c.errorCard({ code: "bad_rpc", message: local }).card.textContent, /local Anvil network is unavailable.*update or reinstall the wallet companion/);
+    assert.doesNotMatch(c.codeWords({ code: "bad_rpc", message: local.replace("127.0.0.1", "rpc.example") }), /reinstall the wallet companion/);
 });
 
 // regression: policy engine D184

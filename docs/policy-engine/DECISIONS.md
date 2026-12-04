@@ -1365,3 +1365,7 @@ Regular, Enhanced, and Maximum replace the separate Tor and inference controls. 
 ### D200. Shorten setup and place approvals beside the side panel (`extension`) (2026-12-04)
 
 Setup groups wallet and network before reviewing models and privacy. The existing Settings and Privacy panels handle changes and return to setup when closed. Payment defaults uses the same tab strip as Recurring, Payees, and Requests. Approval opens at 420 by 640 pixels where the display allows it. The popup sits on the browser-content side of the panel and scrolls long cards.
+
+### D202. Ship Anvil with the Ubuntu extension companion (`extension`) (2026-12-04)
+
+The companion bundles Foundry 1.9.0 and starts a persistent Anvil node through systemd. The node listens only at the pinned loopback URL and starts without unlocked accounts. Keeping its lifecycle in the installer lets the existing network picker and engine chain-ID checks work without adding any browser or pipeline controls for launching processes. Anvil startup failure does not prevent the companion from starting the engine for public testnets.
