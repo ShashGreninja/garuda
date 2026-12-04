@@ -6,10 +6,12 @@ Called **once per user message** (`Planner.plan`). It decides between:
 
 | `kind` | When | What happens |
 |---|---|---|
-| `chat` | Greetings, questions about the assistant, explanations, a refusal (mainnet, web pages, other chains), or something essential missing (it asks one question) | `reply` is shown as `assistant> ...`; nothing else runs |
+| `chat` | Greetings, wallet capabilities, troubleshooting a specific wallet task or outcome, wallet limits, clarification, or redirecting an unrelated request | `reply` is shown as `assistant> ...`; nothing else runs |
 | `program` | The request maps to catalog intents and tools | `script` + `schemas` go to the interpreter; `reply` is a one-line summary kept in memory |
 
 It never sees what the program produces, and it is not called again for that message. A follow-up question from the user is a new message and a new call.
+
+The system prompt redirects unrelated requests to the testnet wallet, including off-topic follow-ups and creative tasks such as designing a logo for the wallet. When a message includes a separable wallet action, the planner handles the wallet action under the normal rules (D135). A request to only show or summarize a source still asks what wallet action to take with it.
 
 ## Output
 
@@ -28,7 +30,7 @@ JSON Schema `schemas/pllm/output.llm.json`, then the pydantic model `PllmOutput`
 
 ## What it sees
 
-The system prompt is `pllm/prompts/system.txt` + `catalog.spec.render()` + `PlannerContext.block()`:
+The system prompt starts with the rules and examples in `pllm/prompts/system.txt`, followed by `catalog.spec.render()`, `PlannerContext.block()`, and the final scope check from the prompt file.
 
 | Part | Source | Notes |
 |---|---|---|

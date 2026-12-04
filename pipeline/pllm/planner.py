@@ -30,7 +30,10 @@ from ..core.errors import PipelineError
 from ..core.paths import PIPELINE_DIR
 from ..core.security.vault import CloudMasker
 
-SYSTEM = (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+SYSTEM, _, FINAL_SCOPE_CHECK = (
+    (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+    .partition("\n\nFINAL SCOPE CHECK\n")
+)
 OUTPUT_SCHEMA = "pllm/output.llm.json"
 
 
@@ -135,7 +138,7 @@ class Planner:
         self.schema = schemas.load(OUTPUT_SCHEMA)
 
     def system_prompt(self, ctx: PlannerContext) -> str:
-        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
+        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}\n\nFINAL SCOPE CHECK\n{FINAL_SCOPE_CHECK}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
         import ast

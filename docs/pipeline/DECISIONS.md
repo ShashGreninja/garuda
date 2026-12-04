@@ -807,3 +807,9 @@ Supersedes D108's repository names and its "different accounts, so one token may
 ### D134. Clear conversation memory and detach files in the pipeline (`MVP-tux-commands`) (2026-12-04)
 
 The terminal wallet sends the `clear` and `detach` messages defined in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md). Clearing the chat starts a fresh graph and clears earlier grounding text, masked addresses, result notes, and inline sources. Explicit attachments survive. Detaching removes the attached files’ handles from the pipeline, and subsequent attachments get fresh handles so a reference to an earlier file cannot select a newer file.
+
+### D135. Planner chat is limited to wallet help (`MVP-PromptGoodizer`) (2026-12-04)
+
+- **Why:** The planner treated requests needing no wallet data or action as general chat, so it gave programming lessons and told stories.
+- **Choice:** The system prompt allows greetings, wallet capabilities, help with a specific wallet task or outcome, wallet limits, and clarification. It gives unrelated requests and follow-ups a short redirect. Creative tasks receive the redirect regardless of medium or whether they mention the wallet. For mixed requests, it handles the separable wallet part under the normal wallet rules. This is prompt behavior with the existing chat and program output formats.
+- **Tests:** The prompt regression checks the examples. Live model cases check the redirect across turns, wallet help and clarification, and a balance check mixed with a story request.
