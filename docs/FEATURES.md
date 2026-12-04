@@ -27,6 +27,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Pay one payee | Live | `pay` intent; `engine/src/daemon/pay.rs` | Card, keystore password, signed in the daemon (D74) |
 | Simulation before signing | Live | `engine/src/daemon/simulate.rs`; policy engine D223 | A payment's exact transactions run on the network's own node (`eth_simulateV1`) before the card and again after the password. The card shows what would move; anything the request didn't ask for (another recipient, another amount, an approval) is refused by the Cedar rule `simulation-mismatch`, which no password overrides. `pay` only for now (ISSUES I58); a node that can't simulate is named on the card |
 | Pay several payees in one request | Live | `pay` with lists of up to 100; `daemon/batch.rs` | Batching modes A, B, B.1, B.2 through the payer's BatchPayer (D81), in the saved mode, one chunk per run (no chunk splitting, I38) |
+| Repeat a wallet payment from history | Live | “Repeat my last payment” or “repeat payment #2” for the second most recent | Shows every recipient, amount, asset, and prior status for confirmation. The new payment still goes through the normal approval. |
 | Per-payee caps, weekly caps, policy-password override | Live | `caps.rs`, `policy.rs`, Cedar | Weekly caps are per chain ID. The password is 4+ characters, hashed with a pepper (D104) |
 | Attachments (invoices) | Live | `submit.attachments` | Stored by content after approval (D79) |
 | Stuck payment watchdog, speed up, cancel | Live | `daemon/watch.rs`; typed commands | D83 |

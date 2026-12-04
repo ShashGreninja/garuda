@@ -2675,9 +2675,15 @@ impl App {
             Ok(q @ (Query::Context | Query::Schema | Query::Recent { results: false, .. })) => {
                 Ok(q)
             }
-            Ok(_) => Err(
-                "the wallet relays only context, schema and recent (without results)".to_string(),
-            ),
+            Ok(Query::Sql { sql })
+                if self
+                    .ready
+                    .as_ref()
+                    .is_some_and(|r| engine_proto::sql::is_payment_history(&sql, r.chain_id)) =>
+            {
+                Ok(Query::Sql { sql })
+            }
+            Ok(_) => Err("the wallet refuses that pipeline read".to_string()),
             Err(e) => Err(format!("not a query: {e}")),
         };
         match allowed {

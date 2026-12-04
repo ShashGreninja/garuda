@@ -1512,3 +1512,7 @@ Setup puts the model forms and Filtering on the second screen and Privacy on the
 - **Validation:** the wallet checks each funding and withdrawal argument before sending an intent. The documented bare `/withdraw` still selects all and requires approval. Invalid or ambiguous history, export and activity filters return usage guidance. The export grammar keeps format words separate from filter values.
 - **Display:** payment requests use the daemon's amount and asset, with the legacy ETH amount as a fallback. Bare `/panel` toggles the side panel. Debug changes only for the documented forms. Command hints include the leading slash.
 - **Session controls:** `/clear` clears the visible chat and the pipeline's conversation memory, as specified in pipeline D134. `/detach` and Ctrl+D remove attachment handles from the wallet and the pipeline. Engine records remain available. Both operations use the local messages in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md) and pipeline D134.
+
+### D225. Relay the fixed history SELECT for payment replay (`MVP-PenultimateFixes`) (2026-12-04)
+
+The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.

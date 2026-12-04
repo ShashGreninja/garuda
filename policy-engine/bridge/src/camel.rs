@@ -560,7 +560,12 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             s.camel.confirm = Some((prompt, id));
         }
         FromPipe::Query { id, mut query } => {
-            if !s.turn || s.camel.query.is_some() || !allowed_query(&query) {
+            let active_chain = s
+                .camel
+                .ready
+                .as_ref()
+                .and_then(|ready| ready["chain_id"].as_u64());
+            if !s.turn || s.camel.query.is_some() || !allowed_query(&query, active_chain) {
                 return send(
                     s,
                     json!({"type":"done","re":id,"ok":false,"code":"refused","message":"That grounding query is unavailable."}),
