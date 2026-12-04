@@ -13,7 +13,8 @@ from pipeline.injection.classifier import ClassifierFailed
 pytestmark = pytest.mark.unit
 
 CAL = {"T_chunk": 1.0, "T_line": 1.0, "line_threshold": 0.7, "chunk_threshold": 0.9, "m_cutoff": 0.5,
-       "T_change": 1.0, "change_line_threshold": 0.8}
+       "T_change": 1.0, "change_line_threshold": 0.8,
+       "level_line_threshold": {"easy": 0.9999, "medium": 0.7, "hard": 0.3}}
 TWO = ("inj_chunk_logits", "inj_token_line_logits", "chg_chunk_logits", "chg_token_line_logits")
 
 
@@ -24,7 +25,8 @@ class _Out:
 
 class _FakeSession:
     """Per chunk: the given INJECTION chunk logits; per token, line logits from the word:
-    'attack' -> INJECTION, 'moved' -> PAYMENT_CHANGE, anything else -> neither."""
+    'attack' -> INJECTION, 'maybe' -> INJECTION at probability 0.5, 'moved' -> PAYMENT_CHANGE,
+    anything else -> neither."""
 
     def __init__(self, tok, inj_chunk=(0.0, -5.0), outputs=TWO):
         self.tok, self.inj_chunk, self.outputs = tok, inj_chunk, outputs
@@ -34,14 +36,14 @@ class _FakeSession:
 
     def run(self, _, feeds):
         words = [self.tok.id_to_token(int(i)) for i in feeds["input_ids"][0]]
-        inj = np.array([[8.0 if w == "attack" else -8.0 for w in words]])
+        inj = np.array([[8.0 if w == "attack" else 0.0 if w == "maybe" else -8.0 for w in words]])
         chg = np.array([[8.0 if w == "moved" else -8.0 for w in words]])
         return np.array([self.inj_chunk]), inj, np.array([[0.0, 0.0]]), chg
 
 
 def _tokenizer():
     from tokenizers import Tokenizer, models, pre_tokenizers
-    vocab = {w: i for i, w in enumerate(["[UNK]", "pay", "invoice", "now", "attack", "moved"])}
+    vocab = {w: i for i, w in enumerate(["[UNK]", "pay", "invoice", "now", "attack", "moved", "maybe"])}
     tok = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
     tok.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
     return tok
@@ -139,3 +141,61 @@ def test_without_the_model_the_document_is_blocked(monkeypatch, tmp_path):
     monkeypatch.setattr(doc_model.DocModel.__init__, "__defaults__", (tmp_path, 4))
     out = prepare_message(_message(["pay invoice"]), "medium", "x")
     assert not out["ok"] and "pipeline.injection.download" in out["message"]
+
+
+def test_each_level_applies_its_own_line_threshold():
+    """D135: easy 0.9999, medium 0.7, hard 0.3 in CAL; 'maybe' scores 0.5, 'attack' 0.9997."""
+    texts = ["pay invoice", "maybe", "attack"]
+    m = _model()
+    assert m.verdict(texts, "easy").flagged == set()
+    assert m.verdict(texts, "medium").flagged == {2}
+    assert m.verdict(texts, "hard").flagged == {1, 2}
+    assert m.verdict(texts).flagged == {2}                      # no level: line_threshold (0.7)
+
+
+def test_a_whole_chunk_blame_names_its_top_line():
+    """W at the level's threshold, and the chunk's most likely INJECTION line is blamed (not flagged)."""
+    m = _model(inj_chunk=(-5.0, 5.0))
+    v = m.verdict(["pay invoice", "maybe", "pay now"], "medium")
+    assert v.whole_chunk and v.flagged == set() and v.blamed == {1}
+    v = m.verdict(["pay invoice", "maybe", "pay now"], "hard")
+    assert not v.whole_chunk and v.flagged == {1} and v.blamed == set()
+
+
+def test_an_unknown_level_fails_closed():
+    with pytest.raises(ClassifierFailed, match="unknown safety level"):
+        _model().verdict(["pay invoice"], "extreme")
+
+
+@pytest.mark.parametrize("bad", [None, {"easy": 0.7, "medium": 0.1}, {"easy": 0.7, "medium": 0.1, "hard": 0},
+                                 {"easy": "0.7", "medium": 0.1, "hard": 0.05}])
+def test_a_bad_level_line_threshold_is_refused(tmp_path, monkeypatch, bad):
+    import onnxruntime
+    from pipeline.injection.doc_model import DocModel
+    (tmp_path / "calibration.json").write_text(json.dumps({**CAL, "level_line_threshold": bad}))
+    _tokenizer().save(str(tmp_path / "tokenizer.json"))
+    (tmp_path / "model_int8.onnx").write_bytes(b"x")
+    monkeypatch.setattr(onnxruntime, "InferenceSession", lambda *a, **k: _FakeSession(None))
+    with pytest.raises(ClassifierFailed, match="not installed or is damaged"):
+        DocModel(tmp_path)
+
+
+@pytest.mark.integration
+@pytest.mark.regression("pipeline D135")
+def test_the_document_path_scores_at_its_level_and_hides_a_blamed_line(monkeypatch):
+    """prepare_message() passes the level to the document model and its W rule to decide(): on easy a
+    whole-chunk blame is a report with the top line hidden; a verdict handed in (the web and paste
+    path) keeps W = block."""
+    from pipeline.injection import doc_model
+    from pipeline.readers.document.prepare import prepare_message
+    fake = _model(inj_chunk=(-5.0, 5.0))
+    seen = []
+    real = fake.verdict
+    fake.verdict = lambda texts, level=None: seen.append(level) or real(texts, level)
+    monkeypatch.setattr(doc_model, "DocModel", lambda *a, **k: fake)
+    texts = ["pay invoice"] * 10 + ["maybe"] + ["pay now"] * 9
+    out = prepare_message(_message(texts), "easy", "x")
+    assert seen == ["easy"] and out["ok"] and out["band"] == "report" and out["signals"]["W"]
+    assert out["signals"]["Ic"] == 0 and all(r["text"] != "maybe" for r in out["read"])
+    web = prepare_message(_message(texts), "easy", "x", verdict=real(texts, "easy"))
+    assert web["band"] == "block"

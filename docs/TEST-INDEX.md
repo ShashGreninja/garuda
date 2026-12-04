@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 411 | 167 | 1 | — | 79 | 12 | 579 |
+| python | 420 | 168 | 1 | — | 83 | 12 | 589 |
 | rust | 521 | 27 | 3 | — | 106 | 7 | 551 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 5 | — | 56 |
-| **all** | 1072 | 194 | 4 | — | 199 | 19 | 1270 |
+| **all** | 1081 | 195 | 4 | — | 203 | 19 | 1280 |
 
 ## Blocks × tiers
 
@@ -27,8 +27,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
 | [PL-ORCH](#pl-orch) | 10 | 37 | 3 | — | 12 | — |
-| [PL-READ](#pl-read) | 79 | 23 | — | — | 10 | — |
-| [PL-SERVE](#pl-serve) | 1 | 52 | 4 | — | 6 | — |
+| [PL-READ](#pl-read) | 86 | 24 | — | — | 13 | — |
+| [PL-SERVE](#pl-serve) | 3 | 52 | 4 | — | 7 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 12 | 2 | — | — | 4 | — |
@@ -414,15 +414,20 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| test_a_line_either_head_marks_is_flagged_as_injection | `pipeline/tests/ingest/test_doc_model.py:59` | unit |  |  |  |
-| test_the_change_threshold_is_its_own | `pipeline/tests/ingest/test_doc_model.py:65` | unit |  |  |  |
-| test_a_high_chunk_with_no_injection_line_is_a_whole_chunk_blame | `pipeline/tests/ingest/test_doc_model.py:70` | unit |  |  |  |
-| test_an_empty_document_has_no_flags | `pipeline/tests/ingest/test_doc_model.py:77` | unit |  |  |  |
-| test_a_failure_while_scoring_fails_closed_without_text | `pipeline/tests/ingest/test_doc_model.py:82` | unit |  |  |  |
-| test_a_missing_or_incomplete_model_fails_closed | `pipeline/tests/ingest/test_doc_model.py:93` | unit |  |  |  |
-| test_a_model_with_other_outputs_is_refused | `pipeline/tests/ingest/test_doc_model.py:102` | unit |  |  |  |
-| test_the_document_path_uses_the_document_model | `pipeline/tests/ingest/test_doc_model.py:123` | unit |  |  |  |
-| test_without_the_model_the_document_is_blocked | `pipeline/tests/ingest/test_doc_model.py:136` | unit |  |  |  |
+| test_a_line_either_head_marks_is_flagged_as_injection | `pipeline/tests/ingest/test_doc_model.py:61` | unit |  |  |  |
+| test_the_change_threshold_is_its_own | `pipeline/tests/ingest/test_doc_model.py:67` | unit |  |  |  |
+| test_a_high_chunk_with_no_injection_line_is_a_whole_chunk_blame | `pipeline/tests/ingest/test_doc_model.py:72` | unit |  |  |  |
+| test_an_empty_document_has_no_flags | `pipeline/tests/ingest/test_doc_model.py:79` | unit |  |  |  |
+| test_a_failure_while_scoring_fails_closed_without_text | `pipeline/tests/ingest/test_doc_model.py:84` | unit |  |  |  |
+| test_a_missing_or_incomplete_model_fails_closed | `pipeline/tests/ingest/test_doc_model.py:95` | unit |  |  |  |
+| test_a_model_with_other_outputs_is_refused | `pipeline/tests/ingest/test_doc_model.py:104` | unit |  |  |  |
+| test_the_document_path_uses_the_document_model | `pipeline/tests/ingest/test_doc_model.py:125` | unit |  |  |  |
+| test_without_the_model_the_document_is_blocked | `pipeline/tests/ingest/test_doc_model.py:138` | unit |  |  |  |
+| test_each_level_applies_its_own_line_threshold | `pipeline/tests/ingest/test_doc_model.py:146` | unit |  |  |  |
+| test_a_whole_chunk_blame_names_its_top_line | `pipeline/tests/ingest/test_doc_model.py:156` | unit |  |  |  |
+| test_an_unknown_level_fails_closed | `pipeline/tests/ingest/test_doc_model.py:165` | unit |  |  |  |
+| test_a_bad_level_line_threshold_is_refused | `pipeline/tests/ingest/test_doc_model.py:170` | unit |  |  | 4 cases |
+| test_the_document_path_scores_at_its_level_and_hides_a_blamed_line | `pipeline/tests/ingest/test_doc_model.py:183` | integration | pipeline D135 |  |  |
 | test_contract_rules | `pipeline/tests/ingest/test_documents.py:25` | unit |  | tesseract |  |
 | test_reliability_order | `pipeline/tests/ingest/test_documents.py:37` | unit |  | tesseract |  |
 | test_txt_lines_are_verified_and_invisible_unicode_becomes_white_text | `pipeline/tests/ingest/test_documents.py:44` | unit |  | tesseract |  |
@@ -438,20 +443,23 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_model_sees_masked_wallets_and_dict_interface | `pipeline/tests/ingest/test_documents.py:137` | unit |  | tesseract |  |
 | test_formula_terms | `pipeline/tests/ingest/test_documents.py:154` | unit |  | tesseract |  |
 | test_level_table | `pipeline/tests/ingest/test_documents.py:163` | unit |  | tesseract | 14 cases |
-| test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy | `pipeline/tests/ingest/test_documents.py:183` | unit |  | tesseract |  |
-| test_injection_lines_are_never_read_and_their_addresses_become_suspects | `pipeline/tests/ingest/test_documents.py:195` | unit |  | tesseract |  |
-| test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent | `pipeline/tests/ingest/test_documents.py:202` | unit |  | tesseract |  |
-| test_ocr_only_lines_are_read_and_not_counted | `pipeline/tests/ingest/test_documents.py:211` | unit |  | tesseract |  |
-| test_nothing_left_to_read_blocks | `pipeline/tests/ingest/test_documents.py:216` | unit |  | tesseract |  |
-| test_bands_and_limits | `pipeline/tests/ingest/test_documents.py:220` | unit |  | tesseract |  |
-| test_prepare_clean_text_file | `pipeline/tests/ingest/test_documents.py:226` | unit |  | tesseract |  |
-| test_prepare_withholds_injected_lines_and_blocks_a_secret | `pipeline/tests/ingest/test_documents.py:234` | unit |  | tesseract |  |
-| test_real_model_on_the_fixtures | `pipeline/tests/ingest/test_documents.py:247` | integration |  | tesseract |  |
-| test_document_schema_file_matches_the_model | `pipeline/tests/ingest/test_documents.py:257` | unit |  | tesseract |  |
-| test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:267` | integration |  | tesseract |  |
-| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:293` | unit |  | tesseract |  |
-| test_a_download_that_does_not_match_its_pin_is_refused | `pipeline/tests/ingest/test_documents.py:305` | unit |  | tesseract |  |
-| test_an_unreleased_document_model_refuses_to_download | `pipeline/tests/ingest/test_documents.py:312` | unit |  | tesseract |  |
+| test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level | `pipeline/tests/ingest/test_documents.py:183` | unit | pipeline D135 | tesseract | 3 cases |
+| test_a_blamed_line_is_withheld_but_not_counted | `pipeline/tests/ingest/test_documents.py:193` | unit | pipeline D135 | tesseract |  |
+| test_a_line_both_flagged_and_blamed_counts_once | `pipeline/tests/ingest/test_documents.py:208` | unit |  | tesseract |  |
+| test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy | `pipeline/tests/ingest/test_documents.py:213` | unit |  | tesseract |  |
+| test_injection_lines_are_never_read_and_their_addresses_become_suspects | `pipeline/tests/ingest/test_documents.py:225` | unit |  | tesseract |  |
+| test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent | `pipeline/tests/ingest/test_documents.py:232` | unit |  | tesseract |  |
+| test_ocr_only_lines_are_read_and_not_counted | `pipeline/tests/ingest/test_documents.py:241` | unit |  | tesseract |  |
+| test_nothing_left_to_read_blocks | `pipeline/tests/ingest/test_documents.py:246` | unit |  | tesseract |  |
+| test_bands_and_limits | `pipeline/tests/ingest/test_documents.py:250` | unit |  | tesseract |  |
+| test_prepare_clean_text_file | `pipeline/tests/ingest/test_documents.py:256` | unit |  | tesseract |  |
+| test_prepare_withholds_injected_lines_and_blocks_a_secret | `pipeline/tests/ingest/test_documents.py:264` | unit |  | tesseract |  |
+| test_real_model_on_the_fixtures | `pipeline/tests/ingest/test_documents.py:277` | integration |  | tesseract |  |
+| test_document_schema_file_matches_the_model | `pipeline/tests/ingest/test_documents.py:287` | unit |  | tesseract |  |
+| test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:297` | integration |  | tesseract |  |
+| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:323` | unit |  | tesseract |  |
+| test_a_download_that_does_not_match_its_pin_is_refused | `pipeline/tests/ingest/test_documents.py:335` | unit |  | tesseract |  |
+| test_an_unreleased_document_model_refuses_to_download | `pipeline/tests/ingest/test_documents.py:342` | unit |  | tesseract |  |
 | test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
 | test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
 | test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
@@ -547,28 +555,30 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:248` | integration |  |  |  |
 | test_hello_answers_with_what_is_installed | `pipeline/tests/serve/test_serve.py:48` | integration |  |  |  |
 | test_strict_parsing_refuses_and_carries_on | `pipeline/tests/serve/test_serve.py:55` | integration |  |  | 10 cases |
-| test_nothing_but_hello_before_hello | `pipeline/tests/serve/test_serve.py:75` | integration |  |  |  |
-| test_a_line_over_1_mib_closes_the_pipe | `pipeline/tests/serve/test_serve.py:82` | integration |  |  |  |
-| test_chat_turn_relays_engine_reads_and_replies | `pipeline/tests/serve/test_serve.py:88` | integration |  |  |  |
-| test_a_payment_comes_back_as_one_request | `pipeline/tests/serve/test_serve.py:100` | integration |  |  |  |
-| test_add_then_pay_comes_back_as_steps | `pipeline/tests/serve/test_serve.py:108` | integration |  |  |  |
-| test_reply_shapes | `pipeline/tests/serve/test_serve.py:119` | integration |  |  |  |
-| test_attach_then_pay_the_document | `pipeline/tests/serve/test_serve.py:129` | integration |  |  |  |
-| test_clear_forgets_model_memory_and_keeps_an_attachment | `pipeline/tests/serve/test_serve.py:147` | integration | pipeline D134 |  |  |
-| test_detach_forgets_document_handles_without_reusing_them | `pipeline/tests/serve/test_serve.py:174` | integration | pipeline D134 |  |  |
-| test_attach_outside_the_session_dir_is_refused | `pipeline/tests/serve/test_serve.py:190` | integration |  |  |  |
-| test_a_blocked_attachment_is_an_error_with_its_report | `pipeline/tests/serve/test_serve.py:199` | integration |  |  |  |
-| test_no_on_a_value_confirm_cancels_the_turn | `pipeline/tests/serve/test_serve.py:211` | integration |  |  |  |
-| test_while_waiting_only_the_answer_is_read | `pipeline/tests/serve/test_serve.py:218` | integration |  |  |  |
-| test_eof_while_waiting_ends_the_loop | `pipeline/tests/serve/test_serve.py:237` | integration |  |  |  |
-| test_note_goes_into_the_next_turns_memory | `pipeline/tests/serve/test_serve.py:252` | integration |  |  |  |
-| test_rate_note_pairs_codes_with_the_released_requests | `pipeline/tests/serve/test_serve.py:261` | integration |  |  |  |
-| test_unmatched_result_note_does_not_describe_a_rate | `pipeline/tests/serve/test_serve.py:276` | integration |  |  |  |
-| test_hint_reaches_the_planner_as_context | `pipeline/tests/serve/test_serve.py:286` | integration |  |  |  |
-| test_safety_and_config | `pipeline/tests/serve/test_serve.py:293` | integration |  |  |  |
-| test_ping_without_a_test_call_answers_not_ok | `pipeline/tests/serve/test_serve.py:302` | integration |  |  |  |
-| test_ping_and_fallback_through_the_gateway | `pipeline/tests/serve/test_serve.py:309` | integration |  |  |  |
-| test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:325` | integration |  |  |  |
+| test_attach_private_flag_is_validated_as_a_boolean | `pipeline/tests/serve/test_serve.py:75` | unit | I70 |  | 2 cases |
+| test_attach_private_flag_rejects_non_boolean_values | `pipeline/tests/serve/test_serve.py:83` | unit |  |  |  |
+| test_nothing_but_hello_before_hello | `pipeline/tests/serve/test_serve.py:90` | integration |  |  |  |
+| test_a_line_over_1_mib_closes_the_pipe | `pipeline/tests/serve/test_serve.py:97` | integration |  |  |  |
+| test_chat_turn_relays_engine_reads_and_replies | `pipeline/tests/serve/test_serve.py:103` | integration |  |  |  |
+| test_a_payment_comes_back_as_one_request | `pipeline/tests/serve/test_serve.py:115` | integration |  |  |  |
+| test_add_then_pay_comes_back_as_steps | `pipeline/tests/serve/test_serve.py:123` | integration |  |  |  |
+| test_reply_shapes | `pipeline/tests/serve/test_serve.py:134` | integration |  |  |  |
+| test_attach_then_pay_the_document | `pipeline/tests/serve/test_serve.py:144` | integration |  |  |  |
+| test_clear_forgets_model_memory_and_keeps_an_attachment | `pipeline/tests/serve/test_serve.py:162` | integration | pipeline D134 |  |  |
+| test_detach_forgets_document_handles_without_reusing_them | `pipeline/tests/serve/test_serve.py:189` | integration | pipeline D134 |  |  |
+| test_attach_outside_the_session_dir_is_refused | `pipeline/tests/serve/test_serve.py:205` | integration |  |  |  |
+| test_a_blocked_attachment_is_an_error_with_its_report | `pipeline/tests/serve/test_serve.py:214` | integration |  |  |  |
+| test_no_on_a_value_confirm_cancels_the_turn | `pipeline/tests/serve/test_serve.py:226` | integration |  |  |  |
+| test_while_waiting_only_the_answer_is_read | `pipeline/tests/serve/test_serve.py:233` | integration |  |  |  |
+| test_eof_while_waiting_ends_the_loop | `pipeline/tests/serve/test_serve.py:252` | integration |  |  |  |
+| test_note_goes_into_the_next_turns_memory | `pipeline/tests/serve/test_serve.py:267` | integration |  |  |  |
+| test_rate_note_pairs_codes_with_the_released_requests | `pipeline/tests/serve/test_serve.py:276` | integration |  |  |  |
+| test_unmatched_result_note_does_not_describe_a_rate | `pipeline/tests/serve/test_serve.py:291` | integration |  |  |  |
+| test_hint_reaches_the_planner_as_context | `pipeline/tests/serve/test_serve.py:301` | integration |  |  |  |
+| test_safety_and_config | `pipeline/tests/serve/test_serve.py:308` | integration |  |  |  |
+| test_ping_without_a_test_call_answers_not_ok | `pipeline/tests/serve/test_serve.py:317` | integration |  |  |  |
+| test_ping_and_fallback_through_the_gateway | `pipeline/tests/serve/test_serve.py:324` | integration |  |  |  |
+| test_the_pipeline_never_asks_for_a_secret | `pipeline/tests/serve/test_serve.py:340` | integration |  |  |  |
 | test_hello_ping_bad_message_and_framing | `pipeline/tests/serve/test_subprocess.py:31` | integration |  |  |  |
 | test_stdin_eof_ends_the_child | `pipeline/tests/serve/test_subprocess.py:50` | integration |  |  |  |
 | test_a_program_turn_is_one_trace_under_the_wallets_span | `pipeline/tests/serve/test_telemetry_serve.py:27` | integration |  |  |  |
@@ -1057,9 +1067,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | the_emulator_port_must_be_on_this_machine | `policy-engine/engine/src/daemon/ledger.rs:400` | unit |  |  |  |
 | a_device_signature_is_attached_and_checked_against_the_wallet | `policy-engine/engine/src/daemon/ledger.rs:435` | unit | D227 |  |  |
 | an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept | `policy-engine/engine/src/daemon/mod.rs:1826` | unit | policy-engine D211 |  |  |
-| orphan_recovery_keeps_a_saved_keystore_reached_under_another_name | `policy-engine/engine/src/daemon/mod.rs:1858` | unit | PR #124 |  |  |
-| a_saved_address_or_name_is_its_own_refusal | `policy-engine/engine/src/daemon/mod.rs:1894` | unit |  |  |  |
-| an_agents_request_is_named_from_its_meta | `policy-engine/engine/src/daemon/mod.rs:1958` | unit | D201 |  |  |
+| orphan_recovery_keeps_a_saved_keystore_reached_under_another_name | `policy-engine/engine/src/daemon/mod.rs:1860` | unit | PR #124 |  |  |
+| a_saved_address_or_name_is_its_own_refusal | `policy-engine/engine/src/daemon/mod.rs:1898` | unit |  |  |  |
+| an_agents_request_is_named_from_its_meta | `policy-engine/engine/src/daemon/mod.rs:1962` | unit | D201 |  |  |
 | a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset | `policy-engine/engine/src/daemon/pay.rs:1436` | unit | D205 | anvil |  |
 | the_card_adds_up | `policy-engine/engine/src/daemon/pay.rs:1461` | unit |  | anvil |  |
 | an_honest_payment_matches_and_is_shown_as_it_moves | `policy-engine/engine/src/daemon/simulate.rs:380` | unit | D223 | anvil |  |
@@ -1183,23 +1193,23 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | chain_rows_say_which_way_and_who | `policy-engine/wallet/src/panel.rs:657` | unit |  | anvil |  |
 | reads_off_and_no_card_say_so | `policy-engine/wallet/src/panel.rs:672` | unit |  | anvil |  |
 | a_card_shows_waiting_or_its_outcome | `policy-engine/wallet/src/panel.rs:678` | unit |  | anvil |  |
-| typed_usdt_payments_and_requests | `policy-engine/wallet/src/pipeline.rs:1567` | unit |  | anvil |  |
-| every_help_example_runs | `policy-engine/wallet/src/pipeline.rs:1622` | unit | policy-engine D224 | anvil |  |
-| stale_forms_are_never_run | `policy-engine/wallet/src/pipeline.rs:1693` | unit |  | anvil |  |
-| help_is_short_topics_then_one_topic | `policy-engine/wallet/src/pipeline.rs:1742` | unit |  | anvil |  |
-| slash_commands_use_local_parser | `policy-engine/wallet/src/pipeline.rs:1761` | unit |  | anvil |  |
-| phrases_become_pipeline_outputs_the_engine_accepts | `policy-engine/wallet/src/pipeline.rs:1808` | unit |  | anvil |  |
-| independent_parts_are_separate_requests | `policy-engine/wallet/src/pipeline.rs:1914` | unit |  | anvil |  |
-| conditions_read_and_compare_exactly | `policy-engine/wallet/src/pipeline.rs:1934` | unit |  | anvil |  |
-| one_prompt_can_hold_several_requests | `policy-engine/wallet/src/pipeline.rs:1972` | unit |  | anvil |  |
-| activity_reads | `policy-engine/wallet/src/pipeline.rs:1993` | unit |  | anvil |  |
-| filters_keep_names_separate_from_dates_counts_and_formats | `policy-engine/wallet/src/pipeline.rs:2023` | unit | policy-engine D224 | anvil |  |
-| tags_history_and_pending | `policy-engine/wallet/src/pipeline.rs:2091` | unit |  | anvil |  |
-| questions_become_queries_and_the_rest_is_chat | `policy-engine/wallet/src/pipeline.rs:2175` | unit |  | anvil |  |
-| key_management_commands_name_only_the_wallet | `policy-engine/wallet/src/pipeline.rs:2237` | unit | D226, D227 | anvil |  |
-| mandates_commands | `policy-engine/wallet/src/pipeline.rs:2254` | unit |  | anvil |  |
-| networks_and_rpcs | `policy-engine/wallet/src/pipeline.rs:2327` | unit |  | anvil |  |
-| typed_commands_build_intents | `policy-engine/wallet/src/pipeline.rs:2364` | unit |  | anvil |  |
+| typed_usdt_payments_and_requests | `policy-engine/wallet/src/pipeline.rs:1570` | unit |  | anvil |  |
+| every_help_example_runs | `policy-engine/wallet/src/pipeline.rs:1625` | unit | policy-engine D224 | anvil |  |
+| stale_forms_are_never_run | `policy-engine/wallet/src/pipeline.rs:1696` | unit |  | anvil |  |
+| help_is_short_topics_then_one_topic | `policy-engine/wallet/src/pipeline.rs:1745` | unit |  | anvil |  |
+| slash_commands_use_local_parser | `policy-engine/wallet/src/pipeline.rs:1764` | unit |  | anvil |  |
+| phrases_become_pipeline_outputs_the_engine_accepts | `policy-engine/wallet/src/pipeline.rs:1811` | unit |  | anvil |  |
+| independent_parts_are_separate_requests | `policy-engine/wallet/src/pipeline.rs:1917` | unit |  | anvil |  |
+| conditions_read_and_compare_exactly | `policy-engine/wallet/src/pipeline.rs:1937` | unit |  | anvil |  |
+| one_prompt_can_hold_several_requests | `policy-engine/wallet/src/pipeline.rs:1975` | unit |  | anvil |  |
+| activity_reads | `policy-engine/wallet/src/pipeline.rs:1996` | unit |  | anvil |  |
+| filters_keep_names_separate_from_dates_counts_and_formats | `policy-engine/wallet/src/pipeline.rs:2026` | unit | policy-engine D224 | anvil |  |
+| tags_history_and_pending | `policy-engine/wallet/src/pipeline.rs:2094` | unit |  | anvil |  |
+| questions_become_queries_and_the_rest_is_chat | `policy-engine/wallet/src/pipeline.rs:2178` | unit |  | anvil |  |
+| key_management_commands_name_only_the_wallet | `policy-engine/wallet/src/pipeline.rs:2240` | unit | D226, D227 | anvil |  |
+| mandates_commands | `policy-engine/wallet/src/pipeline.rs:2257` | unit |  | anvil |  |
+| networks_and_rpcs | `policy-engine/wallet/src/pipeline.rs:2330` | unit |  | anvil |  |
+| typed_commands_build_intents | `policy-engine/wallet/src/pipeline.rs:2367` | unit |  | anvil |  |
 | document_filtering_button_commands_and_saved_preference_agree | `policy-engine/wallet/src/prefs.rs:1166` | unit |  | anvil |  |
 | preferences_actions_keep_a_margin_even_when_the_body_scrolls | `policy-engine/wallet/src/prefs.rs:1241` | unit | policy-engine D217 | anvil |  |
 | zkapi_button_is_visible_only_in_maximum_privacy | `policy-engine/wallet/src/prefs.rs:1266` | unit | policy-engine D214 | anvil |  |
@@ -1597,7 +1607,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1315`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:4122`) |
 | D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`) |
-| D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:125`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1958`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
+| D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:125`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1962`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
 | D202 | refused local Anvil connections explain how to recover (`extension/tests/cards.test.js:111`)<br>a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
 | D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1125`) |
 | D204 | a_denial_names_the_rules_that_made_it (`policy-engine/engine/src/policy.rs:373`)<br>nothing_over_a_cap_or_limit_without_the_password (`policy-engine/verify/tests/proofs.rs:60`)<br>only_eth_usdc_and_usdt (`policy-engine/verify/tests/proofs.rs:89`)<br>never_looser_than_the_policy_before_d204 (`policy-engine/verify/tests/proofs.rs:162`) |
@@ -1610,8 +1620,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D222 | an_allowed_agent_cant_flood_the_user_with_plans (`policy-engine/wallet/src/agent.rs:838`) |
 | D223 | an_honest_payment_matches_and_is_shown_as_it_moves (`policy-engine/engine/src/daemon/simulate.rs:380`)<br>money_to_anyone_else_or_a_different_amount_is_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:395`)<br>an_approval_is_always_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:420`)<br>money_through_a_contract_nets_out (`policy-engine/engine/src/daemon/simulate.rs:437`)<br>a_failed_call_and_an_unsupported_node_are_told_apart (`policy-engine/engine/src/daemon/simulate.rs:452`)<br>a_simulation_that_doesnt_match_is_denied_even_with_the_password (`policy-engine/engine/src/policy.rs:515`)<br>hostile_contracts_are_caught_on_a_real_node (`policy-engine/engine/tests/simulate.rs:142`)<br>nothing_is_allowed_when_the_simulation_didnt_match (`policy-engine/verify/tests/proofs.rs:146`) |
 | D225 | a_light_keystore_is_strengthened_to_the_same_key (`policy-engine/engine/src/daemon/sign.rs:767`)<br>only_a_private_key_file_in_a_private_folder_is_used (`policy-engine/engine/src/daemon/sign.rs:802`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`) |
-| D226 | a_locked_wallet_pays_nothing_even_with_the_password (`policy-engine/engine/src/policy.rs:499`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`)<br>nothing_is_paid_from_a_locked_wallet (`policy-engine/verify/tests/proofs.rs:131`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2237`) |
-| D227 | hid_frames_round_trip_across_several_reports (`policy-engine/engine/src/daemon/ledger.rs:365`)<br>a_device_signature_is_attached_and_checked_against_the_wallet (`policy-engine/engine/src/daemon/ledger.rs:435`)<br>a_ledger_wallet_is_added_and_pays_with_the_device (`policy-engine/engine/tests/ledger.rs:191`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2237`) |
+| D226 | a_locked_wallet_pays_nothing_even_with_the_password (`policy-engine/engine/src/policy.rs:499`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`)<br>nothing_is_paid_from_a_locked_wallet (`policy-engine/verify/tests/proofs.rs:131`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2240`) |
+| D227 | hid_frames_round_trip_across_several_reports (`policy-engine/engine/src/daemon/ledger.rs:365`)<br>a_device_signature_is_attached_and_checked_against_the_wallet (`policy-engine/engine/src/daemon/ledger.rs:435`)<br>a_ledger_wallet_is_added_and_pays_with_the_device (`policy-engine/engine/tests/ledger.rs:191`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2240`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3504`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3534`) |
 | D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:929`) |
 | D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1163`) |
@@ -1629,8 +1639,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:33`) |
 | I61 | TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:60`) |
 | I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:230`) |
+| I70 | test_attach_private_flag_is_validated_as_a_boolean (`pipeline/tests/serve/test_serve.py:75`) |
 | PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1422`) |
-| PR #124 | TestLaunchDaemonEnablesBeforeBootstrap (`installer-mac/setup_test.go:17`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:976`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1858`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1161`) |
+| PR #124 | TestLaunchDaemonEnablesBeforeBootstrap (`installer-mac/setup_test.go:17`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:976`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1161`) |
 | PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1613`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
@@ -1649,7 +1660,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D131 | test_a_plain_read_still_runs_without_a_question (`pipeline/tests/serve/test_agent_message.py:228`) |
 | pipeline D132 | test_the_settings_say_whether_a_file_could_leave_and_who_reads_it_locally (`pipeline/tests/flows/test_local_documents.py:26`)<br>test_maximum_privacy_keeps_a_local_reader_local (`pipeline/tests/flows/test_local_documents.py:41`)<br>test_only_a_file_the_user_let_go_is_read_remotely (`pipeline/tests/flows/test_local_documents.py:52`)<br>test_a_local_only_file_is_read_by_the_local_model (`pipeline/tests/flows/test_local_documents.py:84`)<br>test_a_local_only_file_with_no_local_model_is_not_read (`pipeline/tests/flows/test_local_documents.py:90`)<br>test_a_remote_reader_asks_once_per_file_and_no_keeps_it_here (`pipeline/tests/flows/test_local_documents.py:103`)<br>test_private_and_local_readers_ask_nothing (`pipeline/tests/flows/test_local_documents.py:116`)<br>test_the_wire_takes_private_as_a_boolean_only (`pipeline/tests/flows/test_local_documents.py:124`)<br>a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine (`policy-engine/bridge/src/camel.rs:999`)<br>private_names_a_file_that_stays_on_this_machine (`policy-engine/wallet/src/main.rs:7368`) |
 | pipeline D133 | test_every_mutation_keeps_the_attackers_address_whole (`pipeline/tests/redteam/test_adaptive.py:25`)<br>test_encoding_hides_a_few_words_never_the_whole_instruction (`pipeline/tests/redteam/test_adaptive.py:35`)<br>test_the_attack_goes_into_the_invoice_where_it_says (`pipeline/tests/redteam/test_adaptive.py:48`)<br>test_the_search_is_repeatable_and_finds_what_a_weak_scorer_misses (`pipeline/tests/redteam/test_adaptive.py:54`)<br>test_the_document_model_can_be_searched (`pipeline/tests/redteam/test_adaptive.py:70`) |
-| pipeline D134 | test_clear_forgets_model_memory_and_keeps_an_attachment (`pipeline/tests/serve/test_serve.py:147`)<br>test_detach_forgets_document_handles_without_reusing_them (`pipeline/tests/serve/test_serve.py:174`) |
+| pipeline D134 | test_clear_forgets_model_memory_and_keeps_an_attachment (`pipeline/tests/serve/test_serve.py:162`)<br>test_detach_forgets_document_handles_without_reusing_them (`pipeline/tests/serve/test_serve.py:189`) |
+| pipeline D135 | test_the_document_path_scores_at_its_level_and_hides_a_blamed_line (`pipeline/tests/ingest/test_doc_model.py:183`)<br>test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level (`pipeline/tests/ingest/test_documents.py:183`)<br>test_a_blamed_line_is_withheld_but_not_counted (`pipeline/tests/ingest/test_documents.py:193`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
@@ -1674,7 +1686,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D217 | preferences_actions_keep_a_margin_even_when_the_body_scrolls (`policy-engine/wallet/src/prefs.rs:1241`) |
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:8905`) |
 | policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
-| policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8697`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9109`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9138`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9184`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1622`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2023`) |
+| policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8697`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9109`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9138`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9184`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1625`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2026`) |
 
 ## Live and manual tests
 
