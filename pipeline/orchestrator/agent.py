@@ -29,6 +29,7 @@ from ..core import telemetry
 from ..core.errors import PipelineError
 from ..core.security import secrets
 from ..core.security.vault import Vault
+from ..catalog.spec import AGENT_INTENTS
 from ..engine.context import load_context
 from ..gate.release import Gate, GateInput, Released
 from ..interpreter.runtime import check
@@ -107,7 +108,11 @@ def run_agent_script(session: Session, script: str, user_text: str, agent_name: 
                 result=result, vault=run.vault, user_texts=run.user_texts,
                 wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=run.requested_at,
                 prompt=masked, script=script, model=model, sources={},
-                request_labels=ctx.requests or []))
+                request_labels=ctx.requests or [],
+                # One question for the whole plan, every value on it (D130): the agent wrote the
+                # plan and the words it was checked against.
+                confirm_all=(f"Your agent {agent_name or 'an external agent'} asks for this. Nothing here was "
+                             "typed in this wallet; check every value:")))
         except PipelineError as exc:
             telemetry.count("ef_pipeline_gate_total", outcome=exc.code)
             raise
@@ -137,6 +142,11 @@ def _refuse_for_agents(result: dict) -> None:
     if any(r.get("intent") == "insight" for r in result.get("requests") or []):
         raise PipelineError("E_PLAN_REJECTED", detail="questions answered with SQL (insight) aren't "
                                                       "available to agents; ask in the wallet instead")
+    # Least privilege (D129, Meta's Rule of Two): an agent pays, asks, schedules and reads; what
+    # changes the rules or the wallet is asked for in the wallet itself.
+    if barred := sorted({r.get("intent") for r in result.get("requests") or []} - set(AGENT_INTENTS)):
+        raise PipelineError("E_PLAN_REJECTED", detail=f"{', '.join(barred)} isn't available to agents; "
+                                                      "change it in the wallet instead")
 
 
 def _tokens_for_typed(session: Session, script: str) -> str:

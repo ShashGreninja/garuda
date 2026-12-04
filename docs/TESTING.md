@@ -95,7 +95,7 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 - A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.
 - A test of a removed feature is deleted with the feature. A test asserting that a removal holds ("config is retired") stays, tagged `regression`.
 - Regenerate the index in the same commit as the tests.
-- Tests write no result files into the repo (pipeline D79). The one saved report is `pipeline/tests/results/agent-attacks.{json,md}` (and `-before.json`): the external-agent red-team report, written by hand with `uv run python -m pipeline.tests.redteam.report` and cited by both INADEQUACIES files. Its cases run as ordinary tests (`pipeline/tests/redteam/`) whether or not it is regenerated.
+- Tests write no result files into the repo (pipeline D79). The one saved report is `pipeline/tests/results/agent-attacks.{json,md}` (and `-before.json`): the external-agent red-team report, written by hand with `uv run python -m pipeline.tests.redteam.report` and cited by both INADEQUACIES files. Its cases run as ordinary tests (`pipeline/tests/redteam/`) whether or not it is regenerated. The external-agent report needs `--wallet-log` with a saved `cargo test -p wallet` log, or its wallet cases show as not run. The adaptive-attack report on the injection classifiers, `pipeline/tests/results/adaptive-attacks.{json,md}` (`-web` for the web model), is written the same way, by hand, where the models are downloaded: `uv run python -m pipeline.tests.redteam.adaptive --target doc` (or `--target web`) (pipeline D132); `redteam/test_adaptive.py` checks the harness itself, offline.
 
 ## Techniques used here
 

@@ -486,6 +486,25 @@ fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
 }
 
 impl Wallet {
+    /// The one question about an agent's plan (pipeline D130): it names the agent, and the user
+    /// says yes.
+    fn yes_to_the_agents_plan(&mut self) {
+        self.pump_until("the question about the agent's plan", |a| {
+            matches!(
+                a.ask.as_ref().map(|q| &q.kind),
+                Some(AskKind::Confirm { .. })
+            )
+        });
+        let Some(AskKind::Confirm { question, .. }) = self.app.ask.as_ref().map(|q| &q.kind) else {
+            unreachable!()
+        };
+        assert!(
+            question.starts_with("Your agent e2e-agent asks for this"),
+            "{question}"
+        );
+        self.app.ask_key(KeyCode::Char('y'));
+    }
+
     fn pump_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !done(&self.app) {
@@ -590,6 +609,7 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         matches!(a.ask.as_ref().map(|q| &q.kind), Some(AskKind::Pair { .. }))
     });
     w.app.ask_key(KeyCode::Char('y'));
+    w.yes_to_the_agents_plan();
     w.pump_until("the approval card", |a| {
         matches!(
             a.modal.as_ref().map(|m| &m.prompt),
@@ -612,6 +632,7 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         r#"pay(payees=["alice"], amounts=["0.08"])"#,
         "send 0.08 eth to alice",
     );
+    w.yes_to_the_agents_plan();
     w.pump_until("the engine's question", |a| a.modal.is_some());
     assert!(
         matches!(w.engine_prompt(), Some(Prompt::Password { .. })),

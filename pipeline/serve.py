@@ -102,7 +102,7 @@ FIELDS = {
     "config": ({"id", "config"}, set()),
     "turn": ({"id", "segments"}, {"hint", "trace"}),
     "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
-    "attach": ({"id", "path"}, {"name"}),
+    "attach": ({"id", "path"}, {"name", "private"}),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
     "answer": ({"re", "value"}, set()),
@@ -373,7 +373,10 @@ class Server:
         tmp = os.environ.get("TMPDIR")
         if tmp and not path.resolve().is_relative_to(Path(tmp).resolve()):
             raise BadMessage("an attached file must be inside the session directory", rid)
-        handle = self.session.attach(path, msg.get("name") or None)
+        private = msg.get("private", False)
+        if not isinstance(private, bool):
+            raise BadMessage("private must be true or false", rid)
+        handle = self.session.attach(path, msg.get("name") or None, private=private)
         band = self.session.documents[handle].get("band") or "proceed"
         self.send({"type": "attached", "re": rid, "handle": handle, "band": band})
 

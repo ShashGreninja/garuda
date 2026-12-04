@@ -233,6 +233,9 @@ a.link:hover { background-size: 100% 1px; }
 .file-size { color: var(--muted); }
 .file-x { border: 0; background: transparent; color: var(--muted); width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; }
 .file-x:hover { background: var(--surface-3); color: var(--ink); }
+.file-private { border: 0; background: transparent; color: var(--muted); width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; }
+.file-private:hover { background: var(--surface-3); color: var(--ink); }
+.file-chip .file-private.on svg, .file-private.on { color: var(--accent); background: var(--surface-3); }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 .chips.wrap { -webkit-mask-image: none; mask-image: none; }
 .chip { flex: none; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-sm); padding: 4px 10px; font-size: 12.5px; font-weight: 600; transition: transform .08s, background .12s, border-color .12s; }

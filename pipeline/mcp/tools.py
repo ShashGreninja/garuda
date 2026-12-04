@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from ..catalog.spec import render
+from ..catalog.spec import AGENT_INTENTS, render
 from ..core.errors import PipelineError
 from ..core.paths import PIPELINE_DIR
 from ..core.security import secrets
@@ -127,7 +127,8 @@ class Harness:
 
     def wallet_context(self) -> str:
         ctx = PlannerContext(wallets=list(self.wallets), default_payer=self.default_payer, engine_note=NOTE)
-        return "\n\n".join([HOW_TO, _language_rules(), render(), ctx.block()])
+        # Only what an agent may ask for (D129): it isn't told about intents the wallet refuses it.
+        return "\n\n".join([HOW_TO, _language_rules(), render(only=AGENT_INTENTS), ctx.block()])
 
     def check_script(self, script: object) -> dict:
         try:
