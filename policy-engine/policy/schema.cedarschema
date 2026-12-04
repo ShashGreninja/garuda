@@ -34,5 +34,6 @@ action "send" appliesTo {
     cooloffSecs: Long,        // the user's cool-off for new payees (D207); 0 is off
     passwordVerified: Bool,   // set only after the user typed the policy password
     simulation: String,       // "pending", "matched", "mismatch" or "unavailable": the request simulated on the node (D223)
+    walletLocked: Bool,       // the paying wallet is locked (D225): nothing is signed for it
   },
 };

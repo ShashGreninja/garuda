@@ -51,6 +51,19 @@ pub fn run(
     let files = check_files(attachments)?;
 
     let (mut txs, ens_lines, retiring) = resolve_all(&req, &payer, &store, &ctx.net)?;
+    // A locked wallet pays nothing (D225): the policy says so, and the decision is recorded.
+    if payer.locked {
+        let locked = policy::Facts {
+            wallet_locked: true,
+            ..policy::Facts::default()
+        };
+        for tx in &txs {
+            let v = policy::evaluate_with(tx, false, locked)
+                .map_err(|e| stop("policy_denied", format!("{e:#}")))?;
+            super::decisions::record(c, tx, &v, false);
+        }
+        return Err(locked_stop(&payer));
+    }
     // What live mandates can still collect counts toward the week like a payment (D85).
     for tx in txs.iter_mut().filter(|t| t.asset.is_eth()) {
         let reserved = history.reserved(ctx.net.chain_id, tx.payee_address, store::now())?;
@@ -103,7 +116,8 @@ pub fn run(
     // Batching moves ETH only: a request with a token payment goes out one transaction per
     // payment, as mode A would (D187; batching tokens is in docs/TOBEADDED.md).
     let tokens = txs.iter().any(|t| t.token.is_some());
-    if txs.len() > 1 && !tokens {
+    // A Ledger signs one plain transaction per payment, each read on its screen (D226).
+    if txs.len() > 1 && !tokens && payer.ledger.is_none() {
         let estimates = batch::estimates(ctx, &payer, &txs, &pres);
         let mode = batch::ask_mode(c, ctx, re, &mut store, estimates)?;
         let mut p = batch::plan(ctx, &payer, &txs, mode)?;
@@ -208,12 +222,24 @@ pub fn run(
         card.notes.insert(0, line);
     }
     card.notes.push(crate::policy::card_line());
-    let (signed, edits) = approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
-        // Again after the password, just before signing: a chain that changed since the
-        // card was drawn stops it here (D223).
-        resimulate(&ctx.net, &calls, &simulated)?;
-        sign_all(key, &unsigned)
-    })?;
+    let (signed, edits) = if let Some(path) = &payer.ledger {
+        if outs.len() > 1 {
+            card.notes.push(format!(
+                "Confirm each of the {} transactions on your Ledger.",
+                outs.len()
+            ));
+        }
+        approve_ledger(c, re, &payer, path, card, &unsigned, || {
+            resimulate(&ctx.net, &calls, &simulated)
+        })?
+    } else {
+        approve_tagged(c, (re, &ctx.store_path), &payer, card, |key| {
+            // Again after the password, just before signing: a chain that changed since the
+            // card was drawn stops it here (D223).
+            resimulate(&ctx.net, &calls, &simulated)?;
+            sign_all(key, &unsigned)
+        })?
+    };
     tags::edit(&mut picks, &edits, &history)?;
     tags::commit(&mut history, &picks, &txs)?;
     // Stored before anything is written or sent, so a failure here sends nothing.
@@ -706,7 +732,7 @@ fn simulated(
 
 /// The same calls once more, after the password and before signing: anything but the
 /// effects the card showed stops it (D223). A node that can't simulate is not asked again.
-fn resimulate(
+pub(super) fn resimulate(
     net: &Network,
     calls: &[simulate::Call],
     first: &simulate::Outcome,
@@ -820,6 +846,7 @@ fn card(
         files: Vec::new(),
         notes: Vec::new(),
         simulation: Vec::new(),
+        signer: None,
         speed: None,
     }
 }
@@ -897,7 +924,23 @@ pub fn approve_choices<T>(
     then: impl FnOnce(&k256::ecdsa::SigningKey) -> Result<T, Stop>,
 ) -> Result<(T, Vec<TagEdit>, Option<String>), Stop> {
     let offered = card.speed.clone();
+    // Nothing is signed for a locked wallet, whatever the flow (D225). `move_out` is the one
+    // way out, and passes the wallet as unlocked on purpose.
+    if payer.locked {
+        return Err(locked_stop(payer));
+    }
+    if payer.ledger.is_some() {
+        return Err(stop(
+            "unsupported",
+            format!(
+                "\"{}\" is a Ledger wallet: it pays and can be locked; recurring setups, deposits, speed-ups and moving out need a keystore wallet for now",
+                payer.name
+            ),
+        ));
+    }
     let path = keystore_dir()?.join(&payer.account);
+    // Before the card asks for a password: a key file others could read is never used (D224).
+    sign::check_private(&path).map_err(|e| stop("key_file_unsafe", format!("{e:#}")))?;
     tries::check(store, "keystore")?;
     for wrong_tries in 0..KEYSTORE_TRIES {
         let prompt = Prompt::Approve {
@@ -928,6 +971,7 @@ pub fn approve_choices<T>(
                 ),
             ));
         }
+        strengthen_once(&path, &key, &password);
         // A speed only counts on a card that offered one, and only a known one.
         let speed = match (&offered, speed) {
             (Some(_), Some(s)) if engine_proto::SPEEDS.contains(&s.as_str()) => Some(s),
@@ -940,6 +984,77 @@ pub fn approve_choices<T>(
         "wrong_password",
         "three wrong keystore passwords; nothing was sent",
     ))
+}
+
+/// The card for a Ledger wallet (D226): approved in the client with no password, then each
+/// transaction is read and confirmed on the device, which signs it. `before` runs between the
+/// approval and the device (the second simulation).
+fn approve_ledger(
+    c: &mut Conn,
+    re: &str,
+    payer: &Payer,
+    path: &str,
+    mut card: Card,
+    unsigned: &[String],
+    before: impl FnOnce() -> Result<(), Stop>,
+) -> Result<(Vec<String>, Vec<TagEdit>), Stop> {
+    card.signer = Some("ledger".into());
+    card.notes.push(
+        "Signed on your Ledger: check the recipient and amount on its screen before you confirm."
+            .into(),
+    );
+    let edits = match c.ask(
+        re,
+        Prompt::Approve {
+            card,
+            wrong_tries: 0,
+        },
+    )? {
+        Answer::Approve { tags, .. } => tags,
+        Answer::Secret { .. } | Answer::Yes => Vec::new(),
+        _ => return Err(stop("declined", "the user declined the payment")),
+    };
+    before()?;
+    let mut device = super::ledger::open().map_err(super::ledger::ledger_stop)?;
+    let signed = unsigned
+        .iter()
+        .map(|u| {
+            super::ledger::sign_tx(device.as_mut(), path, u, payer.address)
+                .map_err(super::ledger::ledger_stop)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((signed, edits))
+}
+
+/// The answer for anything a locked wallet would sign (D225).
+pub(super) fn locked_stop(payer: &Payer) -> Stop {
+    stop(
+        "wallet_locked",
+        format!(
+            "\"{}\" is locked: nothing is signed for it. Unlock it with the policy password, or move everything out of it to another of your wallets",
+            payer.name
+        ),
+    )
+}
+
+/// A wallet keystore below the standard scrypt cost is re-encrypted at it the first time its
+/// password opens it (D224): same key, same password, same address. A failure is logged and
+/// changes nothing; the old file still works.
+fn strengthen_once(path: &Path, key: &k256::ecdsa::SigningKey, password: &str) {
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    if !sign::is_weak(&bytes) {
+        return;
+    }
+    match sign::strengthen(key, password).and_then(|json| sign::replace_private(path, &json)) {
+        Ok(()) => eprintln!(
+            "re-encrypted {} at scrypt n = 2^{}",
+            path.display(),
+            sign::STRONG_LOG_N
+        ),
+        Err(e) => eprintln!("keeping {} as it is: {e:#}", path.display()),
+    }
 }
 
 /// The card line for a payment that would wait behind `payer`'s pending ones on this chain
@@ -1358,6 +1473,8 @@ mod tests {
             name: "savings".into(),
             address: alloy_primitives::Address::repeat_byte(1),
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         };
         let net = cast::network("anvil").unwrap();
         let pick = tags::Pick {

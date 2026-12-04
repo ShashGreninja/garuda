@@ -35,7 +35,7 @@ use super::{Ctx, autopay, pay, sign, watch};
 /// Gas an EIP-7702 authorization costs on top of the call (PER_EMPTY_ACCOUNT_COST).
 const AUTH_GAS: u64 = 25_000;
 /// The revoke transaction: a self-send whose only work is the authorization (as the CLI's).
-const REVOKE_GAS: u64 = 150_000;
+pub(super) const REVOKE_GAS: u64 = 150_000;
 /// Blocks per `eth_getLogs` call, under the common 10 000-block RPC limit.
 const SCAN_SPAN: u64 = 9_000;
 const SECS_PER_DAY: u64 = 86_400;
@@ -341,6 +341,7 @@ pub(super) fn card(
         notes,
         tokens: Vec::new(),
         simulation: Vec::new(),
+        signer: None,
         speed: None,
     }
 }

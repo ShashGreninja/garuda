@@ -111,37 +111,125 @@ pub fn new_keystore(password: &str) -> Result<(Vec<u8>, Address)> {
             break k;
         }
     };
+    // The engine's own executor keys: their password sits beside them, so a slower KDF
+    // would only slow scheduled payments down (D224).
+    Ok((encrypt(&key, password, EXECUTOR_LOG_N)?, address_of(&key)))
+}
+
+/// The scrypt cost wallets' keystores are kept at: n = 2^18, r = 8, p = 1 (256 MiB), the
+/// Web3 Secret Storage standard and Geth's default. Foundry writes n = 2^13 (D224).
+pub const STRONG_LOG_N: u8 = 18;
+const EXECUTOR_LOG_N: u8 = 13;
+
+/// `key` as a Web3 Secret Storage v3 keystore (scrypt, AES-128-CTR, keccak MAC) at scrypt
+/// cost 2^`log_n`, readable by Foundry and Geth.
+pub fn encrypt(key: &SigningKey, password: &str, log_n: u8) -> Result<Vec<u8>> {
     let (salt, iv) = (random(32)?, random(16)?);
-    let params = scrypt::Params::new(13, 8, 1).map_err(|e| anyhow!("scrypt parameters: {e}"))?;
+    let params = scrypt::Params::new(log_n, 8, 1).map_err(|e| anyhow!("scrypt parameters: {e}"))?;
     let mut dk = Zeroizing::new([0u8; 32]);
     scrypt::scrypt(password.as_bytes(), &salt, &params, dk.as_mut())
         .map_err(|e| anyhow!("scrypt: {e}"))?;
-    let mut ciphertext = key.to_bytes().to_vec();
+    let mut ciphertext = Zeroizing::new(key.to_bytes().to_vec());
     ctr::Ctr128BE::<aes::Aes128>::new_from_slices(&dk[..16], &iv)
         .map_err(|_| anyhow!("iv is not 16 bytes"))?
         .apply_keystream(&mut ciphertext);
-    let mut mac_input = dk[16..32].to_vec();
+    let mut mac_input = Zeroizing::new(dk[16..32].to_vec());
     mac_input.extend_from_slice(&ciphertext);
-    let address = address_of(&key);
     let h = |b: &[u8]| alloy_primitives::hex::encode(b);
     let json = serde_json::json!({
-        "address": h(address.as_slice()),
+        "address": h(address_of(key).as_slice()),
         "crypto": {
             "cipher": "aes-128-ctr",
             "cipherparams": { "iv": h(&iv) },
             "ciphertext": h(&ciphertext),
             "kdf": "scrypt",
-            "kdfparams": { "dklen": 32, "n": 8192, "p": 1, "r": 8, "salt": h(&salt) },
-            "mac": h(keccak256(&mac_input).as_slice()),
+            "kdfparams": { "dklen": 32, "n": 1u64 << log_n, "p": 1, "r": 8, "salt": h(&salt) },
+            "mac": h(keccak256(&*mac_input).as_slice()),
         },
         "id": h(&random(16)?),
         "version": 3,
     });
-    Ok((serde_json::to_vec(&json)?, address))
+    Ok(serde_json::to_vec(&json)?)
+}
+
+/// Whether a keystore's scrypt cost is below [`STRONG_LOG_N`] (unreadable files count as not
+/// weak: `unlock` reports them).
+pub fn is_weak(keystore: &[u8]) -> bool {
+    serde_json::from_slice::<Keystore>(keystore)
+        .map(|k| k.crypto.kdfparams.n < 1u64 << STRONG_LOG_N)
+        .unwrap_or(false)
+}
+
+/// `key`, which `password` just opened, re-encrypted at the standard cost (D224). The new
+/// keystore is opened once more and must hold the same address before it is returned, so a
+/// bad write can never replace a working keystore.
+pub fn strengthen(key: &SigningKey, password: &str) -> Result<Vec<u8>> {
+    let json = encrypt(key, password, STRONG_LOG_N)?;
+    match unlock(&json, password)? {
+        Some(k) if address_of(&k) == address_of(key) => Ok(json),
+        _ => bail!("the re-encrypted keystore didn't open to the same address"),
+    }
+}
+
+/// Replaces the key file at `path` with `bytes`, atomically: a private temporary file in the
+/// same folder, synced, then renamed over it.
+pub fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("strengthening");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("writing {}", tmp.display()))?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
 }
 
 /// `unlock` from a file.
+/// Refuses a key file someone other than this process's user could read, change or swap
+/// (D224): the file must be a plain file owned by this user with no group or other access,
+/// and its folder owned by this user and writable by no one else. Checked before a key file
+/// is read or a password asked for, so a loosened copy is never used.
+pub fn check_private(path: &Path) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let me = unsafe { libc::geteuid() };
+    let file =
+        std::fs::symlink_metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    if !file.file_type().is_file() {
+        bail!(
+            "{} is not a plain file (a link or something else); key files must be plain files",
+            path.display()
+        );
+    }
+    if file.uid() != me || file.mode() & 0o077 != 0 {
+        bail!(
+            "{} can be read or changed by another user (mode {:o}, owner {}); run `chmod 600` on it as its owner",
+            path.display(),
+            file.mode() & 0o777,
+            file.uid()
+        );
+    }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let folder = std::fs::metadata(dir).with_context(|| format!("reading {}", dir.display()))?;
+    if folder.uid() != me || folder.mode() & 0o022 != 0 {
+        bail!(
+            "{} can be written by another user (mode {:o}, owner {}), so its key files could be swapped; run `chmod 700` on it as its owner",
+            dir.display(),
+            folder.mode() & 0o777,
+            folder.uid()
+        );
+    }
+    Ok(())
+}
+
 pub fn unlock_file(path: &Path, password: &str) -> Result<Option<SigningKey>> {
+    check_private(path)?;
     // Only whether it opened and how long scrypt took; nothing about the key or the password.
     let mut span = telemetry::Span::start("engine.unlock");
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -173,21 +261,49 @@ pub fn sign(key: &SigningKey, unsigned: &str) -> Result<String> {
     let (sig, id) = key
         .sign_prehash_recoverable(keccak256(&parsed.unsigned).as_slice())
         .context("signing")?;
+    let raw = attach(
+        unsigned,
+        &sig.r().to_bytes().into(),
+        &sig.s().to_bytes().into(),
+        id.to_byte(),
+    )?;
+    check(unsigned, &raw, address_of(key))?;
+    Ok(raw)
+}
+
+/// `unsigned` with a signature attached: `parity` (0 or 1), `r` and `s`. The caller checks
+/// the result recovers to the signer it expects ([`check`]); a Ledger signs this way (D226).
+pub fn attach(unsigned: &str, r: &[u8; 32], s: &[u8; 32], parity: u8) -> Result<String> {
+    if parity > 1 {
+        bail!("a signature's y parity is 0 or 1, not {parity}");
+    }
+    let parsed = parse(&decode_hex(unsigned)?)?;
+    if parsed.signature.is_some() {
+        bail!("the transaction to sign already carries a signature");
+    }
     let fields = unsigned_fields(parsed.kind);
     let rlp = rlp::Rlp::new(&parsed.unsigned[1..]);
     let mut stream = RlpStream::new_list(fields + 3);
     for i in 0..fields {
         stream.append_raw(rlp.at(i)?.as_raw(), 1);
     }
-    stream.append(&u64::from(id.to_byte()));
+    stream.append(&u64::from(parity));
     // r and s are integers: RLP wants them without leading zero bytes.
-    stream.append(&trim(&sig.r().to_bytes()));
-    stream.append(&trim(&sig.s().to_bytes()));
+    stream.append(&trim(r));
+    stream.append(&trim(s));
     let mut out = vec![parsed.kind];
     out.extend_from_slice(&stream.out());
-    let raw = format!("0x{}", alloy_primitives::hex::encode(&out));
-    check(unsigned, &raw, address_of(key))?;
-    Ok(raw)
+    Ok(format!("0x{}", alloy_primitives::hex::encode(&out)))
+}
+
+/// The bytes a signer signs for `unsigned`: the type byte and its RLP, as Ledger's Ethereum
+/// app takes them (D226).
+pub fn signing_payload(unsigned: &str) -> Result<Vec<u8>> {
+    let parsed = parse(&decode_hex(unsigned)?)?;
+    if parsed.signature.is_some() {
+        bail!("the transaction to sign already carries a signature");
+    }
+    Ok(parsed.unsigned)
 }
 
 /// A sent transaction's nonce, gas limit and fees (tip, max fee).
@@ -636,9 +752,91 @@ mod tests {
             .unwrap()
             .path();
         let printed = String::from_utf8_lossy(&out.stdout);
+        // Foundry writes keystores readable by everyone: the engine refuses that (D224).
+        assert!(unlock_file(&file, "correct horse").is_err());
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         let k = unlock_file(&file, "correct horse").unwrap().unwrap();
         assert!(printed.contains(&address_of(&k).to_string()), "{printed}");
         assert!(unlock_file(&file, "wrong").unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // regression: D224
+    #[test]
+    fn a_light_keystore_is_strengthened_to_the_same_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let (light, address) = new_keystore("pw").unwrap();
+        assert!(is_weak(&light), "Foundry's cost, 2^13");
+        let key = unlock(&light, "pw").unwrap().unwrap();
+        let strong = strengthen(&key, "pw").unwrap();
+        assert!(!is_weak(&strong));
+        let v: serde_json::Value = serde_json::from_slice(&strong).unwrap();
+        assert_eq!(v["crypto"]["kdfparams"]["n"], 1u64 << STRONG_LOG_N);
+        let started = std::time::Instant::now();
+        let again = unlock(&strong, "pw").unwrap().unwrap();
+        eprintln!("one unlock at 2^{STRONG_LOG_N}: {:?}", started.elapsed());
+        assert_eq!(address_of(&again), address);
+        assert!(unlock(&strong, "other").unwrap().is_none());
+        // Written in place of the old file, privately, with no temporary file left behind.
+        let dir = std::env::temp_dir().join(format!("pe-strong-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("savings");
+        std::fs::write(&file, &light).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        replace_private(&file, &strong).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), strong);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(unlock_file(&file, "pw").unwrap().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // regression: D224
+    #[test]
+    fn only_a_private_key_file_in_a_private_folder_is_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let dir = std::env::temp_dir().join(format!("pe-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        mode(&dir, 0o700);
+        let file = dir.join("key");
+        std::fs::write(&file, b"{}").unwrap();
+        for (m, ok) in [
+            (0o600, true),
+            (0o400, true),
+            (0o640, false),
+            (0o604, false),
+            (0o644, false),
+        ] {
+            mode(&file, m);
+            assert_eq!(check_private(&file).is_ok(), ok, "file mode {m:o}");
+        }
+        mode(&file, 0o600);
+        // A folder others can read is fine; one others can write is not (files could be swapped).
+        for (m, ok) in [(0o700, true), (0o755, true), (0o775, false), (0o777, false)] {
+            mode(&dir, m);
+            assert_eq!(check_private(&file).is_ok(), ok, "folder mode {m:o}");
+        }
+        mode(&dir, 0o700);
+        // A link to a private file is still refused: the link itself could be swapped.
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(
+            check_private(&link)
+                .unwrap_err()
+                .to_string()
+                .contains("not a plain file")
+        );
+        assert!(check_private(&dir.join("missing")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -262,6 +262,13 @@ fn usdt_end_to_end() {
         .unwrap()
         .path();
     std::fs::copy(&file, keystores.join("savings")).unwrap();
+    // Foundry writes keystores readable by everyone; the engine signs only from a private
+    // one (D224).
+    std::fs::set_permissions(
+        keystores.join("savings"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     let payer_s = payer.to_string();
     cast(&[
         "rpc",
@@ -295,6 +302,8 @@ fn usdt_end_to_end() {
             name: "savings".into(),
             address: payer,
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         });
         s.data.pipeline_reads = true;
         s.save().unwrap();

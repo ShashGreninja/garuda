@@ -40,8 +40,16 @@ pub fn now() -> u64 {
 pub struct Payer {
     pub name: String,
     pub address: Address,
-    /// Foundry keystore account name.
+    /// Foundry keystore account name (empty for a Ledger wallet).
     pub account: String,
+    /// Locked (D225): nothing is signed for it, scheduled payments included, until the
+    /// policy password unlocks it. Only `move_out` signs for a locked wallet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// A Ledger hardware wallet (D226): its BIP-32 path. The key never leaves the device;
+    /// there is no keystore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -445,7 +453,20 @@ impl Data {
             if input::name(&p.name)? != p.name {
                 bail!("wallet name {:?} isn't in normal form", p.name);
             }
-            input::account(&p.account)?;
+            // A Ledger wallet has no keystore (D226); every other wallet names one, and a
+            // Ledger wallet must not also name one.
+            match &p.ledger {
+                Some(path) => {
+                    if !p.account.is_empty() {
+                        bail!("wallet {:?} is a Ledger wallet and has no keystore", p.name);
+                    }
+                    crate::daemon::ledger::path_bytes(path)
+                        .with_context(|| format!("wallet {:?}'s Ledger path", p.name))?;
+                }
+                None => {
+                    input::account(&p.account)?;
+                }
+            }
             if !names.insert(&p.name) || !addresses.insert(p.address) {
                 bail!("wallet \"{}\" ({}) is saved twice", p.name, p.address);
             }

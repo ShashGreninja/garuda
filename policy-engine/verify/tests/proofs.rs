@@ -125,6 +125,21 @@ async fn the_rules_for_unsaved_and_new_payees_hold() {
     .await;
 }
 
+/// Nothing is ever paid from a locked wallet, password or not.
+// regression: D225
+#[tokio::test]
+async fn nothing_is_paid_from_a_locked_wallet() {
+    if !ready() {
+        return;
+    }
+    holds(
+        "a lock is final",
+        r#"permit (principal, action == Action::"send", resource)
+        when { !context.walletLocked };"#,
+    )
+    .await;
+}
+
 /// A request whose simulation didn't match what was asked is never allowed, password or not.
 // regression: D223
 #[tokio::test]

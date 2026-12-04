@@ -850,6 +850,8 @@ mod tests {
             name: "savings".into(),
             address: SAVINGS.parse().unwrap(),
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         });
         d.payees.push(Payee {
             name: "rahul".into(),
