@@ -1423,3 +1423,52 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 - **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
 - **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
 - **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
+
+### D210. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
+- Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
+- Regular connects directly. Enhanced uses Tor for chain traffic and remote inference. Maximum uses Tor for chain traffic and the zkAPI client's loopback SOCKS5 relay for remote inference. Maximum stays selected while setup is pending. Its remote model calls fail when the protected route is unavailable. Local roles still use Ollama. The installer supplies the wallet's model settings, engine Tor flag, and zkAPI mode file.
+- The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
+- Payment displays use exact Sending totals, compact balances and fees, and exact values on hover. The approval card shows the network and full recipient address. Cap utilization is based on the engine's resolved amounts. A weekly breach takes precedence in the warning. The existing policy and keystore password checks still run in the engine.
+
+### D211. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
+
+- Continuation lines use the original value column for labeled fields and the text column for lists. Long unbroken values can span several rows. Each visible part of a shortened value retains its exact-value hover.
+- Cards pack whole action buttons onto rows and calculate click targets from the same layout. The mouse wheel scrolls long card bodies while the action buttons stay visible. Buttons use brackets and a distinct background, with hover feedback and keyboard access.
+- The approval card puts the exact Sending amount first and keeps the password field beside Approve and Decline. Payment and tag selection have their own buttons. Pipeline questions and Preferences expose their choices as buttons, with an explicit Apply or Configure action for staged preferences.
+
+### D212. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
+
+- Buttons use a filled background and horizontal padding. The fill spans every row of a wrapped button and the full mouse hit area. Hover and keyboard focus distinguish the active controls.
+
+### D213. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home, Chat and Preferences are anchored to the right edge. The header reserves space for the history arrows at widths that show them. Wallet, network and status text use the remaining space on the left.
+
+### D214. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
+
+- The footer shows the zkAPI button while Maximum privacy is selected, including when setup is pending. Regular and Enhanced omit the button.
+
+### D215. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
+
+- The side panel starts one row below the navigation and keeps its lower edge next to the composer. Its body text starts one row below the tab border. The title drops its status note when the available width would cut it off.
+
+### D216. Improve the payments table in Chat (`MVP-TUI-TUX`) (2026-12-04)
+
+- The table shows complete UTC dates for both SQL and ISO timestamps, with month and day at narrower widths. Amounts and fees align to the right. The fee column puts its unit in the heading.
+- Wider layouts leave space between columns and limit the width used for names. Alternating backgrounds and status colours help track rows. Hover reveals the original timestamp, clipped text, exact amounts and fees, and full identifiers.
+
+### D217. Animate the return to Home and space Preferences actions (`MVP-TUI-TUX`) (2026-12-04)
+
+- The Garuda wordmark slides both ways between Home and Chat, including when using the navigation history. On short terminals it returns as the compact Garuda label.
+- The Preferences actions have a blank row above them, including when the settings scroll. The footer also leaves a blank row above the bottom border when there is room.
+
+### D218. Keep wallet effects on panel borders and button fills (`MVP-TUI-TUX`) (2026-12-04)
+
+- TachyonFX fades neutral card outlines in over 160 ms and eases in button hover fills over 100 ms. Warning borders appear immediately and controls respond during the fades. Monochrome mode uses an immediate hover underline.
+
+### D219. Make wallet motion easier to see (`MVP-TUI-TUX`) (2026-12-04)
+
+- Edits to the Ask field start a sky-blue trace around its border. The trace continues as the user types and fades after a pause. Dialog fields and password prompts use their own focus styles.
+- Neutral card outlines fade from sky blue over 320 ms. Buttons ease to a blue hover fill over 180 ms and retain their text colour.

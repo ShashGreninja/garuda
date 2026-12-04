@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Bar, BarChart, BarGroup, Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Bar, BarChart, BarGroup, Block, BorderType, Borders, Paragraph};
 use serde_json::Value;
 
 use crate::fmt;
@@ -181,8 +181,6 @@ pub fn chart_text(days: &Value, tags: &Value, now: u64) -> String {
 /// What the Home screen shows.
 pub struct Home<'a> {
     pub payer: Option<&'a str>,
-    /// The paying wallet's exact balance, if known.
-    pub balance: Option<&'a str>,
     pub reads: bool,
     pub stats: &'a Value,
     pub days: &'a Value,
@@ -190,8 +188,6 @@ pub struct Home<'a> {
     pub rows: &'a Value,
     /// The `mandates` answer.
     pub mandates: &'a Value,
-    /// The latest chat lines.
-    pub chat: Vec<Line<'static>>,
     pub now: u64,
     /// `getting_started`: drawn on top while any item is left.
     pub start: Vec<(bool, String)>,
@@ -211,8 +207,7 @@ pub fn getting_started(
         Err(e) => (
             false,
             format!(
-                "Models ({e}): F6 → Planner: ←/→ picks the provider, Enter types the model and \
-                 API key. Until then, /help lists the commands you can type."
+                "Models ({e}): open F6, choose Local or Remote for each role, then press Enter to set it up. /help lists typed commands."
             ),
         ),
     }];
@@ -251,8 +246,12 @@ pub fn getting_started(
     out
 }
 
-fn tile<'a>(title: &'a str, lines: Vec<Line<'a>>) -> Paragraph<'a> {
-    Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+fn tile<'a>(title: &'a str, lines: Vec<Line<'a>>, area: Rect) -> Paragraph<'a> {
+    Paragraph::new(crate::look::wrap_lines(
+        &lines,
+        area.width.saturating_sub(2),
+    ))
+    .block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -312,7 +311,7 @@ fn dim(text: impl Into<String>) -> Line<'static> {
 }
 
 /// Draws Home and returns the boxes it drew, for the mouse to select within.
-pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
+pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 6] {
     let area = if h.start.iter().all(|(done, _)| *done) {
         area
     } else {
@@ -333,28 +332,25 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
         let rows = (2 * lines.len() as u16 + 2).min(area.height / 2);
         let [top, rest] =
             Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).areas(area);
-        f.render_widget(tile("Getting started", lines), top);
+        f.render_widget(tile("Getting started", lines, top), top);
         rest
     };
-    let [tiles, charts, lists, chat] = Layout::vertical([
+    let [tiles, charts, lists] = Layout::vertical([
         Constraint::Length(5),
         Constraint::Length(8),
         Constraint::Min(7),
-        Constraint::Length(5),
     ])
     .areas(area);
     let [recent, mandates] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(lists);
-    let [t1, t2, t3] = Layout::horizontal([Constraint::Fill(1); 3]).areas(tiles);
-    let no_reads = || vec![dim("Type `allow reads` to see this.")];
-
-    let balance = match (h.payer, h.balance) {
-        (None, _) => vec![dim("No wallet yet: add wallet <name>")],
-        (Some(p), Some(b)) => vec![big(format!("{} ETH", fmt::eth(b))), dim(p.to_string())],
-        (Some(p), None) if h.reads => vec![big("…".into()), dim(p.to_string())],
-        (Some(_), None) => no_reads(),
+    let [t2, t3] = Layout::horizontal([Constraint::Fill(1); 2]).areas(tiles);
+    let no_reads = || {
+        vec![dim(if h.reads {
+            "Loading wallet data…"
+        } else {
+            "Engine reads are unavailable."
+        })]
     };
-    f.render_widget(tile("Balance", balance), t1);
 
     let s = rows(h.stats).first();
     let count = |k: usize| s.map_or(0, |r| int(&r[k]));
@@ -393,8 +389,8 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
             ],
         )
     };
-    f.render_widget(tile("Today", today), t2);
-    f.render_widget(tile("Last 7 days", week), t3);
+    f.render_widget(tile("Today", today, t2), t2);
+    f.render_widget(tile("Last 7 days", week, t3), t3);
 
     let [by_day, by_tag] =
         Layout::horizontal([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(charts);
@@ -452,7 +448,7 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
         let w = (by_tag.width as usize).saturating_sub(30).clamp(4, 20);
         bars(&tags, w).into_iter().map(Line::raw).collect()
     };
-    f.render_widget(tile("By tag, last 7 days", tag_lines), by_tag);
+    f.render_widget(tile("By tag, last 7 days", tag_lines, by_tag), by_tag);
 
     // Only the default wallet's payments and mandates.
     let mine = |v: &Value, k: &str| match (v.as_array(), h.payer) {
@@ -461,18 +457,14 @@ pub fn draw(f: &mut Frame, area: Rect, h: &Home<'_>) -> [Rect; 8] {
     };
     let mut latest = crate::panel::history_lines(&mine(h.rows, "payerWalletName"));
     latest.truncate(recent.height.saturating_sub(2) as usize);
-    f.render_widget(tile("Latest payments", latest), recent);
+    f.render_widget(tile("Latest payments", latest, recent), recent);
     let list = if h.reads {
         mandate_lines(&serde_json::json!({"mandates": mine(&h.mandates["mandates"], "payer")}))
     } else {
         no_reads()
     };
-    f.render_widget(tile("Mandates", list), mandates);
-    f.render_widget(
-        tile("Chat · Enter or Alt+→ to open it", h.chat.clone()),
-        chat,
-    );
-    [t1, t2, t3, by_day, by_tag, recent, mandates, chat]
+    f.render_widget(tile("Mandates", list, mandates), mandates);
+    [t2, t3, by_day, by_tag, recent, mandates]
 }
 
 #[cfg(test)]
@@ -551,14 +543,12 @@ mod tests {
                 ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
             let h = Home {
                 payer: Some("savings"),
-                balance: Some("12.3456789"),
                 reads,
                 stats: &stats,
                 days: &Value::Null,
                 tags: &Value::Null,
                 rows: &Value::Null,
                 mandates: &mandates,
-                chat: vec![],
                 now: NOW,
                 start: vec![],
             };
@@ -570,17 +560,14 @@ mod tests {
             b.content().iter().map(|c| c.symbol()).collect::<String>()
         };
         let s = screen(true);
-        assert!(
-            s.contains("12.345679 ETH") && s.contains("0.01 ETH sent"),
-            "{s}"
-        );
+        assert!(s.contains("0.01 ETH sent") && !s.contains("Balance"), "{s}");
         assert!(s.contains("▲ +0.03 ETH on the week before"), "{s}");
         assert!(
             s.contains("● #1000001 vinay 0.01 ETH/week · 1/4 · next") && s.contains("2026-11-20"),
             "{s}"
         );
         assert!(!s.contains("#1000002"), "another wallet's mandate: {s}");
-        assert!(screen(false).contains("allow reads"));
+        assert!(screen(false).contains("Engine reads are unavailable"));
     }
 
     #[test]

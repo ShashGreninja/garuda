@@ -441,6 +441,10 @@ fn daemon_end_to_end() {
         matches!(c.recv(), FromEngine::Ready { password_set: false, ref payers, .. } if payers.is_empty())
     );
 
+    assert!(done(c.query(Query::Caps)).0);
+    let off = c.settings("deny_reads");
+    assert!(done(c.answer(&off, Answer::Yes)).0);
+
     // No client can choose the first policy password, or do what needs one before it is
     // set: the first to ask would own it (BUG-12). It is set outside the socket.
     for action in ["change_password", "allow_reads"] {

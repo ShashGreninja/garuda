@@ -101,11 +101,13 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 | remote consent | Picking a remote provider in the wallet's Preferences card is the user's consent (ENGINE-SOCKET section 4, D136); the pipeline masks names and addresses before every remote call (`CloudMasker`) |
 | `safety` | The document level for content attached from now on |
 | `default_payer` | The wallet the user picked with `--payer`, or `null` |
-| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while "Tor · model calls" is on and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
-| `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route both roles through the wallet-owned proxy |
+| `proxy` | Optional. `socks5h://127.0.0.1:<port>` (or `localhost`, `[::1]`), nothing else: remote model calls go through this Tor proxy; Ollama and loopback endpoints never do. Sent only in normal inference mode while Enhanced privacy is selected and a role is remote (`WALLET_TOR_SOCKS`, default `127.0.0.1:9050`; policy engine D185, pipeline D94). An invalid value or a non-null `proxy` in zkAPI mode is `E_CONFIG` |
+| `inference.mode` | `normal` (default): use each role's configured local or remote provider as before; `zkapi`: route Remote roles through the wallet-owned proxy and Local roles through Ollama |
 | `inference.proxy_socket` | `null` in normal mode; the wallet's private session UDS path in zkAPI mode |
 
-In zkAPI mode the wallet removes provider endpoints and keys from this config, while retaining each role's model name. The pipeline sends OpenAI-compatible chat requests to `POST /v1/chat/completions` over the configured Unix socket and tags them with `X-Wallet-Model-Role: pllm` or `qllm`. It does not use TCP as a fallback. The socket currently returns an explicit unavailable response because the Go client backend is a later phase.
+In zkAPI mode the wallet removes provider endpoints and keys while retaining each role's backend and model name. Remote calls use `POST /v1/chat/completions` over the wallet's Unix socket with `X-Wallet-Model-Role: pllm` or `qllm`. A missing or unavailable socket fails the Remote call. A Local role still uses Ollama.
+
+When assistant reads are off, the TUI clears the wallet context passed to the child and refuses wallet-data queries and read-bearing plans from it (policy-engine D210).
 
 ## 6. Sandbox (wallet side)
 

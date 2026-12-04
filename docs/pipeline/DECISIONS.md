@@ -766,3 +766,8 @@ Supersedes D108's repository names and its "different accounts, so one token may
 ### D126. The catalog's wallet limits, unsaved-payee rule and cool-off (`MVP_audit_fixes`) (2026-12-03)
 - **Choice:** `directory` `wallet_set_cap` takes the token limits too (policy engine D205) and is no longer only parsed; the gate treats its fields like a payee's caps (D122's units: `tx_cap`/`weekly_cap` ETH, `usdc_*`/`usdt_*` their token). `preferences` takes `unsaved_payees` (`allow`, `password`, `block`; free, an enum the engine confirms) and `payee_cooloff_hours` (0-168; kind `amount`, so a number nobody typed is confirmed) (policy engine D206, D207). A catalog line says a wallet limit is the wallet's own, over every payee.
 - **Tests:** `gate/test_release.py` `test_a_wallet_limit_is_released_with_its_amounts_grounded`, `test_the_unsaved_payee_rule_and_the_cool_off_are_released`; the pipeline-outputs examples.
+
+### D127. Maximum privacy routes Remote roles over the zkAPI socket (`MVP-TUI-TUX`) (2026-12-04)
+
+- Supersedes the inference routing in which zkAPI mode redirected both role backends. The configured Local role still uses Ollama. Remote roles use the private socket and have no direct-provider fallback. The wallet omits remote endpoints and keys from the configuration in this mode.
+- The TUI checks its assistant-read setting before sharing wallet context or processing read requests from the pipeline. The TUI can still read wallet data for its own Home screen and typed commands. See policy-engine D210.
