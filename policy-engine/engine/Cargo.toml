@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# Ledger hardware wallets over USB HID (D226): the pure-Rust Linux backend needs no libudev;
+# macOS uses IOKit.
+hidapi = { version = "=2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
 aes = "=0.9.4"
 alloy-primitives = { version = "=1.7.3", features = ["serde"] }
 anyhow = "1.0.104"

@@ -77,7 +77,12 @@ impl Verdict {
 }
 
 /// Rules the policy password can't get past (the policy doesn't check `passwordVerified`).
-pub const NEVER_OVERRIDDEN: [&str; 3] = ["unknown-asset", "unsaved-blocked", "simulation-mismatch"];
+pub const NEVER_OVERRIDDEN: [&str; 4] = [
+    "unknown-asset",
+    "unsaved-blocked",
+    "simulation-mismatch",
+    "wallet-locked",
+];
 
 /// Where a request's simulation stands, for the policy's `simulation` context (D223).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +111,24 @@ pub fn allows(tx: &ResolvedTx, password_verified: bool) -> Result<bool> {
 }
 
 pub fn evaluate(tx: &ResolvedTx, password_verified: bool) -> Result<Verdict> {
-    evaluate_simulated(tx, password_verified, Simulation::Pending)
+    evaluate_with(tx, password_verified, Facts::default())
+}
+
+/// What the engine knows about a request besides the payment itself, for the policy's
+/// context: its simulation (D223) and whether the paying wallet is locked (D225).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facts {
+    pub simulation: Simulation,
+    pub wallet_locked: bool,
+}
+
+impl Default for Facts {
+    fn default() -> Self {
+        Facts {
+            simulation: Simulation::Pending,
+            wallet_locked: false,
+        }
+    }
 }
 
 /// [`evaluate`] once the request has been simulated (D223).
@@ -115,8 +137,20 @@ pub fn evaluate_simulated(
     password_verified: bool,
     simulation: Simulation,
 ) -> Result<Verdict> {
+    evaluate_with(
+        tx,
+        password_verified,
+        Facts {
+            simulation,
+            ..Facts::default()
+        },
+    )
+}
+
+/// [`evaluate`] with everything the engine knows about the request.
+pub fn evaluate_with(tx: &ResolvedTx, password_verified: bool, facts: Facts) -> Result<Verdict> {
     let mut span = telemetry::Span::start("engine.cedar");
-    let r = decide(POLICY, tx, password_verified, simulation);
+    let r = decide(POLICY, tx, password_verified, facts);
     // An evaluation error is a denial (fail closed); it is counted apart so it shows.
     let decision = match &r {
         Ok(v) if v.allowed => "allow",
@@ -165,7 +199,7 @@ fn decide(
     policy_src: &str,
     tx: &ResolvedTx,
     password_verified: bool,
-    simulation: Simulation,
+    facts: Facts,
 ) -> Result<Verdict> {
     let (schema, _) = Schema::from_cedarschema_str(SCHEMA)?;
     let policies = PolicySet::from_str(policy_src).map_err(|e| anyhow!("policy: {e}"))?;
@@ -204,7 +238,8 @@ fn decide(
             "payeeAgeSecs": age,
             "cooloffSecs": long(p.cooloff_secs),
             "passwordVerified": password_verified,
-            "simulation": simulation.name(),
+            "simulation": facts.simulation.name(),
+            "walletLocked": facts.wallet_locked,
         }),
         Some((&schema, &action)),
     )?;
@@ -455,8 +490,24 @@ pub(crate) mod tests {
         // Long overflow inside the permit: Cedar would skip the policy; we must stop instead.
         let bad = r#"permit (principal, action == Action::"send", resource)
             when { context.amount + 9223372036854775807 > 0 };"#;
-        let err = decide(bad, &tx(5, 5, None, None), false, Simulation::Pending).unwrap_err();
+        let err = decide(bad, &tx(5, 5, None, None), false, Facts::default()).unwrap_err();
         assert!(err.to_string().contains("evaluation error"), "{err}");
+    }
+
+    // regression: D225
+    #[test]
+    fn a_locked_wallet_pays_nothing_even_with_the_password() {
+        let t = tx(5, 5, None, None);
+        let locked = Facts {
+            wallet_locked: true,
+            ..Facts::default()
+        };
+        for password in [false, true] {
+            let v = evaluate_with(&t, password, locked).unwrap();
+            assert!(!v.allowed);
+            assert_eq!(v.final_denial(), Some("wallet-locked"));
+        }
+        assert!(evaluate_with(&t, false, Facts::default()).unwrap().allowed);
     }
 
     // regression: D223

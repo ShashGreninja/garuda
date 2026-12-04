@@ -1,3 +1,11 @@
 [workspace]
 members = ["engine", "proto", "telemetry", "wallet"]
 resolver = "3"
+
+# Keystore scrypt runs at n = 2^18 (256 MiB, policy engine D224): optimized even in debug
+# builds, or every test that unlocks a keystore takes many seconds.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3

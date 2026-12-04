@@ -29,6 +29,12 @@ when { !resource.saved && context.unsavedRule == "password" && !context.password
 forbid (principal, action == Action::"send", resource)
 when { resource.saved && context.payeeAgeSecs < context.cooloffSecs && !context.passwordVerified };
 
+// The user locked this wallet (D225): nothing is paid from it until the policy password
+// unlocks it. Never overridden.
+@id("wallet-locked")
+forbid (principal, action == Action::"send", resource)
+when { context.walletLocked };
+
 // Simulated on the node, the transactions would move something the request didn't ask for:
 // another recipient, another amount, an approval (D223). Never overridden.
 @id("simulation-mismatch")

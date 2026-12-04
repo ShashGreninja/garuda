@@ -397,6 +397,7 @@ pub fn deploy(c: &mut Conn, ctx: &Ctx, re: &str, payer: &Payer) -> Result<Addres
         ],
         tokens: Vec::new(),
         simulation: Vec::new(),
+        signer: None,
         speed: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;
