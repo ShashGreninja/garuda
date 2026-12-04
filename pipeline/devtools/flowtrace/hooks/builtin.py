@@ -228,4 +228,5 @@ watch_all("pipeline.ui:RelayUI", "ui", prefix="", args=True, result=True)  # say
 
 # External agents over MCP (pipeline D75): the MCP tool, then the wallet child's run of the script.
 watch("pipeline.mcp.tools:Harness.submit_script", "agent", "MCP: the agent hands a script and the user's words to the wallet")
+watch("pipeline.mcp.launch:ensure_wallet", "agent", "MCP: open the wallet in its own terminal window if none is listening")
 watch("pipeline.serve:run_agent_script", "agent", "the agent's script: ingest, interpreter, gate (no P-LLM)")

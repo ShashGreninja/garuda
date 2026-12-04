@@ -20,6 +20,8 @@ struct Peer {
     helper: Helper,
     session: Session,
     models: Models,
+    /// The `config` the child has, to know whether a turn needs Garuda's Ollama.
+    config: Value,
     wallet: Option<String>,
     attaching: HashMap<String, Value>,
     files: HashMap<String, Value>,
@@ -38,6 +40,8 @@ pub(super) struct State {
     launch: Launch,
     ready: Option<Value>,
     peer: Option<Peer>,
+    /// Garuda's Ollama, started while the host runs (policy-engine D194).
+    ollama: camel_helper::Ollama,
     pub(super) reset: bool,
     uid: String,
     turn_id: String,
@@ -100,6 +104,11 @@ impl State {
             launch,
             ready: None,
             peer: None,
+            ollama: camel_helper::Ollama::new(
+                camel_models::GARUDA_OLLAMA_BIN,
+                camel_models::GARUDA_OLLAMA_MODELS,
+                camel_models::local_host(),
+            ),
             reset: false,
             uid: String::new(),
             turn_id: String::new(),
@@ -279,6 +288,20 @@ fn configure_fallback(config: &mut Value, model: &str) {
     }
 }
 
+// A managed Ollama used only as fallback can warm up without holding the remote primary.
+// The pipeline reports an unavailable local backend if it actually tries the fallback.
+fn prepare_ollama(
+    config: &Value,
+    wait: bool,
+    start: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let primary_is_local = ["pllm", "qllm"]
+        .iter()
+        .any(|role| config[role]["primary"]["backend"] == "local");
+    let result = start(wait && primary_is_local);
+    if primary_is_local { result } else { Ok(()) }
+}
+
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     let ready = s.camel.ready.clone().context("waiting for engine hello")?;
     let dir = model_dir();
@@ -304,19 +327,22 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     } else {
         None
     };
+    // Starting now, without waiting: it is usually up by the first turn.
+    prepare_ollama(&config, false, |wait| s.camel.ollama.ensure(&config, wait))?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
     let mut helper = Helper::spawn(cmd, &session.0.join("pipeline.log"), epoch, tx)?;
     helper.send(json!({
         "type":"hello","id":hello_id,"version":1,"mode":launch.mode.name(),
-        "config":config,"ready":ready
+        "config":config.clone(),"ready":ready
     }))?;
     s.camel.peer = Some(Peer {
         proxy,
         helper,
         session,
         models,
+        config,
         wallet,
         attaching: HashMap::new(),
         files: HashMap::new(),
@@ -406,7 +432,8 @@ fn queue_turn(
         }
         config["local"]["timeout"] = json!(240);
         peer.helper
-            .send(json!({"type":"config","id":id,"config":config}))?;
+            .send(json!({"type":"config","id":id,"config":config.clone()}))?;
+        peer.config = config;
         peer.wallet = wallet;
     }
 
@@ -415,7 +442,8 @@ fn queue_turn(
         let peer = s.camel.peer.as_mut().unwrap();
         let name = attachment["filename"]
             .as_str()
-            .context("missing filename")?;
+            .context("missing filename")?
+            .to_owned();
         // Only the original name goes in the protocol. The disk path is host-generated.
         let path = peer.session.0.join(format!("{id}-{name}"));
         let content = STANDARD.decode(
@@ -429,10 +457,19 @@ fn queue_turn(
             .mode(0o600)
             .open(&path)?
             .write_all(&content)?;
+        let (private, attachment) = split_private(attachment);
         peer.helper
-            .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
+            .send(json!({"type":"attach","id":id,"path":path,"name":name,"private":private}))?;
         peer.attaching.insert(id, attachment);
     }
+    // Only a local primary waits for a cold start before the turn.
+    let config = &s
+        .camel
+        .peer
+        .as_ref()
+        .context("missing pipeline peer")?
+        .config;
+    prepare_ollama(config, true, |wait| s.camel.ollama.ensure(config, wait))?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -796,6 +833,16 @@ fn decimal(value: &str) -> Option<i128> {
     format!("{sign}{whole}{fraction:0<18}").parse().ok()
 }
 
+/// A browser file's "keep on this device" flag (pipeline D132), and the file as the engine
+/// takes it: the name and the bytes only (`deny_unknown_fields`).
+fn split_private(mut attachment: Value) -> (bool, Value) {
+    let private = attachment
+        .as_object_mut()
+        .and_then(|o| o.remove("private"))
+        .is_some_and(|v| v == Value::Bool(true));
+    (private, attachment)
+}
+
 fn attachments(s: &Shared, handles: &[String]) -> Vec<Value> {
     let peer = s.camel.peer.as_ref().unwrap();
     handles.iter().map(|h| peer.files[h].clone()).collect()
@@ -923,6 +970,44 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
 #[cfg(test)]
 mod model_settings_tests {
     use super::*;
+
+    // regression: PR #124
+    #[test]
+    fn failed_ollama_start_does_not_block_a_remote_primary() {
+        let mut config = json!({
+            "pllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+            "qllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+        });
+        for wait in [false, true] {
+            prepare_ollama(&config, wait, |wait| {
+                assert!(!wait);
+                bail!("Ollama is unavailable");
+            })
+            .unwrap();
+        }
+        config["qllm"]["primary"]["backend"] = json!("local");
+        let err = prepare_ollama(&config, true, |wait| {
+            assert!(wait);
+            bail!("Ollama is unavailable");
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Ollama is unavailable");
+    }
+
+    // regression: pipeline D132
+    #[test]
+    fn a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine() {
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":true}));
+        assert!(private);
+        assert_eq!(file, json!({"filename":"a.pdf","content":"eA=="}));
+        let (private, _) = split_private(json!({"filename":"a.pdf","content":"eA=="}));
+        assert!(!private);
+        // Only true keeps a file here; anything else is an ordinary file, and is dropped.
+        let (private, file) =
+            split_private(json!({"filename":"a.pdf","content":"eA==","private":"yes"}));
+        assert!(!private && file.get("private").is_none());
+    }
 
     // regression: policy engine D182
     #[test]

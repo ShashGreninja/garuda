@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,6 +43,28 @@ func started(t *testing.T, s System) model {
 	return next.(model)
 }
 
+// regression: PR #124
+func TestOlderManifestCanInstallInRegularMode(t *testing.T) {
+	m := started(t, mac(24, false, false))
+	m.manifest.Components = slices.DeleteFunc(m.manifest.Components, func(c Component) bool {
+		return c.Dest == torDir
+	})
+	privacy := press(m, "enter")
+	regular := press(privacy, "left", "enter")
+	if regular.err != nil || regular.screen != scInstall {
+		t.Fatalf("Regular did not reach install: %v", regular.err)
+	}
+	for _, step := range regular.steps {
+		if step.label == "Set up Tor's account and launch daemon" {
+			t.Fatal("Regular still tries to set up Tor")
+		}
+	}
+	enhanced := press(privacy, "enter")
+	if enhanced.err == nil || enhanced.screen == scInstall || len(enhanced.steps) != 0 {
+		t.Fatal("Enhanced should refuse a missing Tor bundle before any install step")
+	}
+}
+
 func TestFlowToDone(t *testing.T) {
 	m := started(t, mac(24, false, false))
 	if m.screen != scMap {
@@ -72,7 +95,13 @@ func TestFlowToDone(t *testing.T) {
 		t.Fatal("enter on the map opens the privacy selector")
 	}
 	t.Log("\n" + m.View())
-	m = press(m, "right", "enter")
+	if levels[m.cursor] != "enhanced" {
+		t.Fatalf("the privacy screen opens on %s, want the plan's Enhanced", levels[m.cursor])
+	}
+	if m = press(m, "right"); levels[m.cursor] != "enhanced" {
+		t.Fatal("the cursor reached Maximum, which needs zkAPI")
+	}
+	m = press(m, "left", "enter")
 	if m.screen != scInstall || m.plan.Privacy != "regular" {
 		t.Fatalf("screen %d privacy %s", m.screen, m.plan.Privacy)
 	}
@@ -115,7 +144,7 @@ func TestSandboxMissingAsksFirst(t *testing.T) {
 func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	m := started(t, mac(16, false, false))
 	m.inst = &Installer{Manifest: m.manifest, Owner: "alice"}
-	m = press(m, "enter", "enter") // the map, then privacy (regular: zkAPI has no macOS build)
+	m = press(m, "enter", "enter") // the map, then privacy (the default, Enhanced)
 	if m.screen != scInstall {
 		t.Fatalf("screen %d, want the install", m.screen)
 	}
@@ -140,7 +169,7 @@ func TestRealInstallStopsAtTheFirstError(t *testing.T) {
 	if m.screen != scDone || m.err == nil || !strings.Contains(m.View(), "The install stopped") {
 		t.Fatalf("screen %d err %v:\n%s", m.screen, m.err, m.View())
 	}
-	if m.inst.Plan.Privacy != "regular" {
+	if m.inst.Plan.Privacy != "enhanced" {
 		t.Errorf("the installer got privacy %q", m.inst.Plan.Privacy)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -43,7 +44,8 @@ type Installer struct {
 	Owner    string
 	Done     atomic.Int64
 
-	hosts []string // native-host registrations written, kept in the record
+	hosts        []string // native-host registrations written, kept in the record
+	skippedHosts []string // native-host folders macOS refused (no Full Disk Access), shown at the end
 }
 
 // Record is what an install leaves in recordPath, so uninstall knows what it wrote.
@@ -99,7 +101,13 @@ func (in *Installer) fetch(c Component) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
 	}
-	name := filepath.Join(downloads, path.Base(resp.Request.URL.Path))
+	// The manifest's name, not the final URL's: GitHub redirects a release file to storage
+	// whose last path part is a random ID, which would lose ".tar.gz" or ".dmg" (D197, D223).
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Join(downloads, path.Base(u.Path))
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", err
@@ -240,7 +248,12 @@ func put(root *os.Root, name string, mode fs.FileMode, link string, r io.Reader)
 		_ = root.Remove(name)
 		return root.Symlink(link, name)
 	case mode.IsRegular():
-		f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+		// Written beside the old file and renamed over it, never truncated in place: macOS caches a
+		// binary's code signature per vnode, so rewriting a file that already ran (python3.14 on a
+		// re-run) gets the new code killed at start with the old signature.
+		tmp := name + ".garuda"
+		_ = root.Remove(tmp)
+		f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 		if err != nil {
 			return err
 		}
@@ -249,7 +262,13 @@ func put(root *os.Root, name string, mode fs.FileMode, link string, r io.Reader)
 			err = cerr
 		}
 		if err == nil {
-			err = root.Chmod(name, perm) // an existing file keeps its old mode otherwise
+			err = root.Chmod(tmp, perm) // OpenFile's mode passes through the umask
+		}
+		if err == nil {
+			err = root.Rename(tmp, name)
+		}
+		if err != nil {
+			_ = root.Remove(tmp)
 		}
 		return err
 	}

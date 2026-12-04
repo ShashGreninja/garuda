@@ -30,7 +30,7 @@ mod zkapi_proxy;
 mod zkexpiry;
 mod zkpanel;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
@@ -535,7 +535,7 @@ struct Ask {
 }
 
 enum AskKind {
-    /// An agent not seen this session wants to send requests (D158). Answered in the wallet,
+    /// An agent not seen this session wants to send requests (D180). Answered in the wallet,
     /// never sent to the pipeline.
     Pair {
         name: String,
@@ -687,6 +687,8 @@ struct App {
     zk: zkpanel::Panel,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
+    /// Garuda's Ollama, started while the wallet runs (policy-engine D194).
+    ollama: helper::Ollama,
     /// Why it last couldn't start.
     pipe_error: Option<String>,
     session: Option<helper::Session>,
@@ -703,7 +705,7 @@ struct App {
     otel: Option<OtelTurn>,
     /// The external agent's plan being run, answered on its connection when it ends.
     agent: Option<agent::Job>,
-    /// The agents of this session: allowed, refused, paused (D158). In memory only.
+    /// The agents of this session: allowed, refused, paused (D180). In memory only.
     agents: agent::Agents,
     /// A plan from an agent not seen this session, held while the user is asked about it.
     pairing: Option<agent::Plan>,
@@ -716,6 +718,8 @@ struct App {
     docs: Docs,
     /// `attach` messages waiting for `attached`: the file each sent.
     attaching: HashMap<String, Attachment>,
+    /// The `attach` ids of those sent with `--private` (pipeline D132).
+    private_ids: HashSet<String>,
     /// Plan requests (as stamped) and the files the pipeline's `attach` map gave them.
     files: Vec<(Value, Docs)>,
     /// The handles riding on the request in flight; dropped from `docs` once it succeeds.
@@ -833,6 +837,11 @@ impl App {
             pipe: None,
             epoch: 0,
             pipe_tried: false,
+            ollama: helper::Ollama::new(
+                models::GARUDA_OLLAMA_BIN,
+                models::GARUDA_OLLAMA_MODELS,
+                models::local_host(),
+            ),
             pipe_error: None,
             session: None,
             last_ready: None,
@@ -846,6 +855,7 @@ impl App {
             shown: None,
             docs: Vec::new(),
             attaching: HashMap::new(),
+            private_ids: HashSet::new(),
             files: Vec::new(),
             carried: Vec::new(),
             intents: HashMap::new(),
@@ -1361,8 +1371,14 @@ impl App {
 
     /// `attach <path>` or the attach popup: the file is copied into the session dir and named
     /// to the pipeline, which checks it (`attached`). Its text never goes into a prompt here.
+    /// `--private` first: only a local model may read the file, and the pipeline asks nothing
+    /// about sending it off this machine (pipeline D132).
     /// Err: why not, for the popup or the chat.
     fn attach_file(&mut self, path: &str) -> std::result::Result<(), String> {
+        let (private, path) = private_flag(path);
+        if path.trim().is_empty() {
+            return Err("Name a file: /attach --private <path>".into());
+        }
         let a = read_attachment(path).map_err(|e| format!("{e:#}"))?;
         if total(&self.docs) + a.content.len() > MAX_ATTACH {
             return Err(too_big());
@@ -1392,7 +1408,12 @@ impl App {
             Who::Note,
             format!("checking {} with the pipeline…", file_label(&a)),
         );
-        self.pipe_send(json!({"type": "attach", "id": id, "path": copy, "name": a.filename}));
+        self.pipe_send(
+            json!({"type": "attach", "id": id, "path": copy, "name": a.filename, "private": private}),
+        );
+        if private {
+            self.private_ids.insert(id.clone());
+        }
         self.attaching.insert(id, a);
         self.thinking = true;
         self.busy_since = Some(Instant::now());
@@ -2194,6 +2215,10 @@ impl App {
             );
             return;
         }
+        // Up before the turn, so the first model call finds it (a cold start waits here).
+        if let Err(e) = self.ollama.ensure(&self.config, true) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         let id = self.id();
         self.turn = Some(text.to_string());
         self.thinking = true;
@@ -2296,12 +2321,16 @@ impl App {
 
     /// Whether the pipeline child runs, starting it if it doesn't (and can).
     fn pipe_ready(&mut self) -> bool {
+        // Not before the user has picked models that can run (Preferences, D136), even when an
+        // agent's plan already started the child (D223).
+        self.models_ready().is_ok() && self.pipe_start()
+    }
+
+    /// Starts the pipeline child without asking for picked models: an agent's script runs in
+    /// the interpreter and calls neither the planner nor the extractor (D223).
+    fn pipe_start(&mut self) -> bool {
         if self.pipe.is_some() {
             return true;
-        }
-        // Not before the user has picked models that can run (Preferences, D136).
-        if self.models_ready().is_err() {
-            return false;
         }
         let Some(launch) = &self.launch else {
             return false;
@@ -2358,6 +2387,10 @@ impl App {
             self.session = Some(helper::Session::new()?);
         }
         let log = self.session.as_ref().map(|s| s.0.join("pipeline.log"));
+        // Starting now, without waiting: it is usually up by the first turn.
+        if let Err(e) = self.ollama.ensure(&self.config, false) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         self.epoch += 1;
         let spawned = Helper::spawn(cmd, &log.unwrap_or_default(), self.epoch, self.tx.clone());
         match spawned {
@@ -2517,10 +2550,15 @@ impl App {
             FromPipe::Attached { re, handle, band } => {
                 self.thinking = false;
                 if let Some(a) = self.attaching.remove(&re) {
+                    let private = if self.private_ids.remove(&re) {
+                        " · private: read only on this machine"
+                    } else {
+                        ""
+                    };
                     self.say(
                         Who::Note,
                         format!(
-                            "attached {} as {handle} (document check: {band})",
+                            "attached {} as {handle} (document check: {band}){private}",
                             a.filename
                         ),
                     );
@@ -2963,7 +3001,7 @@ impl App {
                 "busy",
             );
         }
-        // Only an agent the user allowed this session (D158).
+        // Only an agent the user allowed this session (D180).
         let refusal = match self.agents.verdict(&plan.agent, Instant::now()) {
             agent::Verdict::Allowed => None,
             agent::Verdict::Ask => return self.agent_ask(plan),
@@ -2982,6 +3020,11 @@ impl App {
                 "the wallet isn't asking about new agents right now; try again in a few minutes",
                 "error (not asking about new agents)",
             )),
+            agent::Verdict::Limited => Some((
+                "error",
+                "this agent sent too many requests in the last ten minutes; try again later",
+                "error (too many requests)",
+            )),
         };
         if let Some((outcome, why, logged)) = refusal {
             return self.agent_refuse(plan, outcome, why, logged);
@@ -2996,7 +3039,7 @@ impl App {
             .record(&plan.agent, &plan.user_text, logged, Instant::now());
     }
 
-    /// An agent not seen this session: the plan waits while the user is asked (D158).
+    /// An agent not seen this session: the plan waits while the user is asked (D180).
     fn agent_ask(&mut self, plan: agent::Plan) {
         self.nav.go(Screen::Chat);
         let kind = AskKind::Pair {
@@ -3158,11 +3201,11 @@ impl App {
 
     /// A plan from an allowed agent: the pipeline, then everything as for a typed message.
     fn agent_run(&mut self, mut plan: agent::Plan) {
-        if !self.pipe_ready() {
+        if !self.pipe_start() {
             return self.agent_refuse(
                 plan,
                 "error",
-                "the wallet's pipeline isn't running: pick models in the wallet's Preferences first",
+                "the wallet's pipeline couldn't start",
                 "error (pipeline not running)",
             );
         }
@@ -3196,7 +3239,7 @@ impl App {
                 hide_urls(&shown)
             ),
         );
-        self.agents.ran(&plan.agent);
+        self.agents.ran(&plan.agent, Instant::now());
         self.say(Who::Debug, format!("agent script:\n{}", plan.script));
         self.asked = Some((now(), plan.user_text.clone()));
         self.results.clear();
@@ -3246,7 +3289,7 @@ impl App {
     /// Answers the agent's connection, once.
     fn agent_end(&mut self, outcome: &str, results: &[Value], message: &str) {
         if let Some(mut job) = self.agent.take() {
-            // An agent that gave up (its MCP call timed out) isn't there to hear it (D159).
+            // An agent that gave up (its MCP call timed out) isn't there to hear it (D181).
             let waiting = agent::still_there(&job.conn);
             agent::answer(&mut job.conn, outcome, &agent::clean(results), message);
             self.agents
@@ -5965,6 +6008,10 @@ fn card_display(
         line.spans.insert(0, label);
         d.lines.push(line);
     }
+    // What the transactions did when the engine simulated them on the node (D223).
+    for (k, s) in c.simulation.iter().enumerate() {
+        d.row(if k == 0 { "Simulated" } else { "" }, s.clone(), None);
+    }
     for file in &c.files {
         d.row("File", file.clone(), None);
     }
@@ -6144,6 +6191,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Enter / Esc", "approve and sign / decline"),
     ("", "Files"),
     ("Ctrl+O", "attach one to the next payment"),
+    ("--private", "before the path: only a local model reads it"),
     ("Ctrl+D", "detach them all"),
     ("", "Mouse"),
     ("Click", "buttons, tabs, a card's payment"),
@@ -6415,6 +6463,14 @@ fn too_big() -> String {
 
 fn file_label(a: &Attachment) -> String {
     format!("{} {} KB", a.filename, a.content.len().div_ceil(1024))
+}
+
+/// `--private <path>` or `<path>`: whether the file stays on this machine (pipeline D132).
+fn private_flag(path: &str) -> (bool, &str) {
+    match path.trim_start().strip_prefix("--private") {
+        Some(rest) if rest.is_empty() || rest.starts_with(' ') => (true, rest.trim_start()),
+        _ => (false, path),
+    }
 }
 
 /// `attach <path>`: a typed, pasted or dragged path (quotes and `~/` are fine).
@@ -7266,7 +7322,38 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // regression: pipeline D132
+    #[test]
+    fn private_names_a_file_that_stays_on_this_machine() {
+        assert_eq!(private_flag("--private ~/a.pdf"), (true, "~/a.pdf"));
+        assert_eq!(private_flag("  --private   b.csv"), (true, "b.csv"));
+        assert_eq!(private_flag("--private"), (true, ""));
+        assert_eq!(private_flag("~/a.pdf"), (false, "~/a.pdf"));
+        // A file whose name only starts with the word is an ordinary file.
+        assert_eq!(
+            private_flag("--private-notes.txt"),
+            (false, "--private-notes.txt")
+        );
+    }
     use serde_json::json;
+
+    // regression: policy-engine D211
+    #[test]
+    fn an_agent_plan_needs_no_picked_models_but_typed_words_do() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx.clone(), None);
+        app.models.saved = false;
+        assert!(app.models_ready().is_err());
+        // A child an agent's plan started.
+        let log = std::env::temp_dir().join(format!("wallet-d211-{}.log", std::process::id()));
+        app.pipe = Some(Helper::spawn(std::process::Command::new("cat"), &log, 1, tx).unwrap());
+        assert!(app.pipe_start(), "an agent's plan uses the running child");
+        assert!(!app.pipe_ready(), "typed words still need picked models");
+        app.pipe = None;
+        let _ = std::fs::remove_file(log);
+    }
 
     #[test]
     fn attachments_are_read_and_bounded() {
@@ -7410,6 +7497,7 @@ mod tests {
             files: Vec::new(),
             notes: Vec::new(),
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         app.view = panel::View::History;
@@ -7830,6 +7918,11 @@ mod tests {
             tags: vec![],
             files: vec![],
             notes: vec![],
+            // regression: D223
+            simulation: vec![
+                "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
+                "kabir (0x7099…): +20 USDT".into(),
+            ],
             speed: None,
         };
         let text: Vec<String> = card_lines(&card, &[], None)
@@ -7842,6 +7935,9 @@ mod tests {
             "20 USDT",
             "Weekly No limit · per payment 80%",
             "Sending  20 USDT",
+            "Simulated",
+            "only this moves:",
+            "kabir (0x7099…): +20 USDT",
         ] {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
@@ -7883,6 +7979,7 @@ mod tests {
             files: vec![],
             notes: vec![],
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         app.engine(FromEngine::Prompt {
@@ -8098,6 +8195,7 @@ mod tests {
             files: vec![],
             notes: vec![],
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
@@ -8407,6 +8505,7 @@ code: rpc_failed",
                     files: vec![],
                     notes: vec![],
                     tokens: Vec::new(),
+                    simulation: Vec::new(),
                     speed: None,
                 },
                 wrong_tries: 0,
@@ -9144,6 +9243,10 @@ code: rpc_failed",
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
+        // Typed words need picked models (D136, D211): local ones, which need no key.
+        app.models.models.planner = models::Role::of(models::provider("ollama").unwrap());
+        app.models.models.extractor = None;
+        app.models.saved = true;
         adopt_fake(&mut app);
         (app, rx, BufReader::new(engine))
     }
@@ -9514,6 +9617,7 @@ code: rpc_failed",
             tags: vec![],
             files: vec![],
             notes: vec![],
+            simulation: Vec::new(),
             speed: Some("normal".into()),
             tokens: Vec::new(),
         };

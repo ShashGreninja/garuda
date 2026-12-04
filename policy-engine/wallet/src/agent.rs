@@ -9,7 +9,7 @@
 //! connection from any other uid is closed unanswered.
 //!
 //! Every plan carries the MCP server's identity: the name its agent gave and a random key made
-//! when that process started (policy engine D158). A key the wallet hasn't seen this session is
+//! when that process started (policy engine D180). A key the wallet hasn't seen this session is
 //! asked about once, in the wallet, with the connecting process shown (`Agents`); only an agent
 //! the user allowed gets its plans run. Nothing about agents is saved: closing the wallet forgets
 //! them all.
@@ -32,8 +32,12 @@ const MAX_TEXT: usize = 4000;
 /// Refusals within `QUIET_WINDOW` after which new agents aren't asked about for that long.
 const QUIET_AFTER: usize = 3;
 const QUIET_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Plans one allowed agent may send within `RATE_WINDOW`; more are turned away unasked, so an
+/// agent that was talked into it can't flood the user with approval questions (D222).
+const RATE_PLANS: usize = 10;
+const RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Connections read at once; more are closed unanswered, so a few silent clients can't stall
-/// the socket (D159).
+/// the socket (D181).
 const MAX_READERS: usize = 8;
 /// Entries `/agent log` keeps.
 const LOG_KEEP: usize = 100;
@@ -74,6 +78,8 @@ struct Paired {
     key: String,
     since: Instant,
     plans: u32,
+    /// When its plans of the last `RATE_WINDOW` ran.
+    recent: Vec<Instant>,
 }
 
 /// What to do with a plan from this identity.
@@ -86,12 +92,14 @@ pub(crate) enum Verdict {
     Refused,
     /// Too many refusals lately: new agents aren't asked about for a while.
     Quiet,
+    /// An allowed agent sent `RATE_PLANS` plans within `RATE_WINDOW`: wait (D222).
+    Limited,
     /// A key not seen this session: ask the user.
     Ask,
 }
 
 /// The agents of this wallet session: allowed, refused, and whether agents are paused. Kept in
-/// memory only (D158).
+/// memory only (D180).
 #[derive(Default)]
 pub(crate) struct Agents {
     paired: Vec<Paired>,
@@ -108,8 +116,17 @@ impl Agents {
             Verdict::Paused
         } else if self.refused.iter().any(|k| same(k, &id.key)) {
             Verdict::Refused
-        } else if self.paired.iter().any(|p| same(&p.key, &id.key)) {
-            Verdict::Allowed
+        } else if let Some(p) = self.paired.iter().find(|p| same(&p.key, &id.key)) {
+            let recent = p
+                .recent
+                .iter()
+                .filter(|t| now.duration_since(**t) < RATE_WINDOW)
+                .count();
+            if recent >= RATE_PLANS {
+                Verdict::Limited
+            } else {
+                Verdict::Allowed
+            }
         } else if self.quiet_until.is_some_and(|t| now < t) {
             Verdict::Quiet
         } else {
@@ -124,6 +141,7 @@ impl Agents {
                 key: id.key.clone(),
                 since: now,
                 plans: 0,
+                recent: Vec::new(),
             });
         }
     }
@@ -143,9 +161,11 @@ impl Agents {
     }
 
     /// One more plan run for this agent.
-    pub(crate) fn ran(&mut self, id: &Identity) {
+    pub(crate) fn ran(&mut self, id: &Identity, now: Instant) {
         if let Some(p) = self.paired.iter_mut().find(|p| same(&p.key, &id.key)) {
             p.plans += 1;
+            p.recent.retain(|t| now.duration_since(*t) < RATE_WINDOW);
+            p.recent.push(now);
         }
     }
 
@@ -399,7 +419,7 @@ pub(crate) fn listen(path: &Path, deliver: impl Fn(Plan) + Send + Sync + 'static
                 continue; // dropped: another user's process gets nothing
             }
             // Each connection is read on its own thread (it may take up to 10 s), at most
-            // MAX_READERS at once; beyond that the connection is closed unanswered (D159).
+            // MAX_READERS at once; beyond that the connection is closed unanswered (D181).
             if readers.fetch_add(1, Ordering::SeqCst) >= MAX_READERS {
                 readers.fetch_sub(1, Ordering::SeqCst);
                 continue;
@@ -645,16 +665,34 @@ pub(crate) fn outcome(results: &[Value]) -> &'static str {
     } else if sent == codes.len() {
         "sent"
     } else if sent > 0 {
-        "partial" // some went through: the agent must not simply retry them all (D159)
+        "partial" // some went through: the agent must not simply retry them all (D181)
     } else if codes
         .iter()
         .any(|c| matches!(*c, "declined" | "cancelled" | "canceled"))
     {
         "cancelled"
+    } else if codes.iter().all(|c| FAILURES.contains(c)) {
+        "error" // nothing decided against it: the engine or the chain failed (D223)
     } else {
         "denied"
     }
 }
+
+/// Engine codes for a request that stopped before anything was sent and before anyone said no.
+/// They are `error`, which the MCP server treats as safe to retry; the user's and the policy's
+/// refusals stay `denied`. Codes that can follow a partial send (`not_sent`, `unknown_outcome`,
+/// `disconnected`, `expired`, `engine_error`) stay out (D223).
+const FAILURES: &[&str] = &[
+    "preflight_failed",
+    "keystore_mismatch",
+    "signing_failed",
+    "bad_rpc",
+    "indexer_unavailable",
+    "busy",
+    "bad_request",
+    "bad_message",
+    "bad_version",
+];
 
 /// The message that goes with a `partial` outcome: how many requests went through.
 pub(crate) fn summary(results: &[Value]) -> String {
@@ -776,7 +814,7 @@ mod tests {
             a.verdict(&id("claude-code", &"cd".repeat(32)), now),
             Verdict::Ask
         );
-        a.ran(&claude);
+        a.ran(&claude, now);
         assert!(
             a.lines(now)[0].starts_with("claude-code · key ")
                 && a.lines(now)[0].ends_with("1 request")
@@ -793,6 +831,26 @@ mod tests {
         assert!(a.revoke("nobody").is_empty());
         assert_eq!(a.revoke("all").len(), 1);
         assert!(a.lines(now).is_empty());
+    }
+
+    // regression: D222
+    #[test]
+    fn an_allowed_agent_cant_flood_the_user_with_plans() {
+        let now = Instant::now();
+        let mut a = Agents::default();
+        let claude = id("claude-code", KEY);
+        a.allow(&claude, now);
+        for _ in 0..RATE_PLANS {
+            assert_eq!(a.verdict(&claude, now), Verdict::Allowed);
+            a.ran(&claude, now);
+        }
+        assert_eq!(a.verdict(&claude, now), Verdict::Limited);
+        // Another allowed agent has its own budget.
+        let other = id("cursor", &"cd".repeat(32));
+        a.allow(&other, now);
+        assert_eq!(a.verdict(&other, now), Verdict::Allowed);
+        // The window slides: ten minutes on, the agent may ask again.
+        assert_eq!(a.verdict(&claude, now + RATE_WINDOW), Verdict::Allowed);
     }
 
     #[test]
@@ -954,6 +1012,27 @@ mod tests {
         );
         let c = clean(&[json!({"intent": "Pay", "code": "over-cap!"})]);
         assert_eq!(c[0], json!({"intent": "pay", "code": "overcap"}));
+    }
+
+    // regression: policy-engine D223
+    #[test]
+    fn a_failed_preflight_is_an_error_not_a_denial() {
+        assert_eq!(
+            outcome(&[json!({"intent": "pay", "code": "preflight_failed"})]),
+            "error"
+        );
+        assert_eq!(
+            outcome(&[json!({"intent": "pay", "code": "bad_rpc"})]),
+            "error"
+        );
+        assert_eq!(
+            outcome(&[
+                json!({"intent": "pay", "code": "preflight_failed"}),
+                json!({"intent": "pay", "code": "policy_denied"}),
+            ]),
+            "denied",
+            "a real no wins over a fault"
+        );
     }
 
     #[test]
