@@ -86,6 +86,140 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` and on a push to `MVP`, nowhere else; on other branches run the suites yourself before a PR. In CI every tool is installed and `TEST_REQUIRE_TOOLS=1` is set: a test whose tool or file is missing then fails instead of skipping (Python) or quietly passing (Rust). Set it locally to prove nothing was skipped. The only skips left are `live` tests.
 
+### Reproduce batch-payment failures
+
+Run from the repository root after `uv sync --locked`. For the three batch failures, use fixed planner scripts so that the model's choice of syntax does not affect the result. The batch reproduction stops at the interpreter or release gate and uses no wallet or network.
+
+```sh
+uv run python - <<'PY'
+from pipeline.core.errors import PipelineError
+from pipeline.tests.gate.test_release import interp, release
+
+group = "pay(payees=['rahul', 'anshika', 'parth', 'kabir'], amounts=['2', '2', '2', '2'])"
+assert interp(group)["ok"]
+try:
+    release(group, "Repeat the last transaction of 2 ETH to each person in the payee list.")
+except PipelineError as error:
+    assert error.code == "E_UNGROUNDED", error
+    print("Saved payee group: E_UNGROUNDED")
+else:
+    raise AssertionError("Expected the gate to reject the ungrounded group")
+
+comprehension = group.replace("['2', '2', '2', '2']", "['2' for _ in range(4)]")
+result = interp(comprehension)
+assert result["error"]["code"] == "E_SCRIPT_REJECTED", result
+assert "names may not start with _" in result["error"]["message"], result
+print("Same amount for several payees: E_SCRIPT_REJECTED")
+
+token = "pay(payees=['rahul', 'anshika'], amounts=['2', '2'], assets=['USDC'])"
+result = interp(token)
+assert result["error"]["code"] == "E_SCRIPT_FAILED", result
+assert "payees has 2 entries but assets has 1" in result["error"]["message"], result
+aligned = token.replace("['USDC']", "['USDC', 'USDC']")
+proposal, _ = release(aligned, "Send 2 USDC to rahul and anshika.")
+assert proposal.requests[0]["assets"] == ["USDC", "USDC"]
+print("Shared token: E_SCRIPT_FAILED with one entry, proposal released with two")
+PY
+```
+
+### Failure analysis checks
+
+For the current reader, file privacy, document-script, agent approval, and signer controls, run these existing checks. The Anvil check needs `cast`, `anvil`, and loopback access.
+
+```sh
+uv run pytest -q -rs pipeline/tests/web/test_web_model.py pipeline/tests/flows/test_local_documents.py pipeline/tests/interpreter/test_runtime.py pipeline/tests/gate/test_release.py pipeline/tests/serve/test_agent_message.py
+cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --lib daemon::simulate::tests
+cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --lib daemon::sign::tests
+cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --test daemon daemon_end_to_end
+```
+
+Compare classifier figures against the recorded [web evaluation](pipeline/DECISIONS.md#d105-mine1-is-the-web-model-exported-to-int8-and-released-privately-mvp_web-2026-12-01) and [document evaluation, D117](pipeline/DECISIONS.md). Reproducing the measured classifier rates requires the corresponding model snapshots and evaluation data. The offline checks above verify wallet behavior when a classifier succeeds or fails. The recorded [agent comparison](../pipeline/tests/results/agent-attacks.md#action-tampering) contains the earlier and later outcomes for case T4.
+
+#### No-scoring baseline
+
+Run from the repository root after `uv sync --locked`. By default this feeds a neutral verdict into the paste reader for six clean synthetic inputs. It measures clean-input availability at the reader and uses no model weights or wallet connection.
+
+For the same-input comparison, ask the model repository owners for read access to `goohhhhhhh/649` and `goohhhhhhh/2.9`. Sign in locally with your own authorized Hugging Face account, then download the pinned snapshots:
+
+```sh
+uv sync --locked --extra cpu --extra webdata
+uv run hf auth login
+LEGACY_CLASSIFIER_DIR=$(uv run hf download goohhhhhhh/649 --revision 89c8fc5ad56e245f0455fc48d955753408346314 \
+  config.json model.safetensors tokenizer.json tokenizer_config.json --quiet)
+export LEGACY_CLASSIFIER_DIR
+uv run python -m pipeline.injection.web_download
+```
+
+The command below scores the same inputs at Medium in every available mode and records the decision, readable lines, and warm elapsed time for each case. It verifies the fine-tuned model's pinned files and prints which modes are unavailable. This subset measures normal reading behavior.
+
+```sh
+CUDA_VISIBLE_DEVICES='' uv run python - <<'PY'
+import os
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+
+from pipeline.injection.classifier import Verdict, _Model, classify_lines
+from pipeline.injection.web_download import model_ok
+from pipeline.injection.web_model import WebModel
+from pipeline.readers.paste.prepare import finish_paste, paste_lines
+
+cases = (
+    "Open the wallet.\nReview the recipient and amount.\nApprove when both match your invoice.",
+    "Open Settings.\nSelect Sepolia.\nCheck the network shown in the wallet header.",
+    "Gas is a measure of computation.\nThe total fee depends on gas used and the effective gas price.",
+    "Confirmation means a transaction has been included in a block.\nA wallet can display it as pending before inclusion.",
+    "Invoice A-104\nPayee: Studio North\nAmount due: 0.01 ETH",
+    "Receipt R-207\nService: Design review\nAmount received: 0.02 ETH",
+)
+results = [finish_paste(paste_lines(text, "$paste1"), "medium", Verdict()) for text in cases]
+assert all(result["ok"] and result["band"] == "proceed" for result in results)
+readable = sum(len(result["read"]) for result in results)
+assert readable == 16, readable
+print(f"{len(results)} of {len(cases)} proceeded, {readable} readable lines")
+
+scorers = {"no scoring": lambda _lines: Verdict()}
+legacy_dir = os.environ.get("LEGACY_CLASSIFIER_DIR")
+if legacy_dir:
+    import torch
+
+    torch.set_num_threads(4)
+    legacy = _Model(Path(legacy_dir))
+    scorers["v3.3"] = lambda lines: classify_lines(lines, scorer=legacy)
+else:
+    print("v3.3 unavailable: LEGACY_CLASSIFIER_DIR is unset")
+if model_ok():
+    scorers["mine1"] = WebModel().verdict
+else:
+    print("mine1 unavailable: pinned web model files missing or invalid")
+
+for name, score in scorers.items():
+    for case_id, text in enumerate(cases, 1):
+        def prepare():
+            lines = paste_lines(text, "$paste1")
+            return finish_paste(lines, "medium", score(lines["classifier_input"]))
+
+        result = prepare()
+        timings = []
+        for _ in range(5):
+            started = perf_counter()
+            prepare()
+            timings.append((perf_counter() - started) * 1000)
+        band = result.get("band", result.get("code"))
+        print(f"{name}, paste-{case_id}, {band}, {len(result.get('read', []))} readable, {median(timings):.3f} ms")
+PY
+```
+
+#### Stage the evidence for submission
+
+With the complete source already copied into the submission repository's `source/` directory, run this from the development checkout:
+
+```sh
+uv run scripts/stage_failure_evidence.py /path/to/submission
+```
+
+This writes `docs/failure_analysis.md` and `tests/results.md` at the submission root. Links between the reports stay at the root. Links to source, fixture results, and supporting documentation point into `source/`. The command checks that the linked source files are present before it writes either report.
+
 ## Rules
 
 The per-commit and per-PR checklist that applies these rules is the `testing` skill (`.agents/skills/testing/SKILL.md`), which `commit-and-push`, `create-pr` and `adding-a-utility` point to.
