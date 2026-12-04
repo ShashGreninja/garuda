@@ -98,6 +98,8 @@ Grafana provisions five dashboards from `observability/grafana/dashboards/`: **O
 
 ## Cost and failure
 
+The [wallet test findings](WALLET-TEST-FINDINGS.md#telemetry-resource-use-and-tor) summarize the December runs, including resource spot checks, dashboard and alert evaluations, and payments that settled with the collector stopped.
+
 - **Off:** one atomic load per call site; no thread, no allocation, nothing on the wire. The `trace` fields are not sent.
 - **On:** one background thread per process. Spans wait in a queue of 4096 and are sent every 2 seconds or 256 at a time; a full queue drops new spans. A POST that can't connect in 500 ms, or takes over 2 s, loses that batch. Nothing waits on telemetry: a dead collector never slows or fails a payment, and the daemon's lock, prompts and signing are untouched.
 - **No new dependency** in the daemon or the pipeline: OTLP/HTTP JSON is written by hand over a `TcpStream` (`policy-engine/telemetry`), and the pipeline writes lines on stderr. No async runtime, no HTTP library, no OpenTelemetry SDK in the signing process.

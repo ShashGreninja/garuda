@@ -1,4 +1,21 @@
-# Wallet observability and latency follow-up
+# Wallet benchmark and observability results, December 4, 2026
+
+See the [combined wallet test findings](WALLET-TEST-FINDINGS.md) for the extension validation and December 3 baseline alongside this run.
+
+## Results at a glance
+
+| Check | What the run showed |
+| --- | --- |
+| Payments on Anvil | All 240 measured warm payment attempts returned successful receipts. The eight cases covered direct and invoice payments in the terminal and Chrome, through Ollama and zkAPI. |
+| Warm payment latency | With Ollama, median direct payments took 8.96 s in the terminal and 9.10 s in Chrome. Median invoice turns took 16.56 s and 20.38 s respectively. See [invoice preparation](#invoice-preparation-and-extraction) for the separately timed attachment and model stages. |
+| Balance reads | 46 of 120 measured warm attempts returned `ok`. The other 74 returned `E_SCRIPT_REJECTED`. The benchmark recorded result codes without grading answer correctness or isolating the rejection cause. |
+| Chat | Both front ends completed all 30 measured warm turns per Ollama and zkAPI case. The separate terminal OpenRouter case completed 26 of 30. Four returned `E_MODEL_UNAVAILABLE`. |
+| Read-only Sepolia RPC | Both routes returned the expected chain ID in 30 of 30 measured warm requests. Median latency was 0.441 s over direct HTTPS and 1.560 s through Tor. |
+| Telemetry and outage | All five Grafana dashboards rendered. All 10 Prometheus rules reported healthy evaluations. A terminal payment settled with the collector stopped, and the collector-down alert cleared after restart. |
+
+Warm latency percentiles count successful attempts only. The payment approval timings come from automation. The resource figures come from four separate invoice spot checks, and the Tor comparison covers one read-only method against one endpoint. These results describe the tested revision and environment.
+
+## Test environment
 
 Run on December 4, 2026 (IST) from `MVP-doc1` at `d5afc2d3`. The wallet, policy engine, and Chrome native host were release builds on Ubuntu 24.04.5 under WSL 2. The host had an AMD Ryzen 7 7840HS and an NVIDIA RTX 3050 Laptop GPU with 6 GiB VRAM. Chrome for Testing was 158.0.8127.91. Local inference used Ollama 0.40.2 with `qwen2.5:7b-instruct` (Q4_K_M). The disposable Anvil chain used chain ID 31337 and one-second mining. The stack used Jaeger 2.1.0, Prometheus 3.0.1, Grafana 11.3.0, and OpenTelemetry Collector Contrib 0.115.1. The isolated ports were 13000 for Grafana, 19090 for Prometheus, 17686 for Jaeger, and 14318 for OTLP.
 
@@ -139,7 +156,7 @@ The public Sepolia RPC at `ethereum-sepolia-rpc.publicnode.com` handled `eth_cha
 | `ef_span_duration_count` | 43 | 32 |
 | `ef_span_duration_count{span_name="engine.wait_receipt"}` | 1 | 1 |
 
-Observed series come from the test stack's scrape history. The final scrape column is a point-in-time check. A zero in both columns means the workload did not produce an observable series for the query.
+Observed series come from the test stack's scrape history. The final scrape column is a point-in-time check. A zero in both columns means no series matched the query during the observed window.
 
 ## Collector outage
 
@@ -154,4 +171,8 @@ While the isolated collector was stopped, a terminal slash-command payment settl
 - The initial terminal payment sequence produced confirmed payments, then one turn exceeded the 115-second harness deadline. The isolated Ollama runner was still generating and later requests failed while waiting for it. That initial sequence was retained separately. The measured payment series were restarted with fresh conversations.
 - The interrupted Chrome direct balance-read case was restarted from the beginning when access settings changed. Its partial samples are outside the measured series.
 
-See [the previous run](OBSERVABILITY-TEST-REPORT.md) and [the observability reference](OBSERVABILITY.md). The generated measurement summary and Jaeger trace JSON for this run are under `/home/ashmit/ef-obs-doc1.pbkTKW/` in WSL.
+## Evidence and related runs
+
+The measurement summary, Jaeger trace JSON, and resource samples were saved in the original WSL run directory at `/home/ashmit/ef-obs-doc1.pbkTKW/`. The tables above retain the reported measurements and example trace IDs.
+
+The [December 3 baseline](OBSERVABILITY-TEST-REPORT.md) records the earlier spot checks. Use the [observability guide](OBSERVABILITY.md) to start the stack and look up span and metric definitions.

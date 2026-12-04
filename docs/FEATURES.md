@@ -141,6 +141,8 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 ## Observability
 
+See the [wallet test findings](WALLET-TEST-FINDINGS.md#telemetry-resource-use-and-tor) for measured telemetry coverage, resource use, and read-only Tor results.
+
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Traces across the wallet, the pipeline and the engine | Live (off by default) | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`; [OBSERVABILITY.md](OBSERVABILITY.md) | `EF_OTEL=1`. One trace per message: the front end's turn, the pipeline's stages and model calls, the engine's prompts, Cedar, chain calls, signing and receipts. In Jaeger (policy-engine D191, pipeline D114) |

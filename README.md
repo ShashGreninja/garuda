@@ -90,6 +90,8 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 
 [docs/TESTING.md](docs/TESTING.md) explains the test types and their tags, what each suite needs, and the rules for adding tests.
 
+See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension validation, live Anvil results, and observability checks.
+
 ## Layout
 
 | Path | What |

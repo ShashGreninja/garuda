@@ -1,5 +1,7 @@
 # Wallet observability and latency observations
 
+This is the December 3 baseline. See the [combined wallet test findings](WALLET-TEST-FINDINGS.md) for how it relates to the extension validation and the December 4 benchmark.
+
 Run on December 3, 2026 (IST) from `MVP-observation-testing` at `31143475`. The wallet, daemon, and Chrome native host were release builds on Ubuntu 24.04.5 under WSL 2. The machine had a Ryzen 7 7840HS and an RTX 3050 Laptop GPU with 6 GiB of VRAM. The run used Chrome for Testing 158, Ollama 0.40.2 with `qwen2.5:7b-instruct` (Q4_K_M), and an isolated Anvil chain (31337) with one-second mining.
 
 ## Latency

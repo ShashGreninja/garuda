@@ -113,7 +113,7 @@ For the interfaces between processes, start with the [front end and pipeline pro
 
 ## Tests and observations
 
-- On `MVP-observation-testing` at `31143475`, Jaeger traced approved payments through the front end, pipeline, policy checks, signing path, and receipt wait. Prometheus returned metrics, all five Grafana dashboards rendered, and a transfer settled with the collector stopped. Two live payments with warm local Ollama and automated approval took 8.03 s in Chrome and 8.54 s in the terminal. The [observability report](docs/OBSERVABILITY-TEST-REPORT.md) includes model failures, the unmeasured invoice path, and the incomplete remote-model and Tor comparisons.
+- The latest benchmark confirmed all 240 measured warm payments on Anvil across the terminal and Chrome. Balance reads returned `ok` in 46 of 120 warm attempts. The combined report covers extension validation, invoice timing, resource use, and telemetry. [Wallet test findings](docs/WALLET-TEST-FINDINGS.md)
 - The [historical baseline](docs/TESTING.md#baseline-mvp-at-1933a46f-before-any-change) records test totals and the missing-Tesseract failure at `1933a46f`. The [mutation audit](docs/TESTING.md#mutation-testing-and-coverage-2026-12-01) explains how the suite missed the exact spending cap and what the regression now checks.
 - The [external-agent report](pipeline/tests/results/agent-attacks.md) records the scripted outcomes, remaining weaknesses, and trade-offs. The [test guide](docs/TESTING.md#running) gives the commands for the Python, Rust, Solidity, and extension suites. The [test index](docs/TEST-INDEX.md) maps coverage to components.
 
