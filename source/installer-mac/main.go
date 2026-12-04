@@ -1,0 +1,138 @@
+// Garuda installs the wallet: it reads the machine, proposes an installation map the user can
+// change, asks for the privacy mode and installs what the manifest lists for that map.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	args := os.Args[1:]
+	uninstall := len(args) > 0 && args[0] == "uninstall"
+	if uninstall {
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("garuda", flag.ExitOnError)
+	demo := fs.Bool("demo", false, "walk through the whole install without changing anything")
+	manifestPath := fs.String("manifest", "", "read the component list from this file instead of the built-in one")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: garuda [--demo] [--manifest FILE]\n       garuda uninstall [--demo]")
+		fs.PrintDefaults()
+	}
+	_ = fs.Parse(args)
+
+	raw := demoManifest
+	if *manifestPath != "" {
+		b, err := os.ReadFile(*manifestPath)
+		if err != nil {
+			fail(err)
+		}
+		raw = b
+	}
+	man, err := LoadManifest(raw)
+	if err != nil {
+		fail(err)
+	}
+	// The built-in manifest is a demo: its components aren't fixed yet (the harness is still
+	// changing). A real install needs a real manifest.
+	if man.Demo && !*demo && !uninstall {
+		fail(fmt.Errorf("the built-in manifest (%s) is a demo: run with --demo, or give a real one with --manifest", man.Release))
+	}
+	if !*demo && os.Geteuid() != 0 {
+		elevate()
+	}
+	if uninstall {
+		fmt.Print(uninstallPlan(*demo))
+		if *demo || !confirm("Remove Garuda? [y/N] ") {
+			return
+		}
+		if err := Uninstall(); err != nil {
+			fail(err)
+		}
+		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
+		return
+	}
+	privacy, err := runUI(man, *demo)
+	if err != nil {
+		fail(err)
+	}
+	if privacy != "" {
+		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
+			fail(err)
+		}
+		// A network that blocks Tor leaves the wallet unable to reach the chain: say so (D203).
+		if privacy != "regular" && !waitTor(torAddr, 2*time.Minute, os.Stdout) {
+			fmt.Println("\nTor can't connect from this network: it may block Tor. Until it can, the wallet can't\n" +
+				"reach the chain or remote models. Try another network, or run garuda again and pick Regular\n" +
+				"(or turn Tor off in the wallet's Preferences, F6).")
+		}
+		fmt.Println("Done. Open a new terminal and run: wallet")
+	}
+}
+
+// elevate runs Garuda again through sudo, which asks for the password itself; SUDO_USER then
+// names the owner.
+func elevate() {
+	self, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	sudo, err := exec.LookPath("sudo")
+	if err != nil {
+		fail(fmt.Errorf("Garuda installs system pieces and needs root, and sudo isn't installed"))
+	}
+	fmt.Fprintln(os.Stderr, "Garuda needs root to install the engine and its service. Asking sudo.")
+	fail(syscall.Exec(sudo, append([]string{"sudo", "--", self}, os.Args[1:]...), os.Environ()))
+}
+
+func confirm(q string) bool {
+	fmt.Print(q)
+	var a string
+	fmt.Scanln(&a)
+	return strings.EqualFold(a, "y")
+}
+
+// uninstallPlan says what `garuda uninstall` removes and what it keeps. Wallet data stays, and so
+// does the policy-engine user that owns it, so a later install can read it again.
+func uninstallPlan(demo bool) string {
+	var b strings.Builder
+	b.WriteString(wordmark() + "\n")
+	if demo {
+		b.WriteString(sChip.Render("DEMO") + sMuted.Render("  nothing on this machine is changed") + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
+	b.WriteString(sText.Render("Removes:") + "\n")
+	for _, s := range []string{
+		InstallRoot + " (Ollama, its models, Tesseract, Tor)",
+		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
+		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
+		"the policy engine's launch daemon (" + plistPath + ")",
+		"Tor's launch daemon (" + torPlist + ") and its data in " + torHome,
+		"the extension's native-host registrations",
+	} {
+		b.WriteString(sMuted.Render("  − ") + sText.Render(s) + "\n")
+	}
+	b.WriteString("\n" + sText.Render("Keeps:") + "\n")
+	for _, s := range []string{
+		engineHome + ": your store, history and keystores",
+		"the _policyengine account and pe-clients group, which own that data",
+		"the " + torUser + " account",
+		"~/.config/wallet: model settings and API keys",
+		"LibreOffice in /Applications (other apps may use it)",
+	} {
+		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
+	}
+	return b.String()
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "garuda:", err)
+	os.Exit(2)
+}

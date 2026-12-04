@@ -1,5 +1,0 @@
-#!/bin/sh
-# The wallet's MCP server, for your own agent (Claude Code, Codex, Antigravity): it talks MCP on
-# stdin and stdout and hands scripts to a wallet started with `wallet --agent` (docs/AGENT-INBOX.md).
-# Garuda installs it as /usr/local/bin/wallet-mcp.
-exec /opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp "$@"

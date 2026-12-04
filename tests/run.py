@@ -16,8 +16,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
-ROOT = Path(__file__).resolve().parent.parent
-REPORT = ROOT / "tests/results.json"
+SUBMISSION = Path(__file__).resolve().parent.parent
+ROOT = SUBMISSION / "source"
+REPORT = SUBMISSION / "tests/results.json"
 POLICY = ROOT / "policy-engine"
 SEED = "7"
 SECTION_2_CASES = {
@@ -79,8 +80,10 @@ def suites(logs: Path) -> list[Suite]:
                                     for file in js_files)),
         Suite("go-installer", (Command(("go", "test", "-count=1", "-json", "./..."),
                                       ROOT / "installer-mac", parser="go"),)),
+        Suite("go-installer-linux", (Command(("go", "test", "-count=1", "-json", "./..."),
+                                            ROOT / "installer", parser="go"),)),
         Suite("runner-checks", (Command((sys.executable, "-m", "unittest", "discover",
-                                         "-s", "tests"), parser="gate"),)),
+                                         "-s", "tests"), SUBMISSION, parser="gate"),)),
         Suite("test-index", (Command(("uv", "run", "--no-sync", "scripts/test_index.py", "--check"),
                                     parser="gate"),)),
     ]
@@ -194,10 +197,10 @@ def execute(suite: Suite, logs: Path, env: dict[str, str]) -> dict:
 
 
 def source_digest() -> str:
-    tracked = subprocess.check_output(("git", "ls-files", "-z"), cwd=ROOT).split(b"\0")
+    tracked = subprocess.check_output(("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "source", "tests"), cwd=SUBMISSION).split(b"\0")
     digest = hashlib.sha256()
     for name in sorted(set(tracked) - {b"", b"tests/results.json"}):
-        path = ROOT / os.fsdecode(name)
+        path = SUBMISSION / os.fsdecode(name)
         data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
         digest.update(name + b"\0" + hashlib.sha256(data).digest())
     return digest.hexdigest()

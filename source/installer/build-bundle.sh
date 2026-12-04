@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Builds Garuda's offline bundle (policy-engine D235): garuda, its manifest.json and our files in
+# one folder, plus a .tar of it to hand over. The person who gets it runs `sudo ./garuda` in the
+# unpacked folder. The install can download Ollama, its models, distribution packages and the
+# optional coding clients. Python, the pipeline's packages and Foundry's cast come from their official
+# releases here, checked against the SHA-256 each publishes, and go into the bundle.
+#
+#   installer/build-bundle.sh [--base-url URL]
+#
+# --base-url writes a manifest that downloads our files from URL instead (for when they're
+# hosted); the files to upload are the same.
+#
+# Needs: podman (or docker: ENGINE=docker), Go, uv, git, network. The Rust
+# binaries are built in an Ubuntu 22.04 container, so they run on glibc 2.35 and newer (Ubuntu
+# 22.04+, Debian 12+, Fedora 36+). Both injection models must be downloaded first (they're
+# private; see SETUP.md):
+#   uv run python -m pipeline.injection.download && uv run python -m pipeline.injection.web_download
+# Output: installer/dist/garuda-RELEASE/ and installer/dist/garuda-RELEASE.tar. Caches go in
+# ~/.cache/garuda-bundle.
+set -euo pipefail
+R=$(cd "$(dirname "$0")/.." && pwd)
+ENGINE=${ENGINE:-podman}
+CACHE=${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle}
+export PATH=$HOME/.local/go/bin:$PATH
+step() { echo "== $(date +%T) $*"; }
+# Third-party releases, each checked against the SHA-256 its publisher lists.
+PY_BUILD=20261201 PY_VERSION=3.14.10
+PY=cpython-$PY_VERSION+$PY_BUILD-x86_64-unknown-linux-gnu-install_only.tar.gz
+PY_URL=https://github.com/astral-sh/python-build-standalone/releases/download/$PY_BUILD
+FOUNDRY_VERSION=1.9.0
+FOUNDRY=foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz
+FOUNDRY_URL=https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION
+export PY_VERSION FOUNDRY_VERSION   # for bundle-manifest.py
+# fetch URL FILE SUMS_FILE: FILE into the cache, kept only if SUMS_FILE (from the same release)
+# lists its SHA-256.
+fetch() {
+  local want
+  want=$(curl -sSfL "$1/$3" | awk -v f="$2" '{n=$2; sub(/^[*.\/]+/, "", n)} n == f {print $1}')
+  [[ -n $want ]] || { echo "$2 is not in $1/$3" >&2; exit 1; }
+  if [[ ! -f $CACHE/$2 ]] || ! echo "$want  $CACHE/$2" | sha256sum -c --quiet 2>/dev/null; then
+    curl -sSfL -o "$CACHE/$2.part" "$1/$2"
+    echo "$want  $CACHE/$2.part" | sha256sum -c --quiet || { echo "$2: SHA-256 mismatch" >&2; exit 1; }
+    mv "$CACHE/$2.part" "$CACHE/$2"
+  fi
+}
+
+RELEASE=$(date +%Y%m%d)-$(git -C "$R" rev-parse --short HEAD)
+if [[ -n $(git -C "$R" status --porcelain -- policy-engine pipeline schemas installer pyproject.toml uv.lock) ]]; then
+  echo "note: uncommitted changes; the pipeline comes from HEAD, the binaries from the working tree" >&2
+fi
+OUT=$R/installer/dist/garuda-$RELEASE W=$CACHE/work
+rm -rf "$OUT" "$W" && mkdir -p "$OUT" "$W" "$CACHE"
+
+step "both injection models, checked against the pipeline's pins"
+for m in "document-model injection_classifier pipeline.injection.download" \
+         "web-model web_classifier pipeline.injection.web_download"; do
+  read -r file dir module <<<"$m"
+  (cd "$R" && uv run -q --no-sync python -I -c "
+import hashlib, importlib, sys
+pins = importlib.import_module('$module').SHA256
+for name, want in pins.items():
+    got = hashlib.sha256(open('pipeline/injection/models/$dir/' + name, 'rb').read()).hexdigest()
+    if got != want: sys.exit('$dir/' + name + ' does not match its pin: download it again')
+") || { echo "the $file is missing or wrong: run the download above" >&2; exit 1; }
+  tar czf "$OUT/$file.tar.gz" -C "$R/pipeline/injection/models/$dir" model_int8.onnx tokenizer.json calibration.json
+done
+
+step "zkAPI source at its pinned commit"
+eval "$(grep -E '^readonly (ZKAPI_SOURCE_COMMIT|ZKAPI_VERSION)=' "$R/policy-engine/scripts/install-zkapi-clientd.sh")"
+cp -a "$R/vendor/zkapi" "$W/zksrc"
+
+step "Rust binaries in Ubuntu 22.04 (glibc 2.35)"
+mkdir -p "$CACHE/rust"
+"$ENGINE" run --rm -v "$R:/src:ro,Z" -v "$W/zksrc:/zk:ro,Z" -v "$CACHE/rust:/cache:Z" \
+  docker.io/library/ubuntu:22.04 bash -euc '
+    export DEBIAN_FRONTEND=noninteractive RUSTUP_HOME=/cache/rustup CARGO_HOME=/cache/cargo PATH=/cache/cargo/bin:$PATH
+    apt-get update -qq && apt-get install -y -qq curl ca-certificates gcc g++ make pkg-config libssl-dev >/dev/null
+    [ -x /cache/cargo/bin/cargo ] || curl -sSf https://sh.rustup.rs | sh -s -- -q -y --profile minimal --no-modify-path
+    rustup -q update stable >/dev/null
+    cargo build -q --release --locked --manifest-path /src/policy-engine/Cargo.toml --workspace --bins --target-dir /cache/target
+    cargo build -q --release --locked --manifest-path /src/policy-engine/bridge/Cargo.toml --target-dir /cache/target-bridge
+    cargo build -q --release --locked --manifest-path /zk/zkapi-walletd/Cargo.toml --bin zkapi --target-dir /cache/target-zk'
+newest_glibc() { objdump -T "$1" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1; }
+
+step core
+mkdir -p "$W/core"
+cp "$CACHE/rust/target/release/"{policy-engine,wallet} "$CACHE/rust/target-bridge/release/wallet-host" \
+   "$R/policy-engine/scripts/"{policy-engine.service,wallet-mcp} "$W/core/"
+tar czf "$OUT/core.tar.gz" -C "$W/core" .
+
+step "cast, from Foundry $FOUNDRY_VERSION"
+fetch "$FOUNDRY_URL" "$FOUNDRY" "foundry_v${FOUNDRY_VERSION}_linux_amd64.sha256"
+mkdir -p "$W/cast" && tar xzf "$CACHE/$FOUNDRY" -C "$W/cast" cast && tar czf "$OUT/cast.tar.gz" -C "$W/cast" cast
+
+step zkapi
+z=$W/zkapi && mkdir -p "$z/bin" "$z/share/zkapi-clientd/proof-setup"
+(cd "$W/zksrc/zkapi-clientd" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$ZKAPI_VERSION" \
+  -o "$z/bin/zkapi-clientd" ./cmd/zkapi-clientd)
+cp "$CACHE/rust/target-zk/release/zkapi" "$z/bin/zkapi-walletd"
+cp "$W/zksrc/zkapi-walletd/protocol/setup/v2/"* "$z/share/zkapi-clientd/proof-setup/"
+tar czf "$OUT/zkapi.tar.gz" -C "$z" .
+
+for b in "$W/core/"{policy-engine,wallet,wallet-host} "$z/bin/zkapi-walletd" "$W/cast/cast"; do
+  echo "   $(basename "$b") needs $(newest_glibc "$b")"
+done
+
+step "Python $PY_VERSION"
+fetch "$PY_URL" "$PY" SHA256SUMS
+cp "$CACHE/$PY" "$OUT/python.tar.gz"
+
+step "pipeline, from HEAD, and its locked packages as wheels (no PyTorch, D236)"
+mkdir -p "$W/app" && git -C "$R" archive HEAD:source pipeline schemas pipeline-outputs agent-skill agent-config pyproject.toml README.md | tar -x -C "$W/app"
+install -D -m 0644 "$R/installer/connect-agent.py" "$W/app/installer/connect-agent.py"
+rm -rf "$W/app/pipeline/injection/models" && tar czf "$OUT/pipeline.tar.gz" -C "$W/app" .
+mkdir -p "$W/wheels/wheels" "$W/py" && tar xzf "$CACHE/$PY" -C "$W/py"
+(cd "$R" && uv export -q --frozen --no-dev --no-emit-project --emit-index-url) > "$W/wheels/requirements.lock"
+# Wheels for glibc 2.35 (Ubuntu 22.04) and older, whatever the build machine has; each is checked
+# against the lock's hashes. pip takes each platform tag literally, so every level is listed.
+plats=(--platform manylinux2014_x86_64 --platform manylinux2010_x86_64 --platform manylinux1_x86_64)
+for v in $(seq 5 35); do plats+=(--platform "manylinux_2_${v}_x86_64"); done
+"$W/py/python/bin/python3" -m pip download -q --disable-pip-version-check --require-hashes --no-deps \
+  --only-binary=:all: "${plats[@]}" -d "$W/wheels/wheels" -r "$W/wheels/requirements.lock"
+tar czf "$OUT/wheels.tar.gz" -C "$W/wheels" .
+
+step "headless browser"
+(cd "$R" && PLAYWRIGHT_BROWSERS_PATH=$W/browsers uv run -q --no-sync python -m playwright install --only-shell chromium >/dev/null)
+tar czf "$OUT/browsers.tar.gz" -C "$W/browsers" .
+
+step garuda
+(cd "$R/installer" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/garuda" .)
+install -m 0644 "$R/installer/Connect-CodexDesktop.ps1" "$OUT/Connect-CodexDesktop.ps1"
+install -m 0644 "$R/installer/Connect-AgentWindows.ps1" "$OUT/Connect-AgentWindows.ps1"
+uv run -q --no-project python -I "$R/installer/bundle-manifest.py" "$OUT" "$RELEASE" "$@"
+
+step "the bundle"
+tar cf "$OUT.tar" -C "$(dirname "$OUT")" "$(basename "$OUT")"
+(cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT").tar" > "$(basename "$OUT").tar.sha256")
+du -sh "$OUT.tar" && cat "$OUT.tar.sha256"
+echo "Hand over $OUT.tar; on the other machine: tar xf garuda-$RELEASE.tar && cd garuda-$RELEASE && sudo ./garuda"

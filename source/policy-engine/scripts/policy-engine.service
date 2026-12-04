@@ -1,0 +1,56 @@
+# The policy engine daemon (D72). Installed by setup-engine-user.sh.
+# It runs as the policy-engine user; only members of pe-clients can reach its socket.
+# Network and RPC: /etc/policy-engine/env (root, 0600), e.g.
+#   POLICY_NETWORK=sepolia
+#   POLICY_RPC_URL=https://...
+[Unit]
+Description=Policy engine daemon for the AI-assisted wallet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=policy-engine
+Group=pe-clients
+Environment=HOME=/var/lib/policy-engine
+Environment=POLICY_NETWORK=sepolia
+EnvironmentFile=-/etc/policy-engine/env
+ExecStart=/usr/local/bin/policy-engine daemon --socket /run/policy-engine/engine.sock --network ${POLICY_NETWORK}
+Restart=on-failure
+
+# /run/policy-engine: the group may reach the socket (0660) and nothing else.
+RuntimeDirectory=policy-engine
+RuntimeDirectoryMode=0750
+# /var/lib/policy-engine: store, history, keystores. Only the engine user.
+StateDirectory=policy-engine
+StateDirectoryMode=0700
+UMask=0077
+
+# Isolation: no new privileges, read-only system, no /home, no core dumps.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+LimitCORE=0
+# Bounds the daemon sets too (BUG-01/02/03/05); these catch what it missed. Tasks covers
+# connection threads and the cast processes it runs.
+MemoryMax=1G
+TasksMax=128
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

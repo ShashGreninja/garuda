@@ -1,0 +1,9 @@
+.git
+**/target
+.venv
+**/__pycache__
+**/node_modules
+frontend
+store.json
+**/*.env
+.env
