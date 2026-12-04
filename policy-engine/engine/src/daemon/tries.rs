@@ -2,6 +2,10 @@
 //! every request is three free guesses. Kept in `tries.json` next to the store: it survives
 //! a restart, and a request that saves an older copy of the store can't reset it. Callers
 //! hold `Ctx::busy`, so there is one writer.
+//!
+//! It fails closed (D202): a `tries.json` that exists but can't be read or parsed locks every
+//! password for `MAX_WAIT` from when it last changed, instead of counting as no wrong guesses.
+//! Removing the file is the manual reset (as the engine user; in demo mode, as the user).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +22,10 @@ const FIRST_WAIT: u64 = 30;
 /// it stays short; it still holds guessing to about 100 a day.
 const MAX_WAIT: u64 = 900;
 
-#[derive(Default, Serialize, Deserialize)]
+/// The kinds of password counted; a damaged file locks each of them.
+const KINDS: [&str; 2] = ["policy", "keystore"];
+
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
 struct Count {
     wrong: u32,
     until: u64,
@@ -28,11 +35,34 @@ fn file(store: &Path) -> PathBuf {
     store.with_file_name("tries.json")
 }
 
+/// The file's counts: none when it doesn't exist; every kind locked when it can't be read.
+fn from_file(store: &Path) -> BTreeMap<String, Count> {
+    let path = file(store);
+    let parsed = match std::fs::read(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
+        Err(e) => Err(e.to_string()),
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+    };
+    parsed.unwrap_or_else(|why| {
+        eprintln!(
+            "{} is damaged ({why}); every password is locked for {MAX_WAIT} s",
+            path.display()
+        );
+        let since = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or_else(now, |d| d.as_secs());
+        let locked = Count {
+            wrong: FREE,
+            until: since.saturating_add(MAX_WAIT),
+        };
+        KINDS.iter().map(|k| (k.to_string(), locked)).collect()
+    })
+}
+
 fn load(store: &Path) -> BTreeMap<String, Count> {
-    std::fs::read(file(store))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    from_file(store)
 }
 
 fn save(store: &Path, all: &BTreeMap<String, Count>) -> Result<(), Stop> {
@@ -96,6 +126,30 @@ pub fn right(store: &Path, kind: &str) -> Result<(), Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fresh(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pe-tries-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = dir.join("store.json");
+        (dir, store)
+    }
+
+    // regression: D202 DR-ENG-1
+    #[test]
+    fn a_damaged_file_locks_every_password_instead_of_counting_none() {
+        let (dir, store) = fresh("damaged");
+        std::fs::write(file(&store), b"{not json").unwrap();
+        for kind in KINDS {
+            assert_eq!(check(&store, kind).unwrap_err().code, "locked", "{kind}");
+        }
+        // The lock runs from when the file was damaged, so it ends; a right guess then repairs it.
+        let mut all = BTreeMap::new();
+        all.insert("policy".to_string(), Count { wrong: 0, until: 0 });
+        std::fs::write(file(&store), serde_json::to_vec(&all).unwrap()).unwrap();
+        assert!(check(&store, "policy").is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     // regression: D90 BUG-04
     #[test]

@@ -10,6 +10,16 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | **Branch** | Built on a branch, not merged yet |
 | **Planned** | Agreed, not built |
 
+## Terminal wallet
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Garuda Home and Chat | Live | `wallet/src/{main,home,look}.rs` | Charcoal surfaces, a shared installer wordmark that transitions into Chat, and a full-height transaction card beside the conversation (D210) |
+| Preferences and privacy levels | Live | F6, `/prefs` | Guided Local and Remote setup, a payment card, and Regular, Enhanced or Maximum privacy (D210) |
+| Assistant reads | Live | Preferences, `/allow reads`, `/deny reads` | On by default. Off blocks assistant reads while the wallet can still show history and Home stats (D210) |
+| Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D210) |
+| Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D211) |
+
 ## Payments
 
 | Feature | Status | Where | Notes |
@@ -52,7 +62,11 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `directory` `payee_rename` | |
-| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
+| Wallet-wide limits | Live | `directory` `wallet_set_cap`; typed `set wallet <name> weekly limit …`; `daemon/pay.rs` `add_wallet_week` | Per payment and weekly, in ETH, USDC and USDT together, over everything the wallet sends to anyone, one-off addresses included; a request's earlier payments and live mandates count; raising or removing needs the policy password (D205) |
+| Rule for unsaved payees | Live | `preferences` `unsaved_payees`; typed `unsaved payees allow\|password\|block`; Preferences card; extension Settings | `allow` (default), `password`, or `block` (saved payees only, no override); towards allow needs the policy password (D206) |
+| Cool-off for new payees | Live | `preferences` `payee_cooloff_hours`; typed `payee cooloff <hours>`; Preferences card; extension Settings | Off by default; paying a payee saved more recently needs the policy password (D207) |
+| Policy decisions recorded and explained | Live | `policy_decisions` (schema v12), `query tx`, `query policy`, `/policy`, the card's "Checked by policy" line | Named Cedar rules (`@id`); the password prompt lists which rules a payment hit (D204) |
+| Proofs about the policy | Live (CI) | `policy-engine/verify`, CI job `policy-proofs` | Cedar's symbolic compiler and cvc5: no rule errors; nothing over a cap or limit without the password; `block` is final; never looser than before (D208) |
 
 ## Tags
 
@@ -121,8 +135,8 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Wallet, engine and `wallet-host` on macOS | Branch | `MVP-Garuda-Installer-MAC` (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
-| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
+| Wallet, engine and `wallet-host` on macOS | Live | PR #115 (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
+| Garuda for macOS (detection, installation map, install, system setup) | Live | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
 
 ## Observability
 
@@ -142,7 +156,7 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D81) | Sandboxed by Landlock (D110); no CLI of its own |
 | Local or remote P-LLM (Planner) and Q-LLM (Extractor) | Live | Preferences card, `models.json` and `<provider>.key`; pipeline D58, D136 | groq, openai, openrouter, ollama or a custom OpenAI-compatible URL; no fallback from the wallet; badge on the status line |
 | Getting started list on Home and guided onboarding | Live | `wallet/src/home.rs`, `onboard.rs` (D112, D136) | Models first; fixed questions, natural-language answers; indexers not yet (pipeline I45) |
-| Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, `pipeline/injection/doc_model.py`, pipeline D36-D40, D117; the wallet's `attach` and `safety` | Needs the document model (`uv run python -m pipeline.injection.download`, with a Hugging Face token: the repository is private, D108) and Tesseract installed. A payment-change notice is treated as an injection (D117). Clean documents interrupted on medium 6.0% (v3.3: 8.3%); attacked documents caught 91.1% (v3.3: 99.6%; pipeline INADEQUACIES 50) |
+| Document filtering (Regular / Enhanced / Maximum) | Live | `pipeline/readers/`, `pipeline/injection/doc_model.py`, pipeline D36-D40, D117. The TUI has `/filter` and a Preferences selector (D220). The extension has a Settings selector. | Needs the document model (`uv run python -m pipeline.injection.download` with a Hugging Face token for the private repository, D108) and Tesseract. A payment-change notice is treated as an injection (D117). Enhanced interrupts 6.0% of clean documents (v3.3: 8.3%) and catches 91.1% of attacked documents (v3.3: 99.6%, pipeline INADEQUACIES 50). |
 | Document provenance in meta (405, 601, 604, 605) | Live (stored) / Planned (card) | `pipeline/gate/release.py`; pipeline D40, policy-engine D108 | The pipeline sends them and the engine stores them; showing them on the card is I41 ([handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
 | Web pages named in a message | Live | `pipeline/readers/web/` (`$webN`, WEB.md); pipeline D47, D48, D106, D107 | HTTPS only; checked like a document (hidden text, injection scan) before any model reads it, with the web model, not the document classifier (clean pages interrupted on medium 1.4%, was 30.4%). Needs Playwright's Chromium and the web model (`uv run python -m pipeline.injection.web_download`, with a Hugging Face token: the repository is private, D108) |
 | Pasted text kept apart from typed text | Live | bracketed paste in the wallet → `paste` segment; `pipeline/readers/paste/` (PASTE.md) | Pasted text is data, never the user's instruction, and is checked like a document, with the web model (pipeline D106) |

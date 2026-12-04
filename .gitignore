@@ -27,3 +27,10 @@ training/web_injection/data/
 
 security-audit/results
 security-audit/sandbox
+
+# Copies macOS/iCloud makes of a file or folder ("name 2.ext", "dir 2"); never real work.
+* 2.*
+* 2/
+# Merge leftovers (a tracked storage.rs.orig sat in the engine for weeks).
+*.orig
+*.rej

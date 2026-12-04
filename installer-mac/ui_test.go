@@ -62,7 +62,7 @@ func TestFlowToDone(t *testing.T) {
 	if m.plan.QLLM != "local" {
 		t.Fatal("r must restore the recommendation")
 	}
-	m = press(m, "down", "down", "down", "right") // LibreOffice: install -> skip
+	m = press(m, "down", "down", "right") // LibreOffice: install -> skip
 	if m.plan.Office != "skip" {
 		t.Fatalf("office = %s", m.plan.Office)
 	}

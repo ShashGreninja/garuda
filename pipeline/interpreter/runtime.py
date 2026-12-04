@@ -23,6 +23,10 @@ Information-flow rules (CaMeL):
 - every value carries provenance (values.py); untrusted values come only from qllm_extract;
 - an `if` or comprehension filter may not branch on an untrusted value, so document
   content can't choose which requests are made;
+- nor may a document's record count (D118): the records of a `many` schema are a DocList, whose
+  len() is untrusted and whose truth can't be tested; a value a loop or comprehension over one
+  writes counts as read from the document, and no intent may be called inside such a loop
+  (one call with lists does the same, and its values are confirmed);
 - intent calls are checked against the intent's pydantic model at the call (with every
   pick option), so a wrong shape stops the program at its line, before anything is sent.
 """
@@ -41,8 +45,8 @@ from ..catalog.spec import CONDITION_ARGS, INTENTS, TOOLS
 from ..core.doc_contract import RELIABILITY, LineTag, worst
 from ..core.errors import PipelineError
 from .schema_types import SchemaSpec
-from .values import (CONFIG, TOOL, UNTRUSTED, DocRef, Pick, Record, RecordChoice, ScriptError, Tracked, project,
-                     to_wire)
+from .values import (CONFIG, TOOL, UNTRUSTED, DocList, DocRef, Pick, Record, RecordChoice, ScriptError, Tracked,
+                     project, to_wire)
 
 MAX_SCRIPT_CHARS = 6000
 MAX_STATEMENTS = 80
@@ -195,6 +199,7 @@ class Interpreter:
         self.groups: dict[str, dict] = {}
         self.conds: dict[str, dict] = {}
         self.path: list[list[str]] = []
+        self.doc_loops: list[DocList] = []   # the DocLists the running loops and comprehensions go over (D118)
 
     # ---- entry -----------------------------------------------------------------------------
     def run(self) -> list[Emitted]:
@@ -214,17 +219,31 @@ class Interpreter:
         if isinstance(node, ast.Pass):
             return
         if isinstance(node, ast.Assign):
-            self.vars[node.targets[0].id] = self._expr(node.value)
+            value = self._expr(node.value)
+            if self.doc_loops:
+                # Set or not, and to what, depends on how many records the document has.
+                value = _taint(value, self.doc_loops[-1])
+            self.vars[node.targets[0].id] = value
             return
         if isinstance(node, ast.Expr):
             self._expr(node.value)
             return
         if isinstance(node, ast.For):
             items = self._iterable(self._expr(node.iter), node.lineno)
-            for item in items:
-                self.vars[node.target.id] = item
-                for s in node.body:
-                    self._stmt(s)
+            if isinstance(items, DocList):
+                self.doc_loops.append(items)
+            try:
+                for item in items:
+                    self.vars[node.target.id] = item
+                    for s in node.body:
+                        self._stmt(s)
+            finally:
+                if isinstance(items, DocList):
+                    self.doc_loops.pop()
+            if isinstance(items, DocList):
+                # With no records the loop doesn't run and these keep their old values: that too is
+                # the document's choice, so they are its values whether or not the loop ran.
+                self._taint_names(_assigned(node), items)
             return
         if isinstance(node, ast.If):
             test = self._expr(node.test)
@@ -236,6 +255,10 @@ class Interpreter:
                 self._stmt(s)
             return
         raise ScriptError("unsupported statement", node.lineno)  # pragma: no cover - check() refuses it
+
+    def _taint_names(self, names: set[str], doc: DocList) -> None:
+        for name in names & set(self.vars):
+            self.vars[name] = _taint(self.vars[name], doc)
 
     def _branches(self, cond: Condition, node: ast.If) -> None:
         """Plan both branches; the wallet runs one. Names set in a branch don't outlive it."""
@@ -270,12 +293,24 @@ class Interpreter:
             return self._index(self._expr(node.value), self._expr(node.slice), line)
         if isinstance(node, ast.ListComp):
             gen = node.generators[0]
+            items = self._iterable(self._expr(gen.iter), line)
+            doc = items if isinstance(items, DocList) else None
             out = []
-            for item in self._iterable(self._expr(gen.iter), line):
-                self.vars[gen.target.id] = item
-                if all(self._truth(self._expr(c), line) for c in gen.ifs):
-                    out.append(self._expr(node.elt))
-            return out
+            if doc is not None:
+                self.doc_loops.append(doc)
+            try:
+                for item in items:
+                    self.vars[gen.target.id] = item
+                    if all(self._truth(self._expr(c), line) for c in gen.ifs):
+                        elt = self._expr(node.elt)
+                        # One element per record: even a literal here says how many records there are.
+                        out.append(_taint(elt, doc) if doc is not None else elt)
+            finally:
+                if doc is not None:
+                    self.doc_loops.pop()
+            if doc is not None:
+                self._taint_names({gen.target.id}, doc)
+            return doc.like(out) if doc is not None else out
         if isinstance(node, ast.Compare):
             return self._compare(node, line)
         if isinstance(node, ast.BoolOp):
@@ -304,7 +339,8 @@ class Interpreter:
             if value.untrusted:
                 raise ScriptError("the program may not branch on a value read from a document", line)
             return bool(value.value)
-        if isinstance(value, (Pick, Record, RecordChoice, DocRef)):
+        if isinstance(value, (Pick, Record, RecordChoice, DocRef, DocList)):
+            # A DocList's truth is whether the document stated any record (D118).
             raise ScriptError("the program may not branch on document content", line)
         if isinstance(value, (list, dict)):
             return bool(value)
@@ -365,6 +401,8 @@ class Interpreter:
         if name == "len":
             if len(args) != 1 or kwargs or not isinstance(args[0], list):
                 raise ScriptError("len() takes one list", line)
+            if isinstance(args[0], DocList):
+                return args[0].tracked(len(args[0]))   # the document decided this number (D118)
             return Tracked(len(args[0]))
         if name in INTENTS:
             if args:
@@ -461,9 +499,7 @@ class Interpreter:
         records = [Record({k: tracked(r, k, v) for k, v in r.items()}, source, doc.handle, doc.tainted)
                    for r in rows]
         if spec.many:
-            if len(records) > MAX_LOOP:
-                records = records[:MAX_LOOP]
-            return records
+            return DocList(records[:MAX_LOOP], source, doc.handle, doc.tainted)
         if len(records) == 1:
             return records[0]
         group = f"g{len(self.groups) + 1}"
@@ -471,6 +507,10 @@ class Interpreter:
         return RecordChoice(group, tuple(records), doc.handle)
 
     def _emit(self, intent: str, kwargs: dict, line: int):
+        if self.doc_loops:
+            # How many requests (and whether any) would be the document's choice (D118).
+            raise ScriptError(f"{intent}() can't be called once per record of a document; make one call with lists, "
+                              f"e.g. pay(payees=[r.address for r in rows], amounts=[r.amount for r in rows])", line)
         spec = INTENTS[intent]
         allowed = {f.name for f in spec.fields}
         extra = set(kwargs) - allowed
@@ -581,7 +621,32 @@ def _amount_text(value):
     return value
 
 
+def _assigned(loop: ast.For) -> set[str]:
+    """Every name a loop can set: its target and each assignment or inner loop target in its body."""
+    names = {loop.target.id}
+    for n in ast.walk(loop):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            names.add(n.id)
+    return names
+
+
+def _taint(value, doc: DocList):
+    """`value` as written under a loop over `doc`'s records (D118): its trusted scalars become
+    untrusted, from that document. Document values keep their own provenance."""
+    if isinstance(value, Tracked):
+        return value if value.untrusted else doc.tracked(value.value)
+    if isinstance(value, DocList):
+        return value.like(_taint(v, doc) for v in value)
+    if isinstance(value, list):
+        return [_taint(v, doc) for v in value]
+    if isinstance(value, dict):
+        return {k: _taint(v, doc) for k, v in value.items()}
+    return value                  # records, picks and documents are already the document's
+
+
 def _is_untrusted(v) -> bool:
+    if isinstance(v, DocList):
+        return True               # even empty: that it is empty is the document's
     if isinstance(v, Tracked):
         return v.untrusted
     if isinstance(v, list):

@@ -1,6 +1,6 @@
 //! MVP-pr48. Tor for chain traffic (D185): every `cast` and `curl` the engine runs against a
 //! remote RPC or the indexer goes through a local Tor SOCKS proxy while the
-//! `Tor for chain traffic` preference is on (the default). A loopback URL (anvil, a local
+//! `Tor for chain traffic` preference is on. A loopback URL (anvil, a local
 //! indexer) always stays direct. Tor being down fails the call; nothing falls back to a
 //! direct connection.
 //!
@@ -88,7 +88,7 @@ pub fn explain(detail: &str) -> Option<String> {
         || d.contains(&format!("port {}", addr().rsplit(':').next().unwrap_or("")));
     (on() && proxy).then(|| {
         format!(
-            "Tor isn't reachable at {}: start tor, or turn \"Tor · chain traffic\" off in Preferences (F6)",
+            "Tor isn't reachable at {}: start Tor, or select Regular privacy in Preferences (F6)",
             addr()
         )
     })

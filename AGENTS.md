@@ -44,12 +44,12 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 ## Build and test (pipeline)
 
 ```sh
-uv sync --extra cpu
+uv sync                                                         # the wallet's pipeline; add --extra cpu --extra webdata for training/
 uv run pytest                                                   # offline: fake models, fake engine
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # real models (Ollama, or OpenRouter with a key)
 ```
 
-Always go through `uv` (never call `python` directly); add dependencies with `uv add`, then re-export `pipeline/requirements.txt`.
+Always go through `uv` (never call `python` directly); add dependencies with `uv add`; `uv.lock` is the only lock file.
 
 ## Build and test (policy engine)
 

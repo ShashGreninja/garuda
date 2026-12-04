@@ -161,7 +161,8 @@ class Settings:
                     continue
                 if ref.backend not in BACKENDS:
                     raise _bad(f"{role}: backend must be local or remote")
-                if ref.backend == "remote" and ref.endpoint not in self.remote:
+                if (ref.backend == "remote" and ref.endpoint not in self.remote
+                        and self.inference_mode != "zkapi"):
                     raise _bad(f"{role}: remote endpoint {ref.endpoint!r} is not in remote")
 
     def role(self, name: str) -> RoleModels:
@@ -170,7 +171,10 @@ class Settings:
         return getattr(self, name)
 
     def timeout_for(self, ref: ModelRef) -> float:
-        return self.local_timeout if ref.backend == "local" else self.remote[ref.endpoint].timeout
+        if ref.backend == "local":
+            return self.local_timeout
+        endpoint = self.remote.get(ref.endpoint)
+        return endpoint.timeout if endpoint else 90.0
 
     # Only the old CLI banner (pipeline/__main__.py) reads these two; delete them with it.
     def local_enabled(self) -> bool:

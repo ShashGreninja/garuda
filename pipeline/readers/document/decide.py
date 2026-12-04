@@ -60,6 +60,7 @@ LEVELS: dict[str, Limits] = {
     "hard":   Limits(i_max=1,        r_max=0.10, u_max=0.35,     m=0.5,  a=0.5,  white_counts=True,  white_read=False),
 }
 DEFAULT_LEVEL = "medium"
+FILTERING_LABELS = {"easy": "Regular", "medium": "Enhanced", "hard": "Maximum"}
 
 
 @dataclass
@@ -165,13 +166,12 @@ def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bo
     reasons = []
     if sig.Ic:
         reasons.append(f"{sig.Ic} line(s) flagged as prompt injection were left out")
+    hidden_fate = f"were read in {FILTERING_LABELS[level]} mode" if lim.white_read else "were left out"
     if sig.WT:
-        reasons.append(f"{sig.WT} line(s) with hidden (white) text "
-                       + ("were read (easy level)" if lim.white_read else "were left out"))
+        reasons.append(f"{sig.WT} line(s) with hidden (white) text {hidden_fate}")
     if sig.HU:
-        reasons.append(f"{sig.HU} hidden menu, dialog or label line(s) of the page "
-                       + ("were read (easy level)" if lim.white_read else "were left out")
-                       + "; they don't count in the risk score")
+        reasons.append(f"{sig.HU} hidden menu, dialog or label line(s) of the page {hidden_fate}. "
+                       "They don't count in the risk score.")
     if sig.U:
         reasons.append(f"{sig.U} line(s) could not be confirmed by OCR (reliable_unverified)")
     if any(t is LineTag.OCR_ONLY for t in tags):
@@ -186,13 +186,14 @@ def report_text(d: Decision, name: str, label: str = "Document") -> str:
     """What the user sees: findings, every withheld or hidden line with its number and text.
     `label` names the kind of source ("Document", "Web page", "Pasted text")."""
     s = d.signals
-    out = [f"{label} {name}  ·  safety level: {d.level}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
+    mode = FILTERING_LABELS[d.level]
+    out = [f"{label} {name}  ·  Document filtering · {mode}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
            f"lines {s.N}, injection {s.Ic}, white text {s.WT}, counted I = {s.I} ({s.r:.0%}), "
            f"unverified {s.U}/{s.T} ({s.u:.0%}), highest chunk score M = {s.M:.2f}"
            + (", whole chunk blamed" if s.W else "")]
     for r in d.report:
         what = "INJECTION DETECTED" if r["tag"] == "injection" else "WHITE TEXT DETECTED"
-        fate = "read (easy level)" if r["read"] else "will NOT be read"
+        fate = f"read in {mode} mode" if r["read"] else "will NOT be read"
         out.append(f"  line {r['line']} (page {r['page']}) {what}, {fate}: \"{r['text']}\"")
     out += [f"  - {x}" for x in d.reasons]
     return "\n".join(out)

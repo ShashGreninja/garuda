@@ -15,3 +15,11 @@ def test_a_fetch_only_message_is_taught_as_chat():
 def test_web_pages_are_no_longer_listed_as_something_to_refuse():
     # fetch_web is a tool (for acting on a page); the refusal list must not contradict it.
     assert "(mainnet, real money, other chains)" in SYSTEM
+
+
+@pytest.mark.regression("pipeline D121")
+def test_payment_support_comes_from_the_engines_assets():
+    from pipeline.pllm.planner import capabilities, payment_support
+    assert payment_support(["ETH", "USDC", "USDT"]) == "Payments and payment requests here support ETH, USDC, USDT."
+    assert payment_support([]) == "Payments and payment requests here support ETH."
+    assert "unsupported" not in capabilities(["ETH", "USDT"])

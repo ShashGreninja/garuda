@@ -6,6 +6,7 @@
 
 mod agent;
 mod editor;
+mod effects;
 mod export;
 mod fmt;
 mod guard;
@@ -51,7 +52,7 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -170,6 +171,7 @@ fn main() -> Result<()> {
     );
     app.hello();
     let mut terminal = ratatui::init();
+    app.intro = Some(Instant::now());
     // Where the terminal can tell Shift+Enter from Enter, Shift+Enter adds a line.
     // Alt+Enter and Ctrl+J do everywhere.
     let mut enhanced = matches!(
@@ -238,6 +240,7 @@ enum Who {
     Note,
     /// `table::table` text: the title and header lines are drawn bold.
     Table,
+    History,
     /// What the pipeline produced (its JSON, the SQL): shown only after `/debug on`.
     Debug,
     /// Text bars (`home::chart_text`): each section's title line is drawn bold.
@@ -253,6 +256,8 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
+    /// `query policy` (D204): the Cedar policy the engine enforces and its hash.
+    Policy,
     /// A `hello` whose `ready` lists the networks (`rpcs`).
     Networks,
     Sql,
@@ -328,13 +333,14 @@ struct Nav {
     now: Screen,
     back: Vec<Screen>,
     fwd: Vec<Screen>,
+    transition_started: Option<Instant>,
 }
 
 impl Nav {
     fn go(&mut self, to: Screen) {
         if to != self.now {
             self.back.push(self.now);
-            self.now = to;
+            self.move_to(to);
             self.fwd.clear();
         }
     }
@@ -344,7 +350,7 @@ impl Nav {
             return false;
         };
         self.fwd.push(self.now);
-        self.now = to;
+        self.move_to(to);
         true
     }
 
@@ -353,8 +359,22 @@ impl Nav {
             return false;
         };
         self.back.push(self.now);
-        self.now = to;
+        self.move_to(to);
         true
+    }
+
+    fn move_to(&mut self, to: Screen) {
+        self.now = to;
+        self.transition_started = Some(Instant::now());
+    }
+
+    fn transition_progress(&self, now: Instant) -> f32 {
+        const DURATION: Duration = Duration::from_millis(240);
+        let elapsed = self
+            .transition_started
+            .map_or(DURATION, |start| now.saturating_duration_since(start));
+        let remaining = 1.0 - (elapsed.as_secs_f32() / DURATION.as_secs_f32()).min(1.0);
+        1.0 - remaining * remaining
     }
 }
 
@@ -370,11 +390,15 @@ enum Ev {
     PipeExit(u64),
     /// A zkAPI panel job's report (`zkpanel`).
     Zk(zkpanel::ZkEv),
+    Ollama(String, Vec<String>),
+    ZkStart(u64, Result<server_manager::ServerManager, String>),
 }
 
 struct Modal {
     id: String,
     prompt: Prompt,
+    /// Who asked, when an external agent did (D201): drawn in red on the prompt.
+    origin: Option<String>,
     input: Zeroizing<String>,
     /// `NewPassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
@@ -385,6 +409,8 @@ struct Modal {
     edits: Vec<TagEdit>,
     sel: usize,
     tag_input: Option<String>,
+    tag_link: bool,
+    scroll: Option<u16>,
     /// The tag picker's highlighted row; on a `Mode` popup, the highlighted option.
     pick: usize,
     /// `Mode`: save the pick as the default (the engine asks for the policy password).
@@ -409,11 +435,23 @@ enum Click {
     /// A popup button: the key it stands for.
     Key(KeyCode),
     Screen(Screen),
+    Help,
+    Attach,
+    Detach,
+    AttachChoice(usize),
     Back,
     Forward,
     View(panel::View),
     /// A payment on the approval card: select it.
     Payment(usize),
+    Speed(usize),
+    ModeOption(usize),
+    AskOption(usize),
+    KeystoreFile(usize),
+    Tag(usize),
+    TagOption(usize),
+    FocusPassword,
+    PrefChoice(usize, usize),
     /// The network badge in the header: open or close the network list.
     Chain,
     /// The wallet's name in the header: open the list of wallets.
@@ -422,6 +460,7 @@ enum Click {
     Pick(usize),
     /// The ⚙ tab in the header: the Preferences card.
     Prefs,
+    DocumentFiltering,
     /// A row of that card.
     Pref(usize),
 }
@@ -441,6 +480,11 @@ const NETWORKS: [&str; 4] = ["anvil", "sepolia", "ephemery", "hoodi"];
 #[derive(Default)]
 struct Hits {
     targets: Vec<(Rect, Click)>,
+    details: Vec<(Rect, String)>,
+    side_panel: Option<(Rect, u16)>,
+    popup_body: Option<(&'static str, Rect, usize, usize)>,
+    popup_border: Option<(&'static str, Rect)>,
+    composer_outline: Option<Rect>,
     /// The prompt box, the width its text wraps at, and its first visible row.
     input: Rect,
     input_width: usize,
@@ -455,6 +499,25 @@ struct Hits {
 }
 
 impl Hits {
+    fn popup(&mut self) {
+        self.targets.clear();
+        self.details.clear();
+        self.boxes.clear();
+        self.side_panel = None;
+        self.popup_body = None;
+        self.popup_border = None;
+        self.composer_outline = None;
+    }
+
+    fn buttons(&mut self, area: Rect, targets: impl IntoIterator<Item = (Rect, Click)>) {
+        for (r, click) in targets {
+            let rect = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+            if rect.intersection(area) == rect && !rect.is_empty() {
+                self.targets.push((rect, click));
+            }
+        }
+    }
+
     fn at(&self, x: u16, y: u16) -> Option<Click> {
         let p = ratatui::layout::Position { x, y };
         (self.targets.iter().rev())
@@ -524,6 +587,7 @@ struct App {
     w: UnixStream,
     n: u32,
     log: Vec<(Who, String)>,
+    history_log: HashMap<usize, (Value, Option<usize>)>,
     editor: editor::Editor,
     /// How many lines the chat is scrolled up from the bottom (PgUp/PgDn).
     chat_back: u16,
@@ -556,16 +620,22 @@ struct App {
     strikes: guard::Strikes,
     /// `NO_COLOR` and `WALLET_ASCII`, applied to every frame.
     look: look::Look,
+    effects: std::cell::RefCell<effects::Effects>,
     /// The mouse is captured (hover, wheel); `/mouse off` gives selection back to the terminal.
     mouse_on: bool,
     /// Where the mouse last was, for the full-address hover.
     mouse: Option<(u16, u16)>,
+    intro: Option<Instant>,
     /// A drag selection: the box it stays in, where it started and where it is now.
     sel: Option<(Rect, Pos, Pos)>,
     /// A list open under the header (networks or wallets), with the highlighted row.
     menu: Option<(Menu, usize)>,
     /// The Preferences card, open.
     prefs: Option<prefs::Prefs>,
+    assistant_reads: bool,
+    privacy_change: Option<(String, prefs::Privacy)>,
+    zk_start_generation: u64,
+    zk_starting: bool,
     modal: Option<Modal>,
     pending: HashMap<String, Kind>,
     payer: Option<String>,
@@ -584,11 +654,12 @@ struct App {
     view: panel::View,
     rows: Value,
     scroll: u16,
+    card_scroll: u16,
     refreshed: Instant,
     /// The last approval card and how its request ended (`None` while it runs).
     last_card: Option<(Card, Option<String>)>,
-    /// Where the open card's speed chips were drawn, for a click to pick one.
-    chips: std::cell::RefCell<Vec<(Rect, usize)>>,
+    /// What the mouse scrolled to in the current non-engine popup.
+    popup_scroll: std::cell::Cell<Option<(&'static str, usize)>>,
     /// When the user sent the current prompt, and its text: `requested_at` and meta 105.
     asked: Option<(u64, String)>,
     /// The rest of the prompt's plan, sent one item after another.
@@ -685,12 +756,17 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let mut config = models.models.to_config(None, "medium", &json!(payer));
+        let mut config = models.models.to_config(
+            None,
+            prefs::DocumentFiltering::default().level(),
+            &json!(payer),
+        );
         config["inference"] = json!({"mode": "normal", "proxy_socket": null});
         App {
             w,
             n: 0,
             log: Vec::new(),
+            history_log: HashMap::new(),
             editor: editor::Editor::default(),
             chat_back: 0,
             flash: None,
@@ -704,6 +780,7 @@ impl App {
                 now: Screen::Home,
                 back: Vec::new(),
                 fwd: Vec::new(),
+                transition_started: None,
             },
             wallets: Value::Null,
             balance_at: None,
@@ -713,11 +790,17 @@ impl App {
             busy_since: None,
             strikes: guard::Strikes::default(),
             look: look::Look::from_env(),
+            effects: Default::default(),
             mouse_on: std::env::var("WALLET_MOUSE").map_or(true, |v| v != "off"),
             mouse: None,
+            intro: None,
             sel: None,
             menu: None,
             prefs: None,
+            assistant_reads: true,
+            privacy_change: None,
+            zk_start_generation: 0,
+            zk_starting: false,
             modal: None,
             pending: HashMap::new(),
             payer,
@@ -731,9 +814,10 @@ impl App {
             view: panel::View::Card,
             rows: Value::Null,
             scroll: 0,
+            card_scroll: 0,
             refreshed: Instant::now(),
             last_card: None,
-            chips: Default::default(),
+            popup_scroll: Default::default(),
             asked: None,
             queue: VecDeque::new(),
             models,
@@ -779,63 +863,64 @@ impl App {
     ) -> Result<()> {
         loop {
             terminal.draw(|f| self.draw(f))?;
-            if event::poll(Duration::from_millis(50))? {
+            let redraw_ms = if self.nav.transition_progress(Instant::now()) < 1.0
+                || self.effects.borrow().running()
+            {
+                16
+            } else {
+                50
+            };
+            if event::poll(Duration::from_millis(redraw_ms))? {
                 match event::read()? {
                     Event::Key(k) if k.kind == KeyEventKind::Press => {
+                        self.intro = None;
                         if !self.key(k)? {
                             return Ok(());
                         }
-                        if self.zkapi_setup_pending {
-                            let _ = ratatui::crossterm::execute!(
-                                std::io::stdout(),
-                                DisableBracketedPaste
-                            );
-                            if self.mouse_on {
-                                let _ = ratatui::crossterm::execute!(
-                                    std::io::stdout(),
-                                    DisableMouseCapture
-                                );
-                            }
-                            if *enhanced {
-                                let _ = ratatui::crossterm::execute!(
-                                    std::io::stdout(),
-                                    PopKeyboardEnhancementFlags
-                                );
-                                *enhanced = false;
-                            }
-                            ratatui::restore();
-                            self.finish_zkapi_setup();
-                            *terminal = ratatui::init();
-                            if matches!(
-                                ratatui::crossterm::terminal::supports_keyboard_enhancement(),
-                                Ok(true)
-                            ) && ratatui::crossterm::execute!(
-                                std::io::stdout(),
-                                PushKeyboardEnhancementFlags(
-                                    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                                )
-                            )
-                            .is_ok()
-                            {
-                                *enhanced = true;
-                            }
-                            if self.mouse_on {
-                                self.mouse_on = ratatui::crossterm::execute!(
-                                    std::io::stdout(),
-                                    EnableMouseCapture
-                                )
-                                .is_ok();
-                            }
-                            let _ = ratatui::crossterm::execute!(
-                                std::io::stdout(),
-                                EnableBracketedPaste
-                            );
-                        }
                     }
-                    Event::Mouse(m) => self.mouse_event(m),
+                    Event::Mouse(m) => {
+                        if matches!(m.kind, MouseEventKind::Down(_)) {
+                            self.intro = None;
+                        }
+                        self.mouse_event(m);
+                    }
                     Event::Paste(text) => self.paste(text),
                     _ => {}
                 }
+            }
+            if self.zkapi_setup_pending {
+                let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+                if self.mouse_on {
+                    let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableMouseCapture);
+                }
+                if *enhanced {
+                    let _ = ratatui::crossterm::execute!(
+                        std::io::stdout(),
+                        PopKeyboardEnhancementFlags
+                    );
+                    *enhanced = false;
+                }
+                ratatui::restore();
+                self.finish_zkapi_setup();
+                *terminal = ratatui::init();
+                if matches!(
+                    ratatui::crossterm::terminal::supports_keyboard_enhancement(),
+                    Ok(true)
+                ) && ratatui::crossterm::execute!(
+                    std::io::stdout(),
+                    PushKeyboardEnhancementFlags(
+                        KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    )
+                )
+                .is_ok()
+                {
+                    *enhanced = true;
+                }
+                if self.mouse_on {
+                    self.mouse_on =
+                        ratatui::crossterm::execute!(std::io::stdout(), EnableMouseCapture).is_ok();
+                }
+                let _ = ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
             }
             if self.refreshed.elapsed() >= REFRESH {
                 self.refresh();
@@ -949,6 +1034,8 @@ impl App {
             }
             Ev::PipeExit(_) => {}
             Ev::Zk(e) => self.zk_event(e),
+            Ev::Ollama(id, names) => self.prefs_local_models(&id, names),
+            Ev::ZkStart(generation, result) => self.zk_start_result(generation, result),
         }
         self.onboard_tick();
     }
@@ -1044,6 +1131,9 @@ impl App {
 
     /// Asks for every wallet's balance, quietly, for the header and Home.
     fn refresh_balance(&mut self) {
+        if self.chain_privacy_pending() {
+            return;
+        }
         self.balance_at = Some(Instant::now());
         let request = json!({"intent": "status", "sections": ["wallets"], "requested_at": now()});
         self.send(Kind::Context(Ctx::Balance), |id| ToEngine::Submit {
@@ -1106,6 +1196,7 @@ impl App {
             return Ok(true);
         }
         if self.ask.is_some() {
+            self.popup_scroll.set(None);
             self.ask_key(k.code);
             return Ok(true);
         }
@@ -1125,11 +1216,12 @@ impl App {
             return Ok(true);
         }
         if let Some((m, i)) = self.menu {
+            self.popup_scroll.set(None);
             let last = self.menu_rows(m).len().saturating_sub(1);
             match k.code {
                 KeyCode::Up => self.menu = Some((m, i.saturating_sub(1))),
                 KeyCode::Down => self.menu = Some((m, (i + 1).min(last))),
-                KeyCode::Enter => return Ok(self.pick(m, i)),
+                KeyCode::Enter => return Ok(self.pick(m, i, false)),
                 _ => self.menu = None,
             }
             return Ok(true);
@@ -1145,6 +1237,7 @@ impl App {
             return Ok(true);
         }
         let e = &mut self.editor;
+        let mut edited = false;
         match k.code {
             KeyCode::Char('o') if ctrl => self.attach = Some(AttachBox::default()),
             KeyCode::Char('d') if ctrl => self.detach(),
@@ -1155,6 +1248,7 @@ impl App {
                 let typed = e.text();
                 if let Some((name, _, _)) = pipeline::complete(typed.trim()).first() {
                     e.set(&format!("{name} "));
+                    edited = true;
                 }
             }
             KeyCode::F(3) | KeyCode::Tab => {
@@ -1164,11 +1258,8 @@ impl App {
                     panel::View::History => panel::View::Card,
                 };
             }
-            KeyCode::Up if shift => self.scroll = self.scroll.saturating_sub(1),
-            KeyCode::Down if shift => {
-                let n = self.rows.as_array().map_or(0, Vec::len);
-                self.scroll = (self.scroll + 1).min(n.saturating_sub(1) as u16);
-            }
+            KeyCode::Up if shift => self.scroll_panel(-1),
+            KeyCode::Down if shift => self.scroll_panel(1),
             KeyCode::PageUp => self.chat_back = self.chat_back.saturating_add(PAGE),
             KeyCode::PageDown => self.chat_back = self.chat_back.saturating_sub(PAGE),
             KeyCode::Up => e.up(),
@@ -1194,6 +1285,7 @@ impl App {
                 } else {
                     e.backspace()
                 };
+                edited = gone.is_some();
                 // A paste's mark: its text goes with it.
                 if let Some((PASTE, i)) = gone
                     && i < self.pastes.len()
@@ -1201,9 +1293,18 @@ impl App {
                     self.pastes.remove(i);
                 }
             }
-            KeyCode::Enter if alt || shift => e.newline(),
-            KeyCode::Char('j') if ctrl => e.newline(),
-            KeyCode::Char(c) if !ctrl => e.insert(c),
+            KeyCode::Enter if alt || shift => {
+                e.newline();
+                edited = true;
+            }
+            KeyCode::Char('j') if ctrl => {
+                e.newline();
+                edited = true;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                e.insert(c);
+                edited = true;
+            }
             KeyCode::Esc if !e.is_empty() => {
                 e.clear();
                 self.pastes.clear();
@@ -1217,11 +1318,15 @@ impl App {
             KeyCode::Enter => return Ok(self.enter()),
             _ => {}
         }
+        if edited && !self.editor.is_empty() && self.look.color {
+            self.effects.get_mut().typed(Instant::now());
+        }
         Ok(true)
     }
 
     /// A key in the attach popup: a path is typed, pasted or dragged in; Tab completes it.
     fn attach_key(&mut self, k: KeyEvent) {
+        self.popup_scroll.set(None);
         let Some(b) = self.attach.as_mut() else {
             return;
         };
@@ -1244,8 +1349,12 @@ impl App {
             }
             KeyCode::Backspace => {
                 b.path.pop();
+                b.found.clear();
             }
-            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => b.path.push(c),
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                b.path.push(c);
+                b.found.clear();
+            }
             _ => {}
         }
     }
@@ -1302,7 +1411,7 @@ impl App {
     /// Bracketed paste: into an open engine prompt's field (a password or a path), the
     /// attach popup or the Preferences card's field; else a paste segment
     /// of the next message.
-    fn paste(&mut self, text: String) {
+    fn paste(&mut self, mut text: String) {
         if let Some(m) = &mut self.modal {
             if m.tag_input.is_none() {
                 m.input.push_str(text.trim_end_matches(['\r', '\n']));
@@ -1313,8 +1422,9 @@ impl App {
             b.path.push_str(text.trim());
             return;
         }
-        if let Some(t) = self.prefs.as_mut().and_then(|p| p.typing.as_mut()) {
-            t.push_str(text.trim());
+        if self.prefs.is_some() {
+            self.prefs_paste(&text);
+            text.zeroize();
             return;
         }
         if self.ask.is_some() || self.shown.is_some() || self.prefs.is_some() {
@@ -1322,6 +1432,9 @@ impl App {
         }
         self.pastes.push(text);
         self.editor.insert(PASTE);
+        if self.look.color {
+            self.effects.get_mut().typed(Instant::now());
+        }
     }
 
     /// Empties the prompt box: the text with pastes in place, what the chat shows for it
@@ -1346,29 +1459,68 @@ impl App {
         (text, shown, segments)
     }
 
+    fn scroll_panel(&mut self, rows: i16) {
+        let Some((_, limit)) = self.hits.borrow().side_panel else {
+            return;
+        };
+        let scroll = match self.view {
+            panel::View::Card => &mut self.card_scroll,
+            panel::View::History => &mut self.scroll,
+        };
+        *scroll = (*scroll).min(limit).saturating_add_signed(rows).min(limit);
+    }
+
     /// The mouse: moving shows the full address under it, the wheel scrolls the chat.
     fn mouse_event(&mut self, m: MouseEvent) {
+        let position = (m.column, m.row);
+        self.mouse = Some(position);
+        let popup_body = self.hits.borrow().popup_body;
         match m.kind {
-            MouseEventKind::Moved => self.mouse = Some((m.column, m.row)),
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if popup_body.is_some() => {
+                if let Some((kind, area, offset, limit)) = popup_body
+                    && look::contains(area, Some(position))
+                {
+                    let step = if m.kind == MouseEventKind::ScrollUp {
+                        -3
+                    } else {
+                        3
+                    };
+                    let next = offset.saturating_add_signed(step).min(limit);
+                    // Keep the keyboard and mouse on the same part of the card.
+                    match kind {
+                        "modal" if let Some(modal) = &mut self.modal => {
+                            modal.scroll = Some(next as u16)
+                        }
+                        "output" if let Some((_, _, scroll)) = &mut self.shown => {
+                            *scroll = next as u16
+                        }
+                        _ => self.popup_scroll.set(Some((kind, next))),
+                    }
+                }
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self
+                    .hits
+                    .borrow()
+                    .side_panel
+                    .is_some_and(|(area, _)| area.contains(Position::new(m.column, m.row))) =>
+            {
+                self.scroll_panel(if m.kind == MouseEventKind::ScrollUp {
+                    -3
+                } else {
+                    3
+                });
+            }
             MouseEventKind::ScrollUp => self.chat_back = self.chat_back.saturating_add(3),
             MouseEventKind::ScrollDown => self.chat_back = self.chat_back.saturating_sub(3),
             MouseEventKind::Down(MouseButton::Left) => {
-                // A speed chip on the card (D139) takes the click before anything else.
-                let hit = (self.chips.borrow().iter())
-                    .find(|(r, _)| r.contains(Position::new(m.column, m.row)))
-                    .map(|(_, i)| *i);
-                if let (Some(i), Some(modal)) = (hit, self.modal.as_mut()) {
-                    modal.speed = i;
-                    modal.speed_focus = true;
-                    return;
-                }
                 let (x, y) = (m.column, m.row);
                 let p = ratatui::layout::Position { x, y };
-                let popup = self.modal.is_some() || self.attach.is_some() || self.keys_help;
+                let button = self.hits.borrow().at(x, y).is_some();
                 let b = (self.hits.borrow().boxes.iter())
                     .find(|b| b.contains(p))
                     .copied();
-                self.sel = b.filter(|_| !popup).map(|b| (b, (x, y), (x, y)));
+                self.sel = b.filter(|_| !button).map(|b| (b, (x, y), (x, y)));
                 self.click(x, y);
             }
             // The selection never leaves the box it started in.
@@ -1429,37 +1581,97 @@ impl App {
             let _ = self.key(KeyEvent::from(code));
             return;
         }
-        // Elsewhere, a click closes the shortcut list, and does nothing behind a popup.
-        if std::mem::take(&mut self.keys_help) || self.attach.is_some() {
+        if let Some(m) = &mut self.modal {
+            let mut key = None;
+            match hit {
+                Some(Click::FocusPassword) => m.speed_focus = false,
+                Some(Click::ModeOption(i)) => m.pick = i,
+                Some(Click::KeystoreFile(i)) => {
+                    m.input.zeroize();
+                    *m.input = (i + 1).to_string();
+                }
+                _ => {}
+            }
+            if let Prompt::Approve { card, .. } = &m.prompt {
+                match hit {
+                    Some(Click::Payment(i)) if i < card.payments.len() && m.tag_input.is_none() => {
+                        m.sel = i;
+                    }
+                    Some(Click::Tag(i)) if i < card.payments.len() && m.tag_input.is_none() => {
+                        m.sel = i;
+                        key = Some(KeyCode::F(4));
+                    }
+                    Some(Click::TagOption(i)) if m.tag_input.is_some() => {
+                        m.pick = i;
+                        key = Some(KeyCode::Enter);
+                    }
+                    Some(Click::Speed(i)) if m.tag_input.is_none() => {
+                        m.speed = i;
+                        m.speed_focus = true;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(key) = key {
+                self.modal_key(KeyEvent::from(key));
+            } else if let Some((_, exact)) =
+                self.hits.borrow().details.iter().rev().find(|(r, exact)| {
+                    r.contains(Position::new(x, y))
+                        && fmt::ids(exact).next() == Some(exact.as_str())
+                })
+            {
+                copy(exact);
+            }
             return;
         }
-        // With a list open, a click picks from it or closes it.
+        if let Some(ask) = &mut self.ask {
+            if let Some(Click::AskOption(i)) = hit {
+                ask.sel = i;
+                self.ask_key(KeyCode::Enter);
+            }
+            return;
+        }
+        if self.shown.is_some() {
+            return;
+        }
+        // A click selects another wallet, or copies the current wallet's address.
         if let Some((m, _)) = self.menu.take() {
             if let Some(Click::Pick(i)) = hit {
-                self.pick(m, i);
+                self.pick(m, i, true);
             }
             return;
         }
-        if let Some(m) = &mut self.modal {
-            if let (Some(Click::Payment(i)), Prompt::Approve { card, .. }) = (hit, &m.prompt)
-                && i < card.payments.len()
-                && m.tag_input.is_none()
-            {
-                m.sel = i;
-            }
-            return;
-        }
-        // With the Preferences card open, a click picks a row or closes it.
-        if let Some(p) = &mut self.prefs {
+        // With the Preferences card open, a click picks an option or opens a section.
+        if self.prefs.is_some() {
             match hit {
-                Some(Click::Pref(i)) if i != p.row => (p.row, p.staged) = (i, None),
-                Some(Click::Pref(_)) => {}
-                _ => self.prefs = None,
+                Some(Click::PrefChoice(row, choice)) => self.prefs_pick(row, choice),
+                Some(Click::Pref(i)) => self.prefs_click(Some(i)),
+                _ => {}
             }
+            return;
+        }
+        if self.zk.open {
+            return;
+        }
+        if let Some(box_) = &mut self.attach {
+            if let Some(Click::AttachChoice(i)) = hit
+                && let Some(name) = box_.found.get(i)
+            {
+                box_.path = name.clone();
+                box_.found.clear();
+                box_.note = None;
+                self.popup_scroll.set(None);
+            }
+            return;
+        }
+        if std::mem::take(&mut self.keys_help) {
             return;
         }
         match hit {
             Some(Click::Screen(s)) => self.nav.go(s),
+            Some(Click::Help) => self.keys_help = true,
+            Some(Click::Attach) => self.attach = Some(AttachBox::default()),
+            Some(Click::Detach) => self.detach(),
             Some(Click::Back) => {
                 self.nav.back();
             }
@@ -1470,9 +1682,19 @@ impl App {
             Some(Click::Chain) if self.ready.is_some() => self.open_menu(Menu::Net),
             Some(Click::Payer) if !self.payers.is_empty() => self.open_menu(Menu::Wallet),
             Some(Click::Prefs) => self.open_prefs(0),
+            Some(Click::DocumentFiltering) => self.open_prefs(prefs::DOCUMENT_FILTERING_ROW),
             Some(
                 Click::Key(_)
+                | Click::AttachChoice(_)
+                | Click::Speed(_)
+                | Click::ModeOption(_)
+                | Click::AskOption(_)
+                | Click::KeystoreFile(_)
                 | Click::Payment(_)
+                | Click::Tag(_)
+                | Click::TagOption(_)
+                | Click::FocusPassword
+                | Click::PrefChoice(_, _)
                 | Click::Chain
                 | Click::Payer
                 | Click::Pick(_)
@@ -1501,16 +1723,20 @@ impl App {
         } else {
             self.full_address(&word)
         };
-        if let Some(a) = full {
-            let what = if a.len() == 66 { "hash" } else { "address" };
-            self.flash(if copy(&a) {
-                format!("Copied the {what} {a}")
-            } else {
-                format!(
-                    "Sent the {what} to the terminal's clipboard; if it didn't arrive, install wl-copy or xsel"
-                )
-            });
+        if let Some(address) = full {
+            self.copy_identifier(&address);
         }
+    }
+
+    fn copy_identifier(&mut self, value: &str) {
+        let what = if value.len() == 66 { "hash" } else { "address" };
+        self.flash(if copy(value) {
+            format!("Copied the {what} {value}")
+        } else {
+            format!(
+                "Sent the {what} to the terminal's clipboard; if it didn't arrive, install wl-copy or xsel"
+            )
+        });
     }
 
     /// The full address or tx hash a shortened one (`0xC511…37f7`) stands for, from what the
@@ -1555,36 +1781,93 @@ impl App {
     /// A one-line box with the full address under the mouse, next to it.
     fn draw_hover(&self, f: &mut Frame) {
         let Some((x, y)) = self.mouse else { return };
-        if self.modal.is_some() || self.attach.is_some() || self.keys_help {
+        let full = self
+            .hits
+            .borrow()
+            .details
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(Position::new(x, y)))
+            .map(|(_, value)| value.clone())
+            .or_else(|| {
+                if self.modal.is_some()
+                    || self.attach.is_some()
+                    || self.keys_help
+                    || self.prefs.is_some()
+                {
+                    return None;
+                }
+                let word = look::word_at(f.buffer_mut(), x, y);
+                self.full_address(&word)
+            });
+        let Some(full) = full else { return };
+        if look::word_at(f.buffer_mut(), x, y) == full {
             return;
         }
-        let word = look::word_at(f.buffer_mut(), x, y);
-        let Some(full) = self.full_address(&word) else {
+        let area = f.area();
+        let w = (full.chars().count() as u16 + 4).max(16).min(area.width);
+        let h = (full.chars().count() as u16).div_ceil(w.saturating_sub(2).max(1)) + 2;
+        let left = x.min(area.right().saturating_sub(w));
+        let mut hits = self.hits.borrow_mut();
+        let mut positions = vec![(left, y.saturating_add(1)), (left, y.saturating_sub(h))];
+        if let Some((_, body, ..)) = hits.popup_body {
+            positions.extend([
+                (left, body.bottom().saturating_add(2)),
+                (
+                    body.right().saturating_add(2),
+                    y.min(area.bottom().saturating_sub(h)),
+                ),
+            ]);
+        }
+        let safe =
+            |tip: &Rect| tip.intersection(area) == *tip && !tip.contains(Position::new(x, y));
+        let positions: Vec<_> = positions
+            .into_iter()
+            .map(|(left, top)| Rect::new(left, top, w, h))
+            .filter(safe)
+            .collect();
+        let Some(tip) = positions
+            .iter()
+            .copied()
+            .find(|tip| {
+                hits.targets
+                    .iter()
+                    .all(|(r, _)| r.intersection(*tip).is_empty())
+            })
+            .or_else(|| positions.first().copied())
+        else {
             return;
         };
-        let area = f.area();
-        let w = (full.chars().count() as u16 + 4).min(area.width);
-        let top = if y + 4 <= area.bottom() {
-            y + 1
-        } else {
-            y.saturating_sub(3)
-        };
-        let left = x.min(area.right().saturating_sub(w));
-        let tip = Rect::new(left, top, w, 3);
+        hits.targets.retain(|(r, _)| r.intersection(tip).is_empty());
         f.render_widget(Clear, tip);
         f.render_widget(
-            Paragraph::new(full.clone()).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(if full.len() == 66 {
-                        " Full hash "
-                    } else {
-                        " Full address "
-                    }),
-            ),
+            Paragraph::new(full.clone())
+                .wrap(Wrap { trim: false })
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(if full.len() == 66 {
+                            " Full hash "
+                        } else if fmt::ids(&full).next() == Some(full.as_str()) {
+                            " Full address "
+                        } else {
+                            " Exact value "
+                        }),
+                ),
             tip,
         );
+    }
+
+    fn wallet_address(&self, name: &str) -> Option<&str> {
+        self.wallets
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(self.directory["payers"].as_array().into_iter().flatten())
+            .filter(|wallet| wallet["name"] == name)
+            .filter_map(|wallet| wallet["address"].as_str())
+            .find(|address| address.len() == 42 && fmt::ids(address).next() == Some(*address))
     }
 
     /// A list's rows (name, whether it is the current one), for drawing and picking.
@@ -1613,8 +1896,8 @@ impl App {
         self.menu = Some((m, at.unwrap_or(0)));
     }
 
-    /// A row picked from a header list. False to quit.
-    fn pick(&mut self, m: Menu, i: usize) -> bool {
+    /// A row picked from a header list. A mouse click on the current wallet copies it.
+    fn pick(&mut self, m: Menu, i: usize, clicked: bool) -> bool {
         self.menu = None;
         let Some((name, now)) = self.menu_rows(m).into_iter().nth(i) else {
             return true;
@@ -1623,6 +1906,13 @@ impl App {
             Menu::Net if now => self.flash(format!("Already on {name}.")),
             // The same as typing `network <name>`, so the engine still confirms it.
             Menu::Net => return self.run_command(&format!("network {name}")),
+            Menu::Wallet if now && clicked => {
+                if let Some(address) = self.wallet_address(&name).map(str::to_string) {
+                    self.copy_identifier(&address);
+                } else {
+                    self.flash(format!("The address for {name} is unavailable."));
+                }
+            }
             Menu::Wallet => self.set_payer(&name),
         }
         true
@@ -1661,7 +1951,11 @@ impl App {
         // The pipeline names it as the default too (its `config`).
         if self.config.is_object() {
             let mut c = self.config.clone();
-            c["default_payer"] = json!(p);
+            c["default_payer"] = if self.assistant_reads {
+                json!(p)
+            } else {
+                Value::Null
+            };
             self.set_config(c);
         }
         self.payer = Some(p);
@@ -1688,7 +1982,21 @@ impl App {
             self.nav.go(Screen::Chat);
             return true;
         }
-        match text.to_lowercase().as_str() {
+        let lower = text.to_lowercase();
+        if let Some(args) = lower
+            .strip_prefix("/filter")
+            .filter(|args| args.is_empty() || args.starts_with(char::is_whitespace))
+        {
+            match args.trim() {
+                "" => self.open_prefs(prefs::DOCUMENT_FILTERING_ROW),
+                label => match prefs::DocumentFiltering::from_label(label) {
+                    Some(mode) => self.change_document_filtering(mode),
+                    None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
+                },
+            }
+            return true;
+        }
+        match lower.as_str() {
             "/home" => {
                 self.nav.go(Screen::Home);
                 return true;
@@ -1699,6 +2007,19 @@ impl App {
             }
             "/prefs" | "/preferences" | "/settings" => {
                 self.open_prefs(0);
+                return true;
+            }
+            "/allow reads" | "/deny reads" => {
+                self.change_assistant_reads(text.eq_ignore_ascii_case("/allow reads"));
+                return true;
+            }
+            "/tor chain on" | "/tor chain off" => {
+                let mode = if text.eq_ignore_ascii_case("/tor chain on") {
+                    self.privacy().max_with_tor()
+                } else {
+                    prefs::Privacy::Regular
+                };
+                self.request_privacy(mode);
                 return true;
             }
             "/wallet" | "/use wallet" => {
@@ -1712,6 +2033,7 @@ impl App {
             // The chat and the turns the model is sent; the engine keeps its own records.
             "/clear" => {
                 self.log.clear();
+                self.history_log.clear();
                 (self.chat_back, self.sel) = (0, None);
                 self.nav.go(Screen::Chat);
                 self.flash("Chat cleared.");
@@ -1749,24 +2071,16 @@ impl App {
             self.detach();
             return true;
         }
-        if let Some(level) = (text.strip_prefix("safety ")).or(text.strip_prefix("/safety ")) {
-            let level = level.trim().to_lowercase();
-            if !matches!(level.as_str(), "easy" | "medium" | "hard") {
-                self.say(Who::Error, "safety easy, medium or hard");
-                return true;
+        if let Some(level) = lower
+            .strip_prefix("safety ")
+            .or(lower.strip_prefix("/safety "))
+        {
+            match prefs::DocumentFiltering::from_level(level.trim()) {
+                Some(mode) => self.change_document_filtering(mode),
+                None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
             }
-            self.config["safety"] = json!(level);
-            if self.pipe.is_some() {
-                let id = self.id();
-                self.pipe_send(json!({"type": "safety", "id": id, "level": level}));
-            }
-            self.say(
-                Who::Note,
-                format!("document checks: {level}, for files attached from now on"),
-            );
             return true;
         }
-        let lower = text.to_lowercase();
         match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["/quit"] => return false,
             ["/mouse", on @ ("on" | "off")] => {
@@ -1796,7 +2110,7 @@ impl App {
                 } else {
                     self.say(
                         Who::Wallet,
-                        "Charts need pipeline reads: type `allow reads`.",
+                        "The engine has not provided data for the charts.",
                     );
                 }
                 return true;
@@ -1861,6 +2175,12 @@ impl App {
     /// secret scan drops it before any model call if it holds a key it recognises. With no
     /// models running the wallet says how to start.
     fn message(&mut self, text: &str, segments: Vec<Value>) {
+        if self.privacy_change.is_some() {
+            return self.say(
+                Who::Note,
+                "Apply the privacy mode to resume assistant requests.",
+            );
+        }
         if !self.pipe_ready() {
             return self.say(Who::Wallet, NO_ASSISTANT);
         }
@@ -1986,7 +2306,7 @@ impl App {
         let Some(launch) = &self.launch else {
             return false;
         };
-        let Some(ready) = self.last_ready.clone() else {
+        let Some(ready) = self.assistant_ready() else {
             return false;
         };
         let session = match &self.session {
@@ -1997,6 +2317,8 @@ impl App {
                 p
             }),
         };
+        // The zkAPI socket's path depends on the session directory allocated above.
+        self.config = self.pipeline_config();
         let ports = helper::ports(&self.config);
         let mode = launch.mode;
         match session.and_then(|dir| launch.command(&dir, &ports)) {
@@ -2290,6 +2612,11 @@ impl App {
     /// The pipeline's `query`: forwarded on `engine.sock` under the wallet's own id when it
     /// is one the wallet allows, refused here otherwise.
     fn relay(&mut self, pid: String, query: Value) {
+        if !self.assistant_reads {
+            self.pipe_send(json!({"type": "done", "re": pid, "ok": false,
+                "code": "refused", "message": "Assistant wallet reads are off."}));
+            return;
+        }
         let allowed = match serde_json::from_value::<Query>(query) {
             Ok(q @ (Query::Context | Query::Schema | Query::Recent { results: false, .. })) => {
                 Ok(q)
@@ -2322,7 +2649,16 @@ impl App {
                 }
             }
         }
-        match reply::reply(reply, self.payer.as_deref()) {
+        let fallback = self
+            .assistant_reads
+            .then_some(self.payer.as_deref())
+            .flatten();
+        let answer = reply::reply(reply, fallback);
+        if !self.assistant_reads && assistant_read(&answer) {
+            self.say(Who::Note, "Assistant wallet reads are off. Use a typed / command or enable reads in Preferences.");
+            return;
+        }
+        match answer {
             Reply::Chat(text) => self.say(Who::Model, text),
             other => self.act_with(other, files),
         }
@@ -2357,6 +2693,13 @@ impl App {
                 self.submit(request, f);
             }
             Reply::Sequence(mut steps) => {
+                if self.chain_privacy_pending() {
+                    self.say(
+                        Who::Note,
+                        "Confirm Tor for chain traffic in Preferences to continue.",
+                    );
+                    return;
+                }
                 let n = steps.len();
                 let mut intents = Vec::new();
                 for (i, s) in steps.iter_mut().enumerate() {
@@ -2403,6 +2746,7 @@ impl App {
                     Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
+                    Query::Policy => Kind::Policy,
                     Query::Mandates => Kind::Mandates,
                     Query::Context | Query::Recent { .. } => Kind::Json,
                     Query::Responses { .. } => Kind::Responses,
@@ -2440,6 +2784,15 @@ impl App {
 
     /// One stamped request as a `submit`, its answer shown by its intent; its id if sent.
     fn submit(&mut self, mut request: Value, files: Docs) -> Option<String> {
+        if self.chain_privacy_pending()
+            && !matches!(request["intent"].as_str(), Some("settings" | "preferences"))
+        {
+            self.say(
+                Who::Note,
+                "Confirm Tor for chain traffic in Preferences to continue.",
+            );
+            return None;
+        }
         if let Some(warning) = self.duplicate(&request) {
             self.say(Who::Warn, warning);
             // Not sent; a plan goes on with its next item.
@@ -2496,6 +2849,20 @@ impl App {
             return;
         };
         m.entry("102").or_insert(json!("typed"));
+        // A plan from the agent socket is marked by the wallet itself, with who sent it (D201): the
+        // engine shows it on every prompt and asks for the policy password for risky requests,
+        // so it can't rest on what the pipeline child wrote.
+        if let Some(job) = &self.agent {
+            m.insert("102".into(), json!("agent"));
+            m.insert(
+                "101".into(),
+                json!(format!(
+                    "mcp:{}:{}",
+                    job.agent.name,
+                    job.agent.fingerprint()
+                )),
+            );
+        }
         if !text.is_empty() {
             // The engine refuses a value over 8 KiB; a longer prompt is cut on a char boundary.
             let mut end = text.len().min(8 * 1024);
@@ -2911,7 +3278,7 @@ impl App {
                 &agent::summary(&results),
             );
         }
-        if self.pipe.is_some() {
+        if self.assistant_reads && self.pipe.is_some() {
             self.pipe_send(json!({"type": "note", "results": results}));
         }
     }
@@ -2921,14 +3288,7 @@ impl App {
             self.seen.extend(fmt::ids(&raw).map(str::to_string));
         }
         if matches!(m, FromEngine::Ready { .. }) {
-            // The child gets every `ready` (in its `hello`, then as `ready`).
-            let ready = serde_json::to_value(&m).unwrap_or_default();
-            self.last_ready = Some(ready.clone());
-            if self.pipe.is_some() {
-                self.pipe_send(json!({"type": "ready", "ready": ready}));
-            } else if !self.pipe_tried {
-                self.pipe_ready();
-            }
+            self.last_ready = serde_json::to_value(&m).ok();
         }
         match m {
             FromEngine::Ready {
@@ -3019,6 +3379,8 @@ impl App {
                     self.wallets = Value::Null;
                     self.balance_at = None;
                 }
+                let first = self.ready.is_none();
+                let previous_tor = self.privacy().tor();
                 self.payers = payers;
                 self.ready = Some(Ready {
                     network,
@@ -3028,6 +3390,19 @@ impl App {
                     watchdog,
                     tor,
                 });
+                if first && !tor && self.privacy().tor() {
+                    self.request_privacy(self.privacy());
+                }
+                if self.pipe.is_none() || previous_tor != self.privacy().tor() {
+                    self.set_config(self.pipeline_config());
+                }
+                if let Some(ready) = self.assistant_ready() {
+                    if self.pipe.is_some() {
+                        self.pipe_send(json!({"type": "ready", "ready": ready}));
+                    } else if !self.pipe_tried && self.privacy_change.is_none() {
+                        self.pipe_ready();
+                    }
+                }
                 // The saved names, for duplicate checks and full addresses: on every `ready`
                 // (after each change).
                 if pipeline_reads {
@@ -3041,7 +3416,18 @@ impl App {
                 self.refresh();
                 self.maybe_start_onboarding();
             }
-            FromEngine::Prompt { id, re, prompt } => {
+            FromEngine::Prompt {
+                id,
+                re,
+                prompt,
+                origin,
+            } => {
+                if let Some(o) = &origin {
+                    self.say(
+                        Who::Warn,
+                        format!("⚠ Requested by {o}, not typed in this wallet. Check every line."),
+                    );
+                }
                 // `add wallet <name> <file>`: the file the user typed is the answer.
                 if let Prompt::KeystoreFile { .. } = prompt
                     && let Some(keystore) = self.keystores.remove(&re)
@@ -3058,6 +3444,7 @@ impl App {
                     self.last_card = Some((card.clone(), None));
                     // A card waiting for approval is what the panel shows.
                     self.view = panel::View::Card;
+                    self.card_scroll = 0;
                 }
                 let note = match &prompt {
                     Prompt::Approve { wrong_tries, .. }
@@ -3092,6 +3479,7 @@ impl App {
                 self.modal = Some(Modal {
                     id,
                     prompt,
+                    origin,
                     input: Zeroizing::new(String::new()),
                     first: None,
                     files,
@@ -3101,6 +3489,8 @@ impl App {
                     edits: Vec::new(),
                     sel: 0,
                     tag_input: None,
+                    tag_link: false,
+                    scroll: None,
                     pick,
                     remember: false,
                 });
@@ -3120,6 +3510,24 @@ impl App {
 
     fn done(&mut self, re: String, ok: bool, code: String, message: String, data: Value) {
         let kind = self.pending.remove(&re);
+        if self
+            .privacy_change
+            .as_ref()
+            .is_some_and(|(id, _)| *id == re)
+            && let Some((_, mode)) = self.privacy_change.take()
+        {
+            self.modal = None;
+            if ok {
+                if let Some(ready) = &mut self.ready {
+                    ready.tor = mode.tor();
+                }
+                self.apply_privacy(mode);
+            } else {
+                self.flash(format!("Privacy mode was left unchanged: {message}"));
+            }
+            self.hello();
+            return;
+        }
         if matches!(kind, Some(Kind::Submit)) {
             self.otel_code(&code);
         }
@@ -3264,12 +3672,26 @@ impl App {
             Some(Kind::Sql) => show_rows(&data),
             Some(Kind::Caps) => show_caps(&data),
             Some(Kind::Directory) => show_directory(&data),
-            Some(Kind::Log(limit)) => show_log(&data, limit),
+            Some(Kind::Log(limit)) => {
+                let (lines, _) = panel::history_chat(&data, limit, 100);
+                let text = lines
+                    .iter()
+                    .map(|line| line.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.history_log.insert(self.log.len(), (data, limit));
+                vec![(Who::History, text)]
+            }
             Some(Kind::Export) => {
                 show_export(export::dir().and_then(|d| export::save(&d, &data, now())))
             }
             Some(Kind::Tx) => show_tx(&data),
             Some(Kind::Tags) => vec![show_tags(&data)],
+            Some(Kind::Policy) => wallet(format!(
+                "The policy the engine enforces (D204)\nSHA-256 {}\n\n{}",
+                data["sha256"].as_str().unwrap_or("?"),
+                data["policy"].as_str().unwrap_or("")
+            )),
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
@@ -3290,7 +3712,35 @@ impl App {
     }
 
     fn modal_key(&mut self, k: KeyEvent) {
+        if !matches!(k.code, KeyCode::F(5)) {
+            self.popup_scroll.set(None);
+        }
         let Some(m) = self.modal.as_mut() else { return };
+        if let KeyCode::PageUp | KeyCode::PageDown = k.code {
+            if let Some((kind, _, offset, limit)) = self.hits.borrow().popup_body {
+                let delta = if k.code == KeyCode::PageUp { -5 } else { 5 };
+                let scroll = offset.saturating_add_signed(delta).min(limit);
+                if kind == "modal" {
+                    m.scroll = Some(scroll as u16);
+                } else {
+                    self.popup_scroll.set(Some((kind, scroll)));
+                }
+            }
+            return;
+        }
+        if let Prompt::Approve { .. } = &m.prompt {
+            if k.code == KeyCode::F(4) && m.tag_input.is_none() {
+                m.tag_link = m
+                    .edits
+                    .iter()
+                    .any(|edit| edit.payment == m.sel && edit.link);
+                m.speed_focus = false;
+            } else if k.code == KeyCode::F(5) && m.tag_input.is_some() {
+                m.tag_link = !m.tag_link;
+                return;
+            }
+        }
+        let picking_tag = m.tag_input.is_some();
         if let Prompt::Approve { card, .. } = &m.prompt
             && card.speed.is_some()
             && m.tag_input.is_none()
@@ -3307,9 +3757,16 @@ impl App {
                 k.code,
             )
         {
+            if picking_tag
+                && k.code == KeyCode::Enter
+                && let Some(edit) = m.edits.iter_mut().find(|edit| edit.payment == m.sel)
+            {
+                edit.link = m.tag_link;
+            }
             if let (KeyCode::Up | KeyCode::Down, n, None) =
                 (k.code, card.payments.len(), &m.tag_input)
             {
+                m.scroll = None;
                 m.sel = match k.code {
                     KeyCode::Up => m.sel.saturating_sub(1),
                     _ => (m.sel + 1).min(n.saturating_sub(1)),
@@ -3336,14 +3793,17 @@ impl App {
             (Prompt::Stuck { .. }, _) => None,
             (Prompt::Mode { options, .. }, k) => match k {
                 KeyCode::Up => {
+                    m.scroll = None;
                     m.pick = m.pick.saturating_sub(1);
                     None
                 }
                 KeyCode::Down => {
+                    m.scroll = None;
                     m.pick = (m.pick + 1).min(options.len().saturating_sub(1));
                     None
                 }
                 KeyCode::Char(c @ '1'..='9') if (c as usize - '0' as usize) <= options.len() => {
+                    m.scroll = None;
                     m.pick = c as usize - '1' as usize;
                     None
                 }
@@ -3461,22 +3921,57 @@ impl App {
     }
 
     fn draw(&self, f: &mut Frame) {
+        self.draw_at(f, Instant::now());
+    }
+
+    fn draw_at(&self, f: &mut Frame, frame_time: Instant) {
         {
             let mut h = self.hits.borrow_mut();
-            h.targets.clear();
-            h.boxes.clear();
+            h.popup();
+            h.payer = Rect::default();
+            h.chain = Rect::default();
+        }
+        if self
+            .intro
+            .is_some_and(|start| start.elapsed() < Duration::from_millis(110))
+        {
+            let screen = f.area();
+            let mark = if screen.width >= look::WORDMARK_WIDTH
+                && screen.height >= look::WORDMARK_ROWS + 2
+            {
+                look::wordmark()
+            } else {
+                vec![Line::styled(
+                    "GARUDA",
+                    Style::new().fg(look::SAGE).add_modifier(Modifier::BOLD),
+                )]
+            };
+            let width = mark.iter().map(Line::width).max().unwrap_or_default() as u16;
+            let height = mark.len() as u16;
+            let area = Rect::new(
+                screen.x + screen.width.saturating_sub(width) / 2,
+                screen.y + screen.height.saturating_sub(height) / 2,
+                width,
+                height,
+            )
+            .intersection(screen);
+            f.render_widget(Paragraph::new(mark), area);
+            look::finish(f.buffer_mut(), self.look);
+            return;
         }
         // The prompt box grows with what is typed, up to INPUT_ROWS rows.
         let text_width = f.area().width.saturating_sub(4).max(1) as usize;
         let (rows, (row, col)) = self.editor.layout(text_width);
         let shown = rows.len().min(INPUT_ROWS);
         let activity = self.activity();
-        let [head, body, strip, input, foot] = Layout::vertical([
+        let hint = self.composer_hint();
+        let [head, mut body, strip, input, foot, hint_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
             Constraint::Length(u16::from(activity.is_some())),
             Constraint::Length(shown as u16 + 2),
             Constraint::Length(1),
+            Constraint::Length(u16::from(hint.is_some())),
         ])
         .areas(f.area());
         if let Some(what) = activity {
@@ -3499,65 +3994,91 @@ impl App {
             }
             f.render_widget(Paragraph::new(Line::from(spans)), strip);
         }
-        let header = self.header();
-        // The screen tabs and arrows in the header are clickable.
-        let mut x = head.x;
-        for (i, s) in header.spans.iter().enumerate() {
-            let w = s.width() as u16;
-            let click = match s.content.as_ref() {
-                // The wallet's name, right after the diamond.
-                _ if i == 1 && self.ready.is_some() && self.payer.is_some() => {
-                    self.hits.borrow_mut().payer = Rect::new(x, head.y, w, 1);
-                    Some(Click::Payer)
-                }
-                " ‹ " => Some(Click::Back),
-                " › " => Some(Click::Forward),
-                " Home " => Some(Click::Screen(Screen::Home)),
-                " Chat " => Some(Click::Screen(Screen::Chat)),
-                " ⚙ " => Some(Click::Prefs),
-                c if c.starts_with(" ● ") || c.starts_with(" ▲ ") => {
-                    self.hits.borrow_mut().chain = Rect::new(x, head.y, w, 1);
-                    Some(Click::Chain)
-                }
-                _ => None,
+        let (mut chat, side) = if self.panel {
+            panel::columns(body)
+        } else {
+            (body, None)
+        };
+        const WORDMARK_PADDING: u16 = 1;
+        const WORDMARK_BAND: u16 = look::WORDMARK_ROWS + 2 * WORDMARK_PADDING;
+        const WORDMARK_SIDE_PADDING: u16 = 2;
+        let mark_width = chat.width.saturating_sub(2 * WORDMARK_SIDE_PADDING);
+        let chat_mark_width =
+            if mark_width < look::COMPACT_WORDMARK_WIDTH || chat.height < WORDMARK_BAND + 8 {
+                None
+            } else if mark_width >= look::WORDMARK_WIDTH {
+                Some(look::WORDMARK_WIDTH)
+            } else {
+                Some(look::COMPACT_WORDMARK_WIDTH)
             };
-            if let Some(c) = click {
-                (self.hits.borrow_mut().targets).push((Rect::new(x, head.y, w, 1), c));
+        let chat_wordmark = self.nav.now == Screen::Chat && chat_mark_width.is_some();
+        let progress = self.nav.transition_progress(frame_time);
+        let slide = |from: u16, to: u16| {
+            (f32::from(from) + (f32::from(to) - f32::from(from)) * progress).round() as u16
+        };
+        let mark_style = if chat_mark_width.is_some() && progress < 0.65 {
+            Style::new().add_modifier(Modifier::DIM)
+        } else {
+            Style::new()
+        };
+        let (header, targets) = self.header(chat_wordmark, head.width);
+        {
+            let mut hits = self.hits.borrow_mut();
+            hits.buttons(head, targets);
+            for (rect, click) in hits.targets.clone() {
+                match click {
+                    Click::Payer => hits.payer = rect,
+                    Click::Chain => hits.chain = rect,
+                    _ => {}
+                }
             }
-            x += w;
         }
         f.render_widget(Paragraph::new(header), head);
 
         if self.nav.now == Screen::Home {
-            let chat: Vec<Line> = (self.log.iter().rev())
-                .filter(|(who, _)| !matches!(who, Who::Debug | Who::Table | Who::Chart))
-                .take(3)
-                .map(|(who, text)| {
-                    let first = fmt::shorten_all(text.lines().next().unwrap_or_default());
-                    match who {
-                        Who::You => {
-                            Line::styled(format!("You     {first}"), Style::new().fg(Color::Cyan))
-                        }
-                        Who::Error => {
-                            Line::styled(format!("Problem {first}"), Style::new().fg(Color::Red))
-                        }
-                        _ => Line::raw(format!("     {first}")),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
+            let large =
+                body.width >= look::WORDMARK_WIDTH + 2 * WORDMARK_SIDE_PADDING && body.height >= 29;
+            let [brand, rest] = Layout::vertical([
+                Constraint::Length(if large { WORDMARK_BAND } else { 1 }),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            body = rest;
+            let returning = chat_mark_width.is_some() && progress < 1.0;
+            let brand_lines = if large {
+                if returning && chat_mark_width == Some(look::COMPACT_WORDMARK_WIDTH) {
+                    look::compact_wordmark()
+                } else {
+                    look::wordmark()
+                }
+            } else {
+                vec![Line::styled(
+                    " GARUDA ",
+                    Style::new().fg(look::SAGE).add_modifier(Modifier::BOLD),
+                )]
+            };
+            let text_width = brand_lines.iter().map(Line::width).max().unwrap_or(0) as u16;
+            let target = brand.x + brand.width.saturating_sub(text_width) / 2;
+            let x = if returning {
+                let start = chat.x + chat.width.saturating_sub(text_width) / 2;
+                slide(start, target)
+            } else {
+                target
+            };
+            let travel = self.intro.map_or(0, |start| {
+                let left = 420u128.saturating_sub(start.elapsed().as_millis().saturating_sub(110));
+                ((body.height as u128 / 2) * left / 420) as u16
+            });
+            let top = brand.y + if large { WORDMARK_PADDING } else { 0 };
+            let mark = Rect::new(x, top + travel, text_width, brand_lines.len() as u16);
             let h = home::Home {
                 payer: self.payer.as_deref(),
-                balance: self.balance(),
                 reads: self.ready.as_ref().is_some_and(|r| r.pipeline_reads),
                 stats: &self.stats,
                 days: &self.days,
                 tags: &self.tag_spend,
                 rows: &self.rows,
                 mandates: &self.mandates,
-                chat,
                 now: now(),
                 start: home::getting_started(
                     self.models_ready(),
@@ -3567,107 +4088,187 @@ impl App {
             };
             let tiles = home::draw(f, body, &h);
             (self.hits.borrow_mut().boxes).extend(tiles.map(inside));
+            if travel > 0 && self.modal.is_none() && self.prefs.is_none() {
+                f.render_widget(Clear, mark);
+            }
+            if self.modal.is_none() && self.prefs.is_none() {
+                f.render_widget(Paragraph::new(brand_lines).style(mark_style), mark);
+            }
         } else {
-            self.draw_chat(f, body);
+            if let Some(width) = chat_mark_width {
+                let wordmark = if width == look::WORDMARK_WIDTH {
+                    look::wordmark()
+                } else {
+                    look::compact_wordmark()
+                };
+                let rightmost = chat.right() - WORDMARK_SIDE_PADDING - width;
+                let start = (body.x + (body.width - width) / 2).min(rightmost);
+                let target = chat.x + (chat.width - width) / 2;
+                let mark = Rect::new(
+                    slide(start, target),
+                    chat.y + WORDMARK_PADDING,
+                    width,
+                    look::WORDMARK_ROWS,
+                );
+                f.render_widget(Paragraph::new(wordmark).style(mark_style), mark);
+                chat.y += WORDMARK_BAND;
+                chat.height -= WORDMARK_BAND;
+            }
+            self.draw_chat(f, chat, side);
+        }
+        if let Some(hint) = hint {
+            f.render_widget(Paragraph::new(hint), hint_area);
         }
         self.draw_input(f, input, foot, rows, row, col);
+        self.finish_frame(f, frame_time);
     }
 
-    /// The top bar: the wallet and its balance, the network as a coloured badge, the screen
-    /// and the model.
-    fn header(&self) -> Line<'static> {
+    fn popup_offset(&self, kind: &str, initial: usize) -> usize {
+        self.popup_scroll
+            .get()
+            .filter(|(active, _)| *active == kind)
+            .map_or(initial, |(_, offset)| offset)
+    }
+
+    /// The top bar shows the active wallet, balance, network and navigation.
+    fn header(&self, chat_wordmark: bool, width: u16) -> (Line<'static>, Vec<(Rect, Click)>) {
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let Some(r) = &self.ready else {
-            let mut spans = vec![Span::styled(" ◆ wallet · connecting…  ", bold)];
-            spans.extend(self.model_badge());
-            return Line::from(spans);
-        };
-        let mut spans = vec![Span::styled(" ◆ ", Style::new().fg(Color::Cyan))];
-        match (self.payer.as_deref(), self.balance(), r.pipeline_reads) {
-            (None, _, _) => spans.push(Span::styled("no wallet yet", bold)),
-            (Some(p), Some(b), _) => {
-                spans.push(Span::styled(p.to_string(), bold));
-                spans.push(Span::styled(
-                    format!("  {} ETH", fmt::eth(b)),
-                    bold.fg(Color::Cyan),
-                ));
-            }
-            (Some(p), None, true) => spans.push(Span::styled(format!("{p}  … ETH"), bold)),
-            (Some(p), None, false) => {
-                spans.push(Span::styled(p.to_string(), bold));
-                spans.push(Span::styled(
-                    "  balance: type `allow reads`",
-                    Style::new().fg(Color::DarkGray),
-                ));
-            }
-        }
-        let (badge, colour) = home::badge(&r.network);
-        spans.push(Span::raw("   "));
-        spans.push(Span::styled(
-            format!(" {badge} "),
-            Style::new()
-                .fg(Color::Black)
-                .bg(colour)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!(" chain {} · {}", r.chain_id, r.rpc),
-            Style::new().fg(Color::DarkGray),
-        ));
-        if self.strikes.flagged {
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(
-                " ⚠ FLAGGED ",
-                Style::new()
-                    .fg(Color::Black)
-                    .bg(Color::Red)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        }
-        // Tabs for the screens, the current one highlighted; `draw` makes them clickable.
-        spans.push(Span::raw("  "));
-        if !self.nav.back.is_empty() {
-            spans.push(Span::styled(" ‹ ", bold));
-        }
-        for s in [Screen::Home, Screen::Chat] {
-            let style = if s == self.nav.now {
-                bold.add_modifier(Modifier::REVERSED)
+            let text = if chat_wordmark {
+                " Connecting… "
             } else {
-                Style::new().fg(Color::DarkGray)
+                " GARUDA · connecting… "
             };
-            spans.push(Span::styled(format!(" {} ", s.name()), style));
-        }
-        spans.push(Span::styled(
-            " ⚙ ",
-            if self.prefs.is_some() {
-                bold.add_modifier(Modifier::REVERSED)
-            } else {
-                Style::new().fg(Color::DarkGray)
-            },
-        ));
-        if !self.nav.fwd.is_empty() {
-            spans.push(Span::styled(" › ", bold));
-        }
-        spans.push(Span::styled(
-            format!(
-                "   {}",
-                match &self.pipe {
-                    None => "mock only (pipeline off)",
-                    Some(p) if p.caps.is_none() => "pipeline starting…",
-                    Some(_) => "pipeline on",
-                }
+            return (Line::styled(text, bold.fg(look::SAGE)), Vec::new());
+        };
+        let arrows = width >= 84;
+        let nav = [
+            (arrows, !self.nav.back.is_empty(), "‹", false, Click::Back),
+            (
+                true,
+                true,
+                Screen::Home.name(),
+                self.nav.now == Screen::Home,
+                Click::Screen(Screen::Home),
             ),
-            Style::new().fg(Color::DarkGray),
-        ));
-        spans.extend(self.model_badge());
-        Line::from(spans)
+            (
+                true,
+                true,
+                Screen::Chat.name(),
+                self.nav.now == Screen::Chat,
+                Click::Screen(Screen::Chat),
+            ),
+            (
+                true,
+                true,
+                if width >= 55 { "Preferences" } else { "Prefs" },
+                self.prefs.is_some(),
+                Click::Prefs,
+            ),
+            (arrows, !self.nav.fwd.is_empty(), "›", false, Click::Forward),
+        ];
+        let nav_width: usize = nav
+            .iter()
+            .filter(|(show, ..)| *show)
+            .map(|(_, _, caption, _, _)| Span::raw(*caption).width() + 5)
+            .sum();
+        let nav_start = width.saturating_sub(nav_width as u16);
+        let mut spans = Vec::new();
+        let mut targets = Vec::new();
+        let mut x = 0u16;
+        let mut control =
+            |spans: &mut Vec<Span<'static>>, x: &mut u16, span: Span<'static>, click| {
+                let w = span.width() as u16;
+                targets.push((Rect::new(*x, 0, w, 1), click));
+                spans.push(span);
+                *x += w;
+            };
+        // Leave room for navigation at narrow widths and omit the RPC status before controls.
+        let flag = if self.strikes.flagged {
+            " ⚠ FLAGGED "
+        } else {
+            ""
+        };
+        let flag_width = Span::raw(flag).width() as u16;
+        let context_width = nav_start.saturating_sub(flag_width);
+        if context_width >= 24 && self.nav.now == Screen::Chat && !chat_wordmark && width >= 100 {
+            spans.push(Span::styled(" GARUDA  ", bold.fg(look::SAGE)));
+            x += 9;
+        }
+        if let Some(p) = self.payer.as_deref()
+            && context_width.saturating_sub(x) >= 7
+        {
+            let wallet = look::button(
+                &format!("{p} ▾"),
+                false,
+                context_width.saturating_sub(x + 1).min(22),
+            );
+            control(&mut spans, &mut x, wallet, Click::Payer);
+            if let Some(balance) = self.balance() {
+                let balance = format!("  {} ETH", fmt::eth(balance));
+                let cells = Span::raw(&balance).width() as u16;
+                if context_width.saturating_sub(x) >= cells + 5 {
+                    spans.push(Span::styled(balance, bold.fg(look::SKY)));
+                    x += cells;
+                }
+            }
+        }
+        let (badge, _) = home::badge(&r.network);
+        let space = context_width.saturating_sub(x);
+        if space >= 7 {
+            spans.push(Span::raw(" "));
+            x += 1;
+            let badge = if Span::raw(&badge).width() + 6 <= space as usize {
+                &badge
+            } else {
+                &r.network
+            };
+            control(
+                &mut spans,
+                &mut x,
+                look::button(&format!("{badge} ▾"), false, space - 2),
+                Click::Chain,
+            );
+        }
+        let state = match &self.pipe {
+            None => "Mock mode",
+            Some(p) if p.caps.is_none() => "Assistant starting…",
+            Some(_) => "Assistant on",
+        };
+        let status = format!("   {} · {state}", r.rpc);
+        let status_width = Span::raw(&status).width() as u16;
+        if status_width <= context_width.saturating_sub(x) {
+            spans.push(Span::styled(status, Style::new().fg(look::MUTED)));
+            x += status_width;
+        }
+        if flag_width > 0 {
+            let flag = look::clip(flag, nav_start.saturating_sub(x) as usize);
+            x += Span::raw(&flag).width() as u16;
+            spans.push(Span::styled(flag, bold.fg(look::PAPER).bg(Color::Red)));
+        }
+        // Wallet details vary in width. Navigation starts at a fixed offset from the
+        // right edge and keeps space for each arrow when navigation history is empty.
+        spans.push(Span::raw(" ".repeat(nav_start.saturating_sub(x) as usize)));
+        x = nav_start;
+        for (show, enabled, label, active, click) in nav {
+            if show && x < width {
+                spans.push(Span::raw(" "));
+                x += 1;
+                let button = look::button(label, active, width.saturating_sub(x));
+                if enabled {
+                    control(&mut spans, &mut x, button, click);
+                } else {
+                    let cells = button.width();
+                    spans.push(Span::raw(" ".repeat(cells)));
+                    x += cells as u16;
+                }
+            }
+        }
+        (Line::from(spans), targets)
     }
 
-    fn draw_chat(&self, f: &mut Frame, body: Rect) {
-        let body = if self.panel && f.area().width >= panel::MIN_WIDTH {
-            let side = (body.width * 2 / 5).max(panel::MIN_PANEL);
-            let [chat, side] =
-                Layout::horizontal([Constraint::Fill(1), Constraint::Length(side)]).areas(body);
+    fn draw_chat(&self, f: &mut Frame, body: Rect, side: Option<Rect>) {
+        if let Some(side) = side {
             let card = match &self.modal {
                 Some(Modal {
                     prompt: Prompt::Approve { card, .. },
@@ -3683,23 +4284,46 @@ impl App {
                     outcome: outcome.as_deref(),
                 }),
             };
-            let tabs = panel::draw(f, side, self.view, card, &self.rows, self.scroll);
             let mut h = self.hits.borrow_mut();
-            h.targets.extend(tabs.map(|(r, v)| (r, Click::View(v))));
+            let scroll = match self.view {
+                panel::View::Card => self.card_scroll,
+                panel::View::History => self.scroll,
+            };
+            let drawn = panel::draw(f, side, self.view, card, &self.rows, scroll, &mut h.details);
+            h.targets
+                .extend(drawn.tabs.map(|(r, v)| (r, Click::View(v))));
             h.boxes.push(inside(side));
-            chat
-        } else {
-            body
-        };
+            h.side_panel = Some((side, drawn.scroll_limit));
+        }
         let width = body.width.saturating_sub(2).max(10) as usize;
         let mut lines: Vec<Line> = Vec::new();
-        for (who, text) in &self.log {
+        let mut history_tips = Vec::new();
+        for (i, (who, text)) in self.log.iter().enumerate() {
+            if *who == Who::History
+                && let Some((rows, limit)) = self.history_log.get(&i)
+            {
+                let (history, tips) =
+                    panel::history_chat(rows, *limit, width.saturating_sub(LABEL));
+                history_tips.extend(tips.into_iter().map(|mut tip| {
+                    tip.row += lines.len();
+                    tip.column = tip.column.map(|col| col + LABEL);
+                    tip
+                }));
+                for (index, mut line) in history.into_iter().enumerate() {
+                    let label = if index == 0 { "Wallet  " } else { "        " };
+                    line.spans
+                        .insert(0, Span::styled(label, Style::new().fg(look::SAGE)));
+                    lines.push(line);
+                }
+                lines.push(Line::raw(""));
+                continue;
+            }
             // Who said it, on the first line of each message; the text lines up after it.
             let label =
                 |s: &'static str, c: Color| (s, Style::new().fg(c).add_modifier(Modifier::BOLD));
             let ((prefix, label_style), style) = match who {
                 Who::You => (label("You     ", Color::Cyan), Style::new().fg(Color::Cyan)),
-                Who::Wallet | Who::Table | Who::Chart => {
+                Who::Wallet | Who::Table | Who::History | Who::Chart => {
                     (label("Wallet  ", Color::Green), Style::new())
                 }
                 Who::Model => (label("AI      ", Color::Magenta), Style::new()),
@@ -3779,7 +4403,7 @@ impl App {
             String::new()
         };
         f.render_widget(
-            Paragraph::new(lines)
+            Paragraph::new(lines.clone())
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
@@ -3789,6 +4413,14 @@ impl App {
                 .scroll(((bottom - back) as u16, 0)),
             body,
         );
+        self.hits.borrow_mut().details.extend(look::tip_regions(
+            f,
+            inside(body),
+            &lines,
+            &history_tips,
+            false,
+            bottom - back,
+        ));
     }
 
     fn draw_input(
@@ -3805,12 +4437,16 @@ impl App {
             || self.attach.is_some()
             || self.keys_help
             || self.ask.is_some()
-            || self.shown.is_some();
+            || self.shown.is_some()
+            || self.menu.is_some()
+            || self.prefs.is_some()
+            || self.zk.open;
         let top = row.saturating_sub(INPUT_ROWS - 1);
         {
             let mut h = self.hits.borrow_mut();
             (h.input, h.input_top) = (input, top);
             h.input_width = input.width.saturating_sub(4).max(1) as usize;
+            h.composer_outline = (!locked && !self.editor.is_empty()).then_some(input);
         }
         let typed: Vec<Line> = if self.editor.is_empty() {
             vec![Line::styled(
@@ -3847,70 +4483,90 @@ impl App {
         } else {
             Style::new()
         };
-        f.render_widget(
-            Paragraph::new(typed).style(style).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(title)
-                    .border_style(style),
-            ),
-            input,
-        );
-        if !locked {
-            f.set_cursor_position((input.x + 1 + col as u16, input.y + 1 + (row - top) as u16));
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(style);
+        if !locked && input.width >= 28 && input.height >= 2 {
+            let mut items = vec![(Click::Key(KeyCode::Enter), "Send", true)];
+            if input.width >= 44 {
+                items.insert(0, (Click::Attach, "Attach", false));
+            }
+            if !self.docs.is_empty() && input.width >= 58 {
+                items.insert(items.len() - 1, (Click::Detach, "Detach", false));
+            }
+            let (mut buttons, targets) = look::buttons(input.width - 2, items);
+            if let Some(controls) = buttons.pop() {
+                let w = controls.width() as u16;
+                let title = look::clip(&title, (input.width - 2 - w).saturating_sub(1) as usize);
+                block = block.title(title).title(controls.right_aligned());
+                let area = Rect::new(input.right() - 1 - w, input.y, w, 1);
+                self.hits.borrow_mut().buttons(area, targets);
+            }
+        } else {
+            block = block.title(title);
+        }
+        let field = block.inner(input);
+        f.render_widget(Paragraph::new(typed).style(style).block(block), input);
+        if !locked && !field.is_empty() {
+            f.set_cursor_position((
+                (field.x + col as u16).min(field.right() - 1),
+                (field.y + (row - top) as u16).min(field.bottom() - 1),
+            ));
         }
 
-        // The footer: what the keys do right now, or a short note.
-        let note = (self.flash.as_ref())
-            .filter(|(at, _)| at.elapsed() < FLASH)
-            .map(|(_, t)| t.as_str());
-        let keys = match (&self.modal, note) {
-            (None, _) if self.attach.is_some() => Line::styled(
-                " Type a path · Tab completes · Enter attach · Esc cancel",
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-            (Some(m), _) => Line::styled(
-                format!(" {}", modal_keys(m)),
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-            (None, Some(t)) => Line::styled(format!(" {t}"), Style::new().fg(Color::Yellow)),
-            (None, None) if slash_prefix(&self.editor.text()).is_some() => {
-                let typed = self.editor.text();
-                let found = pipeline::complete(typed.trim());
-                match found.as_slice() {
-                    [] => Line::styled(
-                        " No such command · /help lists them",
-                        Style::new().fg(Color::Yellow),
-                    ),
-                    [(name, _, what), rest @ ..] => {
-                        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
-                        Line::from(vec![
-                            Span::styled(
-                                format!(" {name}"),
-                                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::raw(format!(" {what}")),
-                            Span::styled(
-                                if more.is_empty() {
-                                    "  · Tab completes".to_string()
-                                } else {
-                                    format!("  · also {} · Tab completes", more.join(" "))
-                                },
-                                Style::new().fg(Color::DarkGray),
-                            ),
-                        ])
-                    }
+        if !foot.is_empty() {
+            let label = format!("Filtering · {}", self.document_filtering().label());
+            let controls = if locked {
+                Line::styled(format!("  {label}"), Style::new().fg(look::MUTED))
+            } else {
+                let mut available =
+                    usize::from(foot.width).saturating_sub(Span::raw(&label).width() + 5);
+                let zkapi = self.privacy() == prefs::Privacy::Maximum;
+                let zkapi_width = "zkAPI".len() + 5;
+                if zkapi && available >= "Keys".len() + 4 + zkapi_width {
+                    available -= zkapi_width;
                 }
-            }
-            (None, None) => Line::styled(
-                " ? keyboard shortcuts · /help commands · Enter send",
-                Style::new().fg(Color::DarkGray),
-            ),
-        };
-        f.render_widget(Paragraph::new(keys), foot);
+                let shortcuts = ["Keyboard shortcuts", "Shortcuts", "Keys"]
+                    .into_iter()
+                    .find(|label| label.len() + 4 <= available)
+                    .unwrap_or("?");
+                let mut items = vec![
+                    (Click::DocumentFiltering, label.as_str(), false),
+                    (Click::Help, shortcuts, false),
+                ];
+                if zkapi {
+                    items.push((Click::Key(KeyCode::F(7)), "zkAPI", false));
+                }
+                if self.nav.now == Screen::Chat && foot.width >= panel::MIN_WIDTH {
+                    let label = if self.panel {
+                        "Hide panel"
+                    } else {
+                        "Show panel"
+                    };
+                    items.push((Click::Key(KeyCode::F(2)), label, false));
+                }
+                let (lines, targets) = look::buttons(foot.width, items);
+                self.hits.borrow_mut().buttons(foot, targets);
+                lines.into_iter().next().unwrap_or_default()
+            };
+            f.render_widget(Paragraph::new(controls), foot);
+        }
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
+        } else if let Some(a) = &self.ask {
+            draw_ask(f, a, self);
+        } else if let Some((title, text, scroll)) = &self.shown {
+            let width = centered(f.area(), 0).width;
+            let inner = width.saturating_sub(4);
+            let lines: Vec<_> = text.lines().map(Line::raw).collect();
+            draw_popup(
+                f,
+                &mut self.hits.borrow_mut(),
+                &format!(" {title} "),
+                &look::wrap_lines(&lines, inner),
+                &key_buttons(inner, &[("Close", KeyCode::Esc)]),
+                ("output", width, usize::from(*scroll)),
+            );
         } else if let Some((m, i)) = self.menu {
             self.draw_menu(f, m, i);
         } else if let Some(p) = &self.prefs {
@@ -3921,29 +4577,78 @@ impl App {
             let names: Vec<String> = (self.docs.iter())
                 .map(|(h, a)| format!("{h} {}", file_label(a)))
                 .collect();
-            draw_attach(f, b, &names, &mut self.hits.borrow_mut());
+            draw_attach(f, b, &names, self);
         } else if self.keys_help {
-            draw_keys_help(f, &mut self.hits.borrow_mut());
+            draw_keys_help(f, self);
         }
-        if let Some((title, text, scroll)) = &self.shown {
-            let area = centered(f.area(), f.area().height.saturating_sub(4));
-            dim_behind(f, area);
-            f.render_widget(
-                Paragraph::new(text.as_str())
-                    .wrap(Wrap { trim: false })
-                    .scroll((*scroll, 0))
-                    .block(
-                        Block::default()
-                            .borders(Borders::ALL)
-                            .border_type(BorderType::Rounded)
-                            .title(format!(" {title} · ↑/↓ PgUp/PgDn scroll · Esc close "))
-                            .border_style(Style::new().fg(Color::Magenta)),
-                    ),
-                area,
+    }
+
+    fn composer_hint(&self) -> Option<Line<'static>> {
+        let bold = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+        if let Some(modal) = &self.modal {
+            return Some(Line::styled(format!(" {}", modal_keys(modal)), bold));
+        }
+        if self.attach.is_some() {
+            return Some(Line::styled(
+                " Type a path · Tab completes · Enter attach · Esc cancel",
+                bold,
+            ));
+        }
+        if let Some((_, note)) = self.flash.as_ref().filter(|(at, _)| at.elapsed() < FLASH) {
+            return Some(Line::styled(
+                format!(" {note}"),
+                Style::new().fg(Color::Yellow),
+            ));
+        }
+        let typed = self.editor.text();
+        let prefix = slash_prefix(&typed)?;
+        let found = pipeline::complete(prefix);
+        let [(name, _, what), rest @ ..] = found.as_slice() else {
+            return Some(Line::styled(
+                " No such command · /help lists them",
+                Style::new().fg(Color::Yellow),
+            ));
+        };
+        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
+        Some(Line::from(vec![
+            Span::styled(
+                format!(" {name}"),
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(" {what}")),
+            Span::styled(
+                if more.is_empty() {
+                    "  · Tab completes".to_string()
+                } else {
+                    format!("  · also {} · Tab completes", more.join(" "))
+                },
+                Style::new().fg(Color::DarkGray),
+            ),
+        ]))
+    }
+
+    fn finish_frame(&self, f: &mut Frame, frame_time: Instant) {
+        {
+            let hits = self.hits.borrow();
+            if let Some((kind, _)) = self.popup_scroll.get()
+                && hits.popup_body.is_none_or(|(active, ..)| kind != active)
+            {
+                self.popup_scroll.set(None);
+            }
+            let hovered = hits
+                .targets
+                .iter()
+                .rev()
+                .find(|(r, click)| *click != Click::FocusPassword && look::contains(*r, self.mouse))
+                .copied();
+            self.effects.borrow_mut().draw(
+                f.buffer_mut(),
+                frame_time,
+                self.look.color,
+                hovered,
+                hits.popup_border,
+                hits.composer_outline,
             );
-        }
-        if let Some(a) = &self.ask {
-            draw_ask(f, a);
         }
         if let Some((b, from, to)) = self.sel {
             let buf = f.buffer_mut();
@@ -3965,124 +4670,212 @@ impl App {
     /// A list under the header: the networks, each in its badge's colour, under the badge;
     /// or the wallets with their balances, under the wallet's name. The current row is ticked.
     fn draw_menu(&self, f: &mut Frame, m: Menu, pick: usize) {
-        let lines: Vec<Line> = (self.menu_rows(m).into_iter().enumerate())
-            .map(|(i, (name, now))| {
-                let (text, mut style) = match m {
-                    Menu::Net => {
-                        let (badge, colour) = home::badge(&name);
-                        (format!(" {badge} "), Style::new().fg(colour))
-                    }
-                    Menu::Wallet => {
-                        let bal = (self.wallets.as_array().into_iter().flatten())
-                            .find(|w| w["name"] == name.as_str())
-                            .and_then(|w| w["balance_eth"].as_str())
-                            .map_or("…".into(), fmt::eth);
-                        (format!(" {name:<12} {bal:>12} ETH "), Style::new())
-                    }
-                };
-                if i == pick {
-                    style = style.add_modifier(Modifier::REVERSED | Modifier::BOLD);
-                }
-                let tick = if now { "  ✓ current" } else { "" };
-                Line::from(vec![
-                    Span::styled(text, style),
-                    Span::styled(tick, Style::new().fg(Color::DarkGray)),
-                ])
-            })
-            .collect();
-        let (title, at) = match m {
-            Menu::Net => (" Network · Enter or click ", self.hits.borrow().chain),
-            Menu::Wallet => (" Default wallet · this session ", self.hits.borrow().payer),
+        let (title, anchor) = match m {
+            Menu::Net => (" Network ", self.hits.borrow().chain),
+            Menu::Wallet => (" Default wallet ", self.hits.borrow().payer),
         };
-        let width = (lines.iter().map(Line::width).max().unwrap_or(0) + 2).max(title.len()) as u16;
-        let area = Rect::new(at.x, at.y + 1, width, lines.len() as u16 + 2).intersection(f.area());
+        let rows = self.menu_rows(m);
+        let screen = f.area();
+        let width = screen.width.min(56);
+        let inner_width = width.saturating_sub(4);
+        let h = (rows.len() + 3).min(screen.bottom().saturating_sub(anchor.y + 1) as usize) as u16;
+        let area = Rect::new(anchor.x.min(screen.right() - width), anchor.y + 1, width, h);
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .padding(Padding::horizontal(1))
+            .style(Style::new().bg(look::SURFACE))
+            .border_style(Style::new().fg(look::MUTED))
+            .title(title);
+        let inner = block.inner(area);
+        let [body, footer] = Layout::vertical([
+            Constraint::Min(0),
+            Constraint::Length(u16::from(inner.height > 0)),
+        ])
+        .areas(inner);
+        let limit = rows.len().saturating_sub(body.height as usize);
+        let offset = self
+            .popup_offset(
+                "menu",
+                pick.saturating_add(1).saturating_sub(body.height as usize),
+            )
+            .min(limit);
+        if limit > 0 {
+            block = block.title_bottom(Line::raw(" Scroll ").right_aligned());
+        }
+        f.render_widget(Clear, area);
+        f.render_widget(block, area);
+        let mut hits = self.hits.borrow_mut();
+        hits.popup();
+        hits.popup_body = Some(("menu", body, offset, limit));
+        hits.popup_border = Some(("menu", area));
+        let mut lines = Vec::new();
+        for (i, (name, current)) in rows
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(body.height as usize)
         {
-            let mut h = self.hits.borrow_mut();
-            for i in 0..lines.len() as u16 {
-                let row = Rect::new(area.x + 1, area.y + 1 + i, width - 2, 1);
-                h.targets
-                    .push((row.intersection(area), Click::Pick(i as usize)));
+            let address = (m == Menu::Wallet)
+                .then(|| self.wallet_address(name))
+                .flatten();
+            let label = match m {
+                Menu::Net => {
+                    let (badge, _) = home::badge(name);
+                    let current = if *current { " · ✓ current" } else { "" };
+                    format!("{badge}{current}")
+                }
+                Menu::Wallet if *current && address.is_some() => format!("{name} · Copy address"),
+                Menu::Wallet => {
+                    let balance = self
+                        .wallets
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|w| w["name"] == name.as_str())
+                        .and_then(|w| w["balance_eth"].as_str())
+                        .map_or("…".into(), fmt::eth);
+                    format!("{name} · {balance} ETH")
+                }
+            };
+            let button = look::button(&label, i == pick, inner_width);
+            let rect = Rect::new(0, lines.len() as u16, button.width() as u16, 1);
+            hits.buttons(body, [(rect, Click::Pick(i))]);
+            if let Some(address) = address {
+                hits.details.push((
+                    Rect::new(body.x, body.y + rect.y, rect.width, 1),
+                    address.to_string(),
+                ));
+            }
+            lines.push(Line::from(button));
+        }
+        f.render_widget(Paragraph::new(lines), body);
+        let (buttons, targets) = key_buttons(inner_width, &[("Close", KeyCode::Esc)]);
+        f.render_widget(Paragraph::new(buttons), footer);
+        hits.buttons(footer, targets);
+    }
+
+    fn draw_tag_picker(&self, f: &mut Frame, m: &Modal, input: &str) {
+        let Prompt::Approve { card, .. } = &m.prompt else {
+            return;
+        };
+        let Some(payment) = card.payments.get(m.sel) else {
+            return;
+        };
+        let current = m
+            .edits
+            .iter()
+            .find(|edit| edit.payment == m.sel)
+            .map_or(payment.tag.as_str(), |edit| edit.tag.as_str());
+        let options = tag_options(card, current, payment.suggested_tag.as_deref(), input);
+        let width = centered(f.area(), 0).width.min(56);
+        let inner = width.saturating_sub(4);
+        let search = Line::from(vec![
+            Span::styled("Search  ", Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("{}▌", input_tail(input, inner.saturating_sub(9))),
+                Style::new().bg(look::FOCUS),
+            ),
+        ]);
+        let mut body = look::wrap_lines(&[search], inner);
+        let mut choices = Vec::new();
+        let mut selected = 1;
+        for (i, option) in options.iter().enumerate() {
+            let note = if option.new { "Create " } else { "" };
+            let status = if option.name == current {
+                " · current"
+            } else if payment.suggested_tag.as_deref() == Some(&option.name) {
+                " · suggested"
+            } else {
+                ""
+            };
+            for line in look::choice(
+                &format!("{note}{}{status}", option.name),
+                i == m.pick,
+                inner,
+            ) {
+                choices.push((
+                    Rect::new(0, body.len() as u16, line.width() as u16, 1),
+                    Click::TagOption(i),
+                ));
+                body.push(line);
+            }
+            if i == m.pick {
+                selected = body.len();
             }
         }
-        f.render_widget(ratatui::widgets::Clear, area);
-        f.render_widget(
-            Paragraph::new(lines).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(title),
-            ),
-            area,
+        let controls = look::buttons(
+            inner,
+            [
+                (
+                    Click::Key(KeyCode::F(5)),
+                    if m.tag_link {
+                        "✓ Link to recipient"
+                    } else {
+                        "Link to recipient"
+                    },
+                    m.tag_link,
+                ),
+                (Click::Key(KeyCode::Enter), "Pick", true),
+                (Click::Key(KeyCode::Esc), "Back", false),
+            ],
         );
+        let auto = selected
+            .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+        let offset = self.popup_offset("tags", auto);
+        let mut hits = self.hits.borrow_mut();
+        let (area, scroll) = draw_popup(
+            f,
+            &mut hits,
+            " Choose a tag ",
+            &body,
+            &controls,
+            ("tags", width, offset),
+        );
+        hits.buttons(
+            area,
+            choices.into_iter().filter_map(|(mut r, click)| {
+                r.y = (r.y as usize).checked_sub(scroll)? as u16;
+                Some((r, click))
+            }),
+        );
+        if let Some(caret) = find_text(f.buffer_mut(), area, "▌") {
+            f.set_cursor_position((caret.x, caret.y));
+        }
     }
 
     fn draw_modal(&self, f: &mut Frame, m: &Modal) {
-        let (title, mut lines, ask) = match &m.prompt {
+        let width = centered(f.area(), 0).width.saturating_sub(4);
+        let mut tips = Vec::new();
+        let mut actions = Vec::new();
+        let (title, lines, ask) = match &m.prompt {
             Prompt::Approve { card, .. } => {
-                let mut l = card_lines(card, &m.edits, Some(m.sel));
+                let display = card_display(card, &m.edits, Some(m.sel), false, width);
+                tips = display.tips;
+                actions = display.actions;
+                let mut l = display.lines;
                 if card.speed.is_some() {
                     l.push(Line::raw(""));
-                    l.extend(speed_lines(m.speed, m.speed_focus));
-                }
-                if let (Some(t), Some(p)) = (&m.tag_input, card.payments.get(m.sel)) {
-                    let current = (m.edits.iter().find(|e| e.payment == m.sel))
-                        .map_or(p.tag.clone(), |e| e.tag.clone());
-                    l.push(Line::raw(""));
-                    l.push(Line::from(vec![
-                        Span::styled(
-                            "Tag for this payment  ",
-                            Style::new().add_modifier(Modifier::BOLD).fg(Color::Yellow),
-                        ),
-                        Span::styled(
-                            format!(" {t}▌ "),
-                            Style::new().fg(Color::White).bg(Color::DarkGray),
-                        ),
-                    ]));
-                    let options = tag_options(card, &current, p.suggested_tag.as_deref(), t);
-                    if options.is_empty() {
-                        l.push(Line::styled(
-                            "  Type a name for a new tag.",
-                            Style::new().fg(Color::DarkGray),
-                        ));
+                    l.push(Line::styled(
+                        "Transaction speed",
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ));
+                    let (rows, targets) = look::buttons(
+                        width,
+                        SPEED_LABELS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, label)| (Click::Speed(i), label, i == m.speed)),
+                    );
+                    for (r, click) in targets {
+                        actions.push((l.len() + r.y as usize, r.x, r.width, click));
                     }
-                    for (i, o) in options.iter().enumerate().take(8) {
-                        let mark = if i == m.pick { "▸ " } else { "  " };
-                        let mut row = vec![Span::raw(format!("  {mark}"))];
-                        if o.new {
-                            row.push(Span::styled(
-                                format!("+ New tag \"{}\"", o.name),
-                                Style::new().fg(Color::Green),
-                            ));
-                        } else {
-                            row.push(chip(&o.name));
-                            if o.name == current {
-                                row.push(Span::styled(
-                                    "  current",
-                                    Style::new().fg(Color::DarkGray),
-                                ));
-                            } else if p.suggested_tag.as_deref() == Some(o.name.as_str()) {
-                                row.push(Span::styled(
-                                    "  suggested",
-                                    Style::new().fg(Color::DarkGray),
-                                ));
-                            }
-                        }
-                        if i == m.pick {
-                            row = row
-                                .into_iter()
-                                .map(|s| {
-                                    s.patch_style(Style::new().add_modifier(Modifier::REVERSED))
-                                })
-                                .collect();
-                        }
-                        l.push(Line::from(row));
-                    }
+                    l.extend(rows);
+                    l.push(Line::styled(
+                        format!("{}: {}", SPEED_LABELS[m.speed], SPEED_HELP[m.speed]),
+                        Style::new().fg(look::MUTED),
+                    ));
                 }
-                (
-                    " Approve payment ",
-                    l,
-                    format!("Keystore password for {}: ", card.payer_name),
-                )
+                (" Approve payment ", l, "Keystore password ".into())
             }
             Prompt::Password {
                 reason,
@@ -4124,20 +4917,45 @@ impl App {
                         Style::new().add_modifier(Modifier::BOLD)
                     },
                 ));
-                l.extend(
-                    details
-                        .iter()
-                        .map(|d| Line::styled(format!("  ⚠ {d}"), Style::new().fg(Color::Red))),
-                );
+                if over {
+                    l.insert(
+                        0,
+                        Line::styled(
+                            " Policy password required ",
+                            Style::new()
+                                .add_modifier(Modifier::BOLD)
+                                .fg(Color::Black)
+                                .bg(Color::Yellow),
+                        ),
+                    );
+                }
                 if let Some(card) = summary {
                     l.push(Line::raw(""));
-                    l.extend(card_lines(card, &[], None));
+                    let display = card_display(card, &[], None, over, width);
+                    tips = display
+                        .tips
+                        .into_iter()
+                        .map(|mut tip| {
+                            tip.row += l.len();
+                            tip
+                        })
+                        .collect();
+                    l.extend(display.lines);
+                } else {
+                    for detail in details {
+                        l.push(prompt_detail(
+                            &format!("  ⚠ {detail}"),
+                            Style::new().fg(Color::Red),
+                            l.len(),
+                            &mut tips,
+                        ));
+                    }
                 }
                 (
                     if retiring {
                         " Payment not accepted "
                     } else if over {
-                        " ⚠ Cap Override Required "
+                        " Spending cap override "
                     } else {
                         " Policy password required "
                     },
@@ -4164,7 +4982,12 @@ impl App {
                     l.push(Line::raw("  (no keystores in ~/.foundry/keystores)"));
                 }
                 for (i, p) in m.files.iter().enumerate() {
-                    l.push(Line::raw(format!("  {}. {}", i + 1, p.display())));
+                    let label = format!("{}. {}", i + 1, p.display());
+                    let selected = m.input.parse::<usize>().ok() == Some(i + 1);
+                    for row in look::choice(&label, selected, width) {
+                        actions.push((l.len(), 0, row.width() as u16, Click::KeystoreFile(i)));
+                        l.push(row);
+                    }
                 }
                 (" Add wallet ", l, "File: ".into())
             }
@@ -4223,139 +5046,194 @@ impl App {
                 " Confirm ",
                 lines
                     .iter()
-                    .map(|l| {
+                    .enumerate()
+                    .map(|(row, l)| {
                         let mark = if l.needs_password {
                             "  [needs policy password]"
                         } else {
                             ""
                         };
-                        Line::raw(format!("• {}{mark}", l.text))
+                        prompt_detail(&format!("• {}{mark}", l.text), Style::new(), row, &mut tips)
                     })
                     .collect(),
                 String::new(),
             ),
             Prompt::Stuck { lines, .. } => (
                 " Payment stuck ",
-                lines.iter().map(|l| Line::raw(format!("• {l}"))).collect(),
+                lines
+                    .iter()
+                    .enumerate()
+                    .map(|(row, l)| prompt_detail(&format!("• {l}"), Style::new(), row, &mut tips))
+                    .collect(),
                 String::new(),
             ),
             Prompt::Mode {
                 title,
                 options,
                 saved,
-            } => (
-                " Choose ",
-                mode_lines(title, options, saved.as_deref(), m),
-                String::new(),
-            ),
+            } => {
+                let (mut lines, choices) = mode_lines(title, options, saved.as_deref(), m, width);
+                actions = choices;
+                for (row, line) in lines.iter_mut().enumerate() {
+                    if let [span] = line.spans.as_slice()
+                        && span.content.contains(" ETH")
+                        && !actions.iter().any(|(button_row, ..)| *button_row == row)
+                    {
+                        *line = prompt_detail(&span.content, span.style, row, &mut tips);
+                    }
+                }
+                (" Choose ", lines, String::new())
+            }
         };
-        lines.push(Line::raw(""));
-        if !ask.is_empty() {
-            // A file path is not a secret: show it as typed.
+        let (body, ranges, tips) = look::wrap_details(&lines, &tips, width);
+        let (buttons, targets) = look::buttons(
+            width,
+            modal_buttons(m)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, key))| {
+                    let active = if key == KeyCode::Char('r') {
+                        m.remember
+                    } else {
+                        i == 0
+                    };
+                    (Click::Key(key), label, active)
+                }),
+        );
+        let has_field = !ask.is_empty();
+        let mut field = Vec::new();
+        if has_field {
             let typed = match m.prompt {
                 Prompt::KeystoreFile { .. } => m.input.to_string(),
-                _ => "•".repeat(m.input.chars().count()),
+                _ => "•".repeat(m.input.chars().count().min(width.into())),
             };
-            let count = m.input.chars().count();
-            let mut field = vec![
-                Span::styled(ask, Style::new().add_modifier(Modifier::BOLD)),
-                Span::styled(
-                    format!(" {typed}▌ "),
-                    Style::new().fg(Color::White).bg(Color::DarkGray),
+            let active = !m.speed_focus && m.tag_input.is_none();
+            let style =
+                Style::new()
+                    .fg(look::PAPER)
+                    .bg(if active { look::FOCUS } else { look::CANVAS });
+            field.extend(look::wrap_line(
+                &Line::styled(
+                    ask.trim(),
+                    Style::new().fg(look::PAPER).add_modifier(Modifier::BOLD),
                 ),
-            ];
-            if !matches!(m.prompt, Prompt::KeystoreFile { .. }) {
-                field.push(Span::styled(
-                    format!("  {count} character{}", if count == 1 { "" } else { "s" }),
-                    Style::new().fg(Color::DarkGray),
-                ));
-            }
-            lines.push(Line::from(field));
+                width,
+                0,
+            ));
+            let shown = input_tail(&typed, width.saturating_sub(3));
+            field.push(Line::styled(format!(" {shown}▌ "), style));
+        }
+        let mut notes = Vec::new();
+        if let Some(origin) = &m.origin {
+            notes.extend(look::wrap_line(
+                &Line::styled(
+                    format!("⚠ Requested by {origin}, not typed in this wallet"),
+                    Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                ),
+                width,
+                0,
+            ));
         }
         if let Some(note) = &m.note {
-            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Red)));
+            notes.extend(look::wrap_line(
+                &Line::styled(note.as_str(), Style::new().fg(Color::Yellow)),
+                width,
+                0,
+            ));
         }
-        lines.push(Line::styled(
-            modal_keys(m),
-            Style::new().fg(Color::DarkGray),
-        ));
-        let (row, at) = buttons(&modal_buttons(m));
-        lines.push(row);
-        // Rows after wrapping, so the key hint at the bottom is never cut off.
-        let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
-        let tall = |l: &Line| l.width().max(1).div_ceil(inner);
-        let rows: usize = lines.iter().map(tall).sum();
-        let area = centered(f.area(), rows as u16 + 2);
+        let area = centered(
+            f.area(),
+            (body.len() + field.len() + notes.len() + buttons.len() + 3).min(u16::MAX as usize)
+                as u16,
+        );
         dim_behind(f, area);
-        // The mouse: the buttons, and on an approval card each payment's rows (its `To`
-        // line to the blank line after it) select that payment.
-        let mut hits = self.hits.borrow_mut();
-        let inside = |y: usize| (area.y as usize + 1 + y) < area.bottom() as usize - 1;
-        if inside(rows - 1) {
-            let y = area.y + rows as u16;
-            for (x, w, key) in at {
-                hits.targets
-                    .push((Rect::new(area.x + 1 + x, y, w, 1), Click::Key(key)));
-            }
-        }
-        if matches!(m.prompt, Prompt::Approve { .. }) && m.tag_input.is_none() {
-            let (mut y, mut open, mut n) = (0usize, None, 0usize);
-            for l in &lines {
-                let label = l.spans.first().map_or("", |s| s.content.trim());
-                if label == "To" {
-                    open = Some(y);
-                } else if let (0, Some(from)) = (l.width(), open) {
-                    open = None;
-                    if inside(from) {
-                        let last = area.bottom() as usize - 1;
-                        let top = area.y as usize + 1 + from;
-                        let h = (y - from).min(last - top) as u16;
-                        let r = Rect::new(area.x + 1, top as u16, area.width - 2, h);
-                        hits.targets.push((r, Click::Payment(n)));
-                    }
-                    n += 1;
-                }
-                y += tall(l);
-            }
-        }
-        if let Prompt::Mode { .. } = m.prompt {
-            let mut y = 0usize;
-            for l in &lines {
-                let n = l.spans.get(1).map_or("", |s| s.content.as_ref());
-                if let Some(d) = n.strip_suffix(". ").and_then(|d| d.parse::<u32>().ok())
-                    && inside(y)
-                    && let Some(key) = char::from_digit(d, 10)
-                {
-                    let r = Rect::new(area.x + 1, area.y + 1 + y as u16, area.width - 2, 1);
-                    hits.targets.push((r, Click::Key(KeyCode::Char(key))));
-                }
-                y += tall(l);
-            }
-        }
-        drop(hits);
         let warn =
             matches!(&m.prompt, Prompt::Password { reason, .. } if reason.contains("over its cap"));
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .padding(Padding::horizontal(1))
+            .style(Style::new().bg(look::SURFACE))
+            .title(Span::styled(
+                title,
+                Style::new().add_modifier(Modifier::BOLD),
+            ))
+            .border_style(Style::new().fg(if warn { Color::Yellow } else { look::MUTED }));
+        let content = block.inner(area);
+        let button_height = (buttons.len() as u16).min(content.height);
+        let room = content.height - button_height;
+        let field_height = (field.len() as u16).min(room);
+        let note_height = (notes.len() as u16).min(room - field_height);
+        let gap = u16::from(room > field_height + note_height && has_field);
+        let [body_area, _, note_area, field_area, controls] = Layout::vertical([
+            Constraint::Min(0),
+            Constraint::Length(gap),
+            Constraint::Length(note_height),
+            Constraint::Length(field_height),
+            Constraint::Length(button_height),
+        ])
+        .areas(content);
+        let limit = body
+            .len()
+            .saturating_sub(body_area.height as usize)
+            .min(u16::MAX as usize);
+        let selected = actions.iter().find_map(|&(row, _, _, click)| match click {
+            Click::Payment(i) if i == m.sel => Some(ranges[row].start),
+            Click::ModeOption(i) if i == m.pick => Some(ranges[row].start),
+            _ => None,
+        });
+        let scroll = m
+            .scroll
+            .map_or_else(
+                || {
+                    selected
+                        .filter(|&y| y + 2 >= body_area.height as usize)
+                        .unwrap_or(0)
+                },
+                usize::from,
+            )
+            .min(limit);
+        if limit > 0 {
+            block = block.title_bottom(Line::raw(" Scroll ").right_aligned());
+        }
+        f.render_widget(block, area);
         f.render_widget(
-            Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Thick)
-                    .title(Span::styled(
-                        title,
-                        Style::new().add_modifier(Modifier::BOLD),
-                    ))
-                    .border_style(Style::new().fg(if warn { Color::Red } else { Color::Yellow })),
-            ),
-            area,
+            Paragraph::new(body.clone()).scroll((scroll as u16, 0)),
+            body_area,
         );
-        let mut chips = self.chips.borrow_mut();
-        chips.clear();
-        if matches!(&m.prompt, Prompt::Approve { card, .. } if card.speed.is_some()) {
-            for (i, label) in SPEED_LABELS.iter().enumerate() {
-                if let Some(r) = find_text(f.buffer_mut(), area, &chip_text(label)) {
-                    chips.push((r, i));
+        f.render_widget(Paragraph::new(notes), note_area);
+        let skip_field = field.len().saturating_sub(field_height as usize);
+        f.render_widget(
+            Paragraph::new(field).scroll((skip_field as u16, 0)),
+            field_area,
+        );
+        f.render_widget(Paragraph::new(buttons), controls);
+        {
+            let mut hits = self.hits.borrow_mut();
+            hits.popup();
+            hits.popup_body = Some(("modal", body_area, scroll, limit));
+            hits.popup_border = (!warn).then_some(("modal", area));
+            hits.details
+                .extend(look::tip_regions(f, body_area, &body, &tips, false, scroll));
+            hits.buttons(controls, targets);
+            for (from, x, width, click) in actions {
+                if let Some(y) = ranges[from].start.checked_sub(scroll)
+                    && y < body_area.height as usize
+                {
+                    hits.buttons(body_area, [(Rect::new(x, y as u16, width, 1), click)]);
                 }
             }
+            if has_field
+                && m.tag_input.is_none()
+                && let Some(caret) = find_text(f.buffer_mut(), field_area, "▌")
+            {
+                hits.targets.push((field_area, Click::FocusPassword));
+                if !m.speed_focus {
+                    f.set_cursor_position((caret.x, caret.y));
+                }
+            }
+        }
+        if let Some(input) = &m.tag_input {
+            self.draw_tag_picker(f, m, input);
         }
     }
 }
@@ -4410,62 +5288,41 @@ fn grouped(n: u64) -> String {
 
 /// A `Mode` popup's body: each option and its example, the highlighted one marked, the
 /// saved default labelled, then the remember toggle.
+type CardAction = (usize, u16, u16, Click);
+
 fn mode_lines(
     title: &str,
     options: &[ModeOption],
     saved: Option<&str>,
     m: &Modal,
-) -> Vec<Line<'static>> {
+    width: u16,
+) -> (Vec<Line<'static>>, Vec<CardAction>) {
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let dim = Style::new().fg(Color::DarkGray);
-    let mut l = vec![Line::styled(title.to_string(), bold), Line::raw("")];
+    let dim = Style::new().fg(look::MUTED);
+    let mut lines = vec![Line::styled(title.to_string(), bold), Line::raw("")];
+    let mut actions = Vec::new();
     for (i, o) in options.iter().enumerate() {
-        let on = i == m.pick;
-        let mut spans = vec![
-            Span::raw(if on { "▶ " } else { "  " }),
-            Span::raw(format!("{}. ", i + 1)),
-            Span::styled(
-                o.label.clone(),
-                if on {
-                    bold.add_modifier(Modifier::REVERSED)
-                } else {
-                    bold
-                },
-            ),
-        ];
+        for row in look::choice(&format!("{}. {}", i + 1, o.label), i == m.pick, width) {
+            actions.push((lines.len(), 0, row.width() as u16, Click::ModeOption(i)));
+            lines.push(row);
+        }
         if saved == Some(o.code.as_str()) {
-            spans.push(Span::styled(
-                "  ★ your default",
-                Style::new().fg(Color::Green),
-            ));
+            lines.push(Line::styled("  Your default", Style::new().fg(look::SAGE)));
         }
-        l.push(Line::from(spans));
-        l.push(Line::styled(format!("     {}", o.example), dim));
+        lines.push(Line::styled(format!("  {}", o.example), dim));
         if let Some(e) = &o.estimate {
-            l.push(Line::styled(
-                format!("     {}", estimate_text(e)),
-                Style::new().fg(Color::Cyan),
+            lines.push(Line::styled(
+                format!("  {}", estimate_text(e)),
+                Style::new().fg(look::SKY),
             ));
         }
+        lines.push(Line::raw(""));
     }
-    l.push(Line::raw(""));
-    let (mark, style) = if m.remember {
-        ("[x]", Style::new().fg(Color::Yellow))
-    } else {
-        ("[ ]", dim)
-    };
-    l.push(Line::from(vec![
-        Span::styled(format!("{mark} Remember this as my default"), style),
-        Span::styled(
-            if saved.is_none() {
-                "  (no default saved yet; saving needs the policy password)"
-            } else {
-                "  (saving needs the policy password)"
-            },
-            dim,
-        ),
-    ]));
-    l
+    lines.push(Line::styled(
+        "Saving a default requires the policy password.",
+        dim,
+    ));
+    (lines, actions)
 }
 
 /// What the keys do in the open popup: shown in it and in the footer.
@@ -4505,36 +5362,60 @@ fn modal_keys(m: &Modal) -> &'static str {
 
 /// The pipeline's question, drawn apart from the engine's prompts (magenta, "the pipeline
 /// asks"): it is never an approval and never takes a password.
-fn draw_ask(f: &mut Frame, a: &Ask) {
+fn draw_ask(f: &mut Frame, a: &Ask, app: &App) {
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let (title, mut lines, keys) = match &a.kind {
+    let width = centered(f.area(), 0).width;
+    let inner = width.saturating_sub(4);
+    let mut choices = Vec::new();
+    let mut selected = 0;
+    let (title, lines, buttons): (_, _, Vec<_>) = match &a.kind {
         AskKind::Pair { name, process, key } => (
-            " An agent asks ",
+            " Agent connection request ",
             vec![
                 Line::styled("An agent wants to send requests to this wallet", bold),
-                Line::raw(format!("• says it is: {name}")),
-                Line::raw(format!("• process: {process}")),
-                Line::raw(format!("• key: {key}")),
-                Line::raw("Every payment still needs your password on its card."),
-                Line::raw("Allow it until you close the wallet?"),
+                Line::raw(format!("• Name: {name}")),
+                Line::raw(format!("• Process: {process}")),
+                Line::raw(format!("• Key: {key}")),
+                Line::raw("Every payment still requires your password."),
+                Line::raw("Allow this agent until you close the wallet?"),
             ],
-            "y allow · n refuse (until you close the wallet)",
+            vec![
+                ("Allow", KeyCode::Char('y')),
+                ("Refuse", KeyCode::Char('n')),
+            ],
         ),
         AskKind::Confirm { question, lines } => {
-            let mut l = vec![Line::styled(question.clone(), bold)];
-            l.extend(lines.iter().map(|x| Line::raw(format!("• {x}"))));
-            (" The pipeline asks ", l, "y yes · n no")
+            let mut body = vec![Line::styled(question.clone(), bold)];
+            body.extend(lines.iter().map(|line| Line::raw(format!("• {line}"))));
+            (
+                " The pipeline asks ",
+                body,
+                vec![("Yes", KeyCode::Char('y')), ("No", KeyCode::Char('n'))],
+            )
         }
         AskKind::Choose { question, options } => {
-            let mut l = vec![Line::styled(question.clone(), bold)];
-            for (i, o) in options.iter().enumerate() {
-                let mark = if i == a.sel { "▸" } else { " " };
-                l.push(Line::raw(format!("{mark} {}. {o}", i + 1)));
+            let mut body = look::wrap_lines(
+                &[Line::styled(question.clone(), bold), Line::raw("")],
+                inner,
+            );
+            for (i, option) in options.iter().enumerate() {
+                let label = format!("{}. {option}", i + 1);
+                let option_rows = look::choice(&label, i == a.sel, inner);
+                if i == a.sel {
+                    selected = body.len() + option_rows.len();
+                }
+                for row in option_rows {
+                    choices.push((
+                        Rect::new(0, body.len() as u16, row.width() as u16, 1),
+                        Click::AskOption(i),
+                    ));
+                    body.push(row);
+                }
             }
             (
                 " The pipeline asks ",
-                l,
-                "↑/↓ and Enter, or a number · Esc none of these",
+                body,
+                vec![("Choose", KeyCode::Enter), ("None of these", KeyCode::Esc)],
             )
         }
         AskKind::Fallback {
@@ -4548,23 +5429,37 @@ fn draw_ask(f: &mut Frame, a: &Ask) {
                 Line::raw(format!("The {role} model ({failed}) failed: {error}")),
                 Line::raw(format!("Use the fallback, {fallback}?")),
             ],
-            "o once · a always (saved) · n never (saved)",
+            vec![
+                ("Use once", KeyCode::Char('o')),
+                ("Always use", KeyCode::Char('a')),
+                ("Never use", KeyCode::Char('n')),
+            ],
         ),
     };
-    lines.push(Line::raw(""));
-    lines.push(Line::styled(keys, Style::new().fg(Color::DarkGray)));
-    let inner = (f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize).max(1);
-    let rows: usize = lines.iter().map(|l| l.width().max(1).div_ceil(inner)).sum();
-    let area = centered(f.area(), rows as u16 + 2);
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(title)
-                .border_style(Style::new().fg(Color::Magenta)),
-        ),
+    let body = if choices.is_empty() {
+        look::wrap_lines(&lines, inner)
+    } else {
+        lines
+    };
+    let controls = key_buttons(inner, &buttons);
+    let auto = selected
+        .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+    let offset = app.popup_offset("ask", auto);
+    let mut hits = app.hits.borrow_mut();
+    let (area, scroll) = draw_popup(
+        f,
+        &mut hits,
+        title,
+        &body,
+        &controls,
+        ("ask", width, offset),
+    );
+    hits.buttons(
         area,
+        choices.into_iter().filter_map(|(mut r, click)| {
+            r.y = (r.y as usize).checked_sub(scroll)? as u16;
+            Some((r, click))
+        }),
     );
 }
 
@@ -4690,10 +5585,6 @@ fn speed_index(speed: Option<&str>) -> usize {
     (speed.and_then(|s| engine_proto::SPEEDS.iter().position(|x| *x == s))).unwrap_or(1)
 }
 
-fn chip_text(label: &str) -> String {
-    format!("[ {label} ]")
-}
-
 /// The speed keys on a card that offers one; true when the key was one of them. Tab moves
 /// between the password and the speed chips; on the chips Left/Right pick.
 fn speed_key(speed: &mut usize, focus: &mut bool, key: KeyCode) -> bool {
@@ -4706,47 +5597,23 @@ fn speed_key(speed: &mut usize, focus: &mut bool, key: KeyCode) -> bool {
     true
 }
 
-/// The speed row: one chip per speed, the picked one reversed, and what it does.
-fn speed_lines(picked: usize, focus: bool) -> Vec<Line<'static>> {
-    let mut row = vec![Span::styled(
-        "Speed  ",
-        Style::new().add_modifier(if focus {
-            Modifier::BOLD | Modifier::UNDERLINED
-        } else {
-            Modifier::BOLD
-        }),
-    )];
-    for (i, label) in SPEED_LABELS.iter().enumerate() {
-        let style = if i == picked {
-            Style::new()
-                .fg(Color::Black)
-                .bg(Color::Green)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(Color::Gray)
-        };
-        row.push(Span::styled(chip_text(label), style));
-        row.push(Span::raw(" "));
-    }
-    vec![
-        Line::from(row),
-        Line::styled(
-            format!("       {}: {}", SPEED_LABELS[picked], SPEED_HELP[picked]),
-            Style::new().fg(Color::DarkGray),
-        ),
-    ]
-}
-
 /// Where `text` was drawn inside `area`, if it fits on one row.
 fn find_text(buf: &ratatui::buffer::Buffer, area: Rect, text: &str) -> Option<Rect> {
-    let w = text.chars().count() as u16;
+    let w = Span::raw(text).width() as u16;
     for y in area.top()..area.bottom() {
-        let row: String = (area.left()..area.right())
-            .map(|x| buf[(x, y)].symbol())
-            .collect();
-        if let Some(at) = row.find(text) {
-            let x = area.left() + row[..at].chars().count() as u16;
-            return Some(Rect::new(x, y, w, 1));
+        let mut row = String::new();
+        let mut starts = Vec::new();
+        let mut x = area.left();
+        while x < area.right() {
+            let symbol = buf[(x, y)].symbol();
+            starts.push((row.len(), x));
+            row.push_str(symbol);
+            x += (Span::raw(symbol).width() as u16).max(1);
+        }
+        if let Some(at) = row.find(text)
+            && let Ok(i) = starts.binary_search_by_key(&at, |&(byte, _)| byte)
+        {
+            return Some(Rect::new(starts[i].1, y, w, 1).intersection(area));
         }
     }
     None
@@ -4791,7 +5658,7 @@ fn tag_key(
         }
         (Some(_), KeyCode::Up) => *pick = pick.saturating_sub(1),
         (Some(t), KeyCode::Down) => {
-            let n = options(edits, t).len().min(8);
+            let n = options(edits, t).len();
             *pick = (*pick + 1).min(n.saturating_sub(1));
         }
         (Some(_), KeyCode::Esc) => *input = None,
@@ -4851,14 +5718,6 @@ fn tag_options(card: &Card, current: &str, suggested: Option<&str>, typed: &str)
     out
 }
 
-/// A tag as a chip: the tag mark and its name on a coloured ground.
-fn chip(name: &str) -> Span<'static> {
-    Span::styled(
-        format!(" 🏷 {name} "),
-        Style::new().fg(Color::Black).bg(Color::Cyan),
-    )
-}
-
 /// What a duplicate payee is, and what the user can do instead.
 fn duplicate_text(name: &str, address: &str, same_address: bool) -> String {
     if same_address {
@@ -4884,6 +5743,27 @@ const POLICY_CODES: &[&str] = &[
     "locked",
 ];
 
+/// Typed commands and dashboard queries have their own entry points. This guard covers
+/// assistant replies before they can enqueue an engine read, including plan branches.
+fn assistant_read(reply: &Reply) -> bool {
+    let is_read = |value: &Value| {
+        matches!(
+            value["intent"].as_str(),
+            Some("status" | "history" | "activity" | "insight" | "rate")
+        )
+    };
+    match reply {
+        Reply::Query(_) => true,
+        Reply::Submit(value) => is_read(value),
+        Reply::Sequence(steps) => steps.iter().any(|s| is_read(&s.request)),
+        Reply::Plan(items) => items.iter().any(|item| match item {
+            Item::Request(value) => is_read(value),
+            Item::If(_) => true,
+        }),
+        _ => false,
+    }
+}
+
 /// A sequence's requests, for the duplicate check.
 fn reply_steps(reply: &Reply) -> Vec<Value> {
     match reply {
@@ -4892,158 +5772,219 @@ fn reply_steps(reply: &Reply) -> Vec<Value> {
     }
 }
 
-/// The approval card. Every value comes from the engine's resolved data, except the tag
-/// changes the user is making (`edits`); `sel` marks the payment those keys act on.
-fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'static>> {
-    let bold = Style::new().add_modifier(Modifier::BOLD);
-    let row =
-        |k: &str, v: String| Line::from(vec![Span::styled(format!("{k:<9}"), bold), Span::raw(v)]);
-    let mut l = vec![
-        row("Network", format!("{} (chain {})", c.network, c.chain_id)),
-        row("From", format!("{}  {}", c.payer_name, c.payer_address)),
-        row("Balance", format!("{} ETH", c.balance_eth)),
-    ];
-    // A token the card pays: the wallet's balance of it (D187).
-    for t in &c.tokens {
-        l.push(row("", format!("{} {}", t.balance, t.asset)));
-    }
-    for (i, p) in c.payments.iter().enumerate() {
-        let who = match (&p.payee_name, p.saved) {
-            (Some(n), true) => format!("{n} (saved)"),
-            (Some(n), false) => format!("{n} (NOT SAVED)"),
-            (None, _) => "a new address (NOT SAVED)".into(),
-        };
-        l.push(Line::raw(""));
-        l.push(row("To", who));
-        l.push(row("", p.payee_address.clone()));
-        // Amount and caps in the payment's own asset (D187).
-        let a = p.asset.clone();
-        l.push(row("Amount", format!("{} {a}", p.amount_eth)));
-        let cap = |c: &Option<String>| c.as_ref().map_or("none".into(), |c| format!("{c} {a}"));
-        l.push(row(
-            "Caps",
-            format!(
-                "per payment {} · weekly {} · this week {} {a}",
-                cap(&p.tx_cap_eth),
-                cap(&p.weekly_cap_eth),
-                p.week_total_eth
-            ),
-        ));
-        if p.over_cap {
-            l.push(Line::styled(
-                "         OVER CAP: allowed with the policy password",
-                Style::new().fg(Color::Red),
-            ));
-        }
-        let (name, mut rest) = match edits.iter().find(|e| e.payment == i) {
-            Some(e) if e.tag != p.tag => (
-                e.tag.clone(),
-                format!(
-                    " ({}your change)",
-                    if c.tags.contains(&e.tag) { "" } else { "new, " }
-                ),
-            ),
-            _ => (
-                p.tag.clone(),
-                format!(
-                    " ({}{})",
-                    if p.tag_is_new { "new, " } else { "" },
-                    p.tag_source
-                ),
-            ),
-        };
-        if let Some(s) = &p.suggested_tag {
-            rest += &format!(" · suggested: {s}");
-        }
-        if edits.iter().any(|e| e.payment == i && e.link) {
-            rest += " · link payee";
-        }
-        let mark = if sel == Some(i) && c.payments.len() > 1 {
-            "Tag ▸"
-        } else {
-            "Tag"
-        };
-        l.push(Line::from(vec![
-            Span::styled(format!("{mark:<9}"), bold),
-            chip(&name),
-            Span::raw(rest),
-        ]));
-    }
-    l.push(Line::raw(""));
-    for n in &c.notes {
-        l.push(row("How", n.clone()));
-    }
-    if !c.payments.is_empty() && sel.is_some() && !c.tags.is_empty() {
-        let mut spans = vec![Span::styled(format!("{:<9}", "Tags"), bold)];
-        for t in &c.tags {
-            spans.push(chip(t));
-            spans.push(Span::raw(" "));
-        }
-        l.push(Line::from(spans));
-    }
-    for f in &c.files {
-        l.push(row("File", f.clone()));
-    }
-    // What is sent, what the network takes, and what leaves the wallet, each on its own line
-    // and exact: nothing is rounded where the user approves.
-    l.push(row("Sending", format!("{} ETH", c.total_eth)));
-    for t in &c.tokens {
-        l.push(row("", format!("{} {}", t.total, t.asset)));
-    }
-    l.push(row(
-        "Fee",
-        // The whole fee in gwei (exact), with the ETH the Total line adds up.
-        match (pipeline::decimal(&c.max_fee_eth)).and_then(|w| w.checked_mul(1_000_000_000)) {
-            Some(g) => format!(
-                "up to {} gwei ({} ETH, network fee)",
-                fmt::wei_to_eth(g),
-                c.max_fee_eth
-            ),
-            None => format!("up to {} ETH (network fee)", c.max_fee_eth),
-        },
-    ));
-    l.push(Line::from(vec![
-        Span::styled(format!("{:<9}", "Total"), bold),
-        Span::styled(
-            {
-                // Tokens are never added to ETH: each is its own line (D187).
-                let tokens: String = (c.tokens.iter())
-                    .map(|t| format!(" and {} {}", t.total, t.asset))
-                    .collect();
-                match fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
-                    Some(t) => format!(
-                        "up to {t} ETH{tokens} {} {}",
-                        if tokens.is_empty() { "leaves" } else { "leave" },
-                        c.payer_name
-                    ),
-                    None => format!(
-                        "{} ETH + up to {} ETH fee{tokens}",
-                        c.total_eth, c.max_fee_eth
-                    ),
+/// Compact the exact amounts and addresses carried in older, free-text engine prompts.
+fn prompt_detail(text: &str, style: Style, row: usize, tips: &mut Vec<look::Tip>) -> Line<'static> {
+    let mut replacements: Vec<(usize, usize, String, String)> = fmt::ids(text)
+        .map(|id| {
+            let from = id.as_ptr() as usize - text.as_ptr() as usize;
+            (from, from + id.len(), fmt::short_addr(id), id.to_string())
+        })
+        .collect();
+    for (unit, places) in [("ETH", 4), ("USDC", 4), ("USDT", 4), ("gwei", 2)] {
+        for (end, _) in text.match_indices(&format!(" {unit}")) {
+            let from = text[..end]
+                .rfind(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
+                .map_or(0, |i| {
+                    i + text[i..].chars().next().map_or(0, char::len_utf8)
+                });
+            let exact = &text[from..end];
+            if exact.bytes().any(|b| b.is_ascii_digit()) {
+                let shown = fmt::truncate_decimal(exact, places);
+                if shown != exact {
+                    replacements.push((from, end, shown, format!("{exact} {unit}")));
                 }
-            },
-            bold,
-        ),
-    ]));
-    l
+            }
+        }
+    }
+    replacements.sort_by_key(|replacement| replacement.0);
+    let mut out = String::new();
+    let mut from = 0;
+    for (start, end, shown, exact) in replacements {
+        if start < from {
+            continue;
+        }
+        out.push_str(&text[from..start]);
+        let column = Span::raw(out.as_str()).width();
+        out.push_str(&shown);
+        tips.push(look::Tip {
+            row,
+            shown,
+            exact,
+            column: Some(column),
+        });
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    Line::styled(out, style)
 }
 
-/// A row of popup buttons, each standing for a key: the line, and each button's column
-/// offset, width and key.
-fn buttons(list: &[(&str, KeyCode)]) -> (Line<'static>, Vec<(u16, u16, KeyCode)>) {
-    let (mut spans, mut at, mut x) = (Vec::new(), Vec::new(), 0u16);
-    for (label, key) in list {
-        let text = format!("[ {label} ]");
-        let w = text.chars().count() as u16;
-        at.push((x, w, *key));
-        spans.push(Span::styled(
-            text,
-            Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED),
-        ));
-        spans.push(Span::raw("  "));
-        x += w + 2;
+/// Formatted card lines and their hover targets, shared by the modal and side panel.
+#[derive(Default)]
+struct CardDisplay {
+    lines: Vec<Line<'static>>,
+    tips: Vec<look::Tip>,
+    actions: Vec<CardAction>,
+}
+
+impl CardDisplay {
+    fn row(&mut self, label: &str, shown: String, exact: Option<String>) {
+        if let Some(exact) = exact {
+            self.tips.push(look::Tip {
+                row: self.lines.len(),
+                shown: shown.clone(),
+                exact,
+                column: None,
+            });
+        }
+        self.lines.push(Line::from(vec![
+            Span::styled(
+                format!("{label:<9}"),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(shown),
+        ]));
     }
-    (Line::from(spans), at)
+
+    fn value(&mut self, label: &str, exact: &str, unit: &str, places: usize) {
+        let n = fmt::truncate_decimal(exact, places);
+        let hover = (n != exact).then(|| format!("{exact} {unit}"));
+        self.row(label, format!("{n} {unit}"), hover);
+    }
+}
+
+fn card_display(
+    c: &Card,
+    edits: &[TagEdit],
+    sel: Option<usize>,
+    warn: bool,
+    width: u16,
+) -> CardDisplay {
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut d = CardDisplay::default();
+    d.lines.push(Line::styled(
+        c.network.clone(),
+        Style::new().fg(Color::DarkGray),
+    ));
+    if c.total_eth != "0" || c.tokens.is_empty() {
+        d.row("Sending", format!("{} ETH", c.total_eth), None);
+    }
+    for (i, t) in c.tokens.iter().enumerate() {
+        let label = if c.total_eth == "0" && i == 0 {
+            "Sending"
+        } else {
+            ""
+        };
+        d.row(label, format!("{} {}", t.total, t.asset), None);
+    }
+    let payer = fmt::short_addr(&c.payer_address);
+    d.row("From", c.payer_name.clone(), None);
+    d.row("", payer, Some(c.payer_address.clone()));
+    d.value("Balance", &c.balance_eth, "ETH", 4);
+    for t in &c.tokens {
+        d.value("", &t.balance, &t.asset, 4);
+    }
+    let mut recipients = std::collections::HashSet::new();
+    for (i, p) in c.payments.iter().enumerate() {
+        let who = match (&p.payee_name, p.saved) {
+            (Some(name), true) => name.clone(),
+            (Some(name), false) => format!("{name} · unsaved recipient"),
+            (None, _) => "Unsaved recipient".into(),
+        };
+        d.lines.push(Line::raw(""));
+        if sel.is_some() && c.payments.len() > 1 {
+            let button = look::button(
+                &format!("Payment {} of {}", i + 1, c.payments.len()),
+                sel == Some(i),
+                width,
+            );
+            d.actions
+                .push((d.lines.len(), 0, button.width() as u16, Click::Payment(i)));
+            d.lines.push(Line::from(button));
+        }
+        d.row("To", who, None);
+        if recipients.insert(p.payee_address.to_ascii_lowercase()) {
+            d.row("", p.payee_address.clone(), Some(p.payee_address.clone()));
+        } else {
+            d.row(
+                "",
+                fmt::short_addr(&p.payee_address),
+                Some(p.payee_address.clone()),
+            );
+        }
+        let a = &p.asset;
+        d.value("Amount", &p.amount_eth, a, 4);
+        let (tx, over_tx) = fmt::cap_percent(&p.amount_eth, p.tx_cap_eth.as_deref());
+        let (week, over_week) = fmt::cap_percent(&p.week_total_eth, p.weekly_cap_eth.as_deref());
+        d.row("Caps", format!("Weekly {week} · per payment {tx}"), None);
+        if warn && (over_week || over_tx || p.over_cap) {
+            let alert = if over_week {
+                "Weekly cap exceeded"
+            } else if over_tx {
+                "Per-payment cap exceeded"
+            } else {
+                "Spending cap exceeded"
+            };
+            d.lines.push(Line::styled(alert, bold.fg(Color::Yellow)));
+        }
+        let edit = edits.iter().find(|e| e.payment == i);
+        let name = edit.map_or(p.tag.as_str(), |e| e.tag.as_str());
+        let name = if name.is_empty() {
+            "Uncategorized"
+        } else {
+            name
+        };
+        if sel.is_some() {
+            let label = Span::styled("Tag      ", bold);
+            let button = look::button(
+                &format!("Change tag: {name}"),
+                false,
+                width.saturating_sub(label.width() as u16),
+            );
+            d.actions.push((
+                d.lines.len(),
+                label.width() as u16,
+                button.width() as u16,
+                Click::Tag(i),
+            ));
+            d.lines.push(Line::from(vec![label, button]));
+        } else {
+            d.row("Tag", name.to_string(), None);
+        }
+        if edit.is_some_and(|e| e.link) {
+            d.row("", "Linked to recipient".into(), None);
+        }
+    }
+    d.lines.push(Line::raw(""));
+    for n in &c.notes {
+        let label = Span::styled("How      ", bold);
+        let from = d.tips.len();
+        let mut line = prompt_detail(n, Style::new(), d.lines.len(), &mut d.tips);
+        for tip in &mut d.tips[from..] {
+            tip.column = tip.column.map(|col| col + label.width());
+        }
+        line.spans.insert(0, label);
+        d.lines.push(line);
+    }
+    for file in &c.files {
+        d.row("File", file.clone(), None);
+    }
+    let fee = pipeline::decimal(&c.max_fee_eth).and_then(|w| w.checked_mul(1_000_000_000));
+    match fee {
+        Some(g) => d.value("Max fee", &fmt::wei_to_eth(g), "gwei", 2),
+        None => d.value("Max fee", &c.max_fee_eth, "ETH", 4),
+    }
+    if let Some(total) = fmt::add_eth(&c.total_eth, &c.max_fee_eth) {
+        d.value("Total", &total, "ETH", 4);
+    }
+    for t in &c.tokens {
+        d.value("", &t.total, &t.asset, 4);
+    }
+    d
+}
+
+#[cfg(test)]
+fn card_lines(c: &Card, edits: &[TagEdit], sel: Option<usize>) -> Vec<Line<'static>> {
+    card_display(c, edits, sel, false, 98).lines
 }
 
 /// The buttons a popup offers: each clicks the key the footer names for it.
@@ -5065,7 +6006,14 @@ fn modal_buttons(m: &Modal) -> Vec<(&'static str, KeyCode)> {
         ],
         Prompt::Mode { .. } => vec![
             ("Use this", KeyCode::Enter),
-            ("Remember", KeyCode::Char('r')),
+            (
+                if m.remember {
+                    "✓ Remember default"
+                } else {
+                    "Remember default"
+                },
+                KeyCode::Char('r'),
+            ),
             ("Cancel", KeyCode::Esc),
         ],
         _ => vec![("Confirm", KeyCode::Enter), ("Cancel", KeyCode::Esc)],
@@ -5227,127 +6175,211 @@ fn key_lines(part: &[(&'static str, &'static str)]) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn draw_keys_help(f: &mut Frame, hits: &mut Hits) {
-    // Two columns when the popup is wide enough, so it fits a 24-row terminal.
-    const LEFT: usize = 48;
-    let split = (KEYS.iter())
+fn draw_keys_help(f: &mut Frame, app: &App) {
+    let width = centered(f.area(), 0).width;
+    let inner = width.saturating_sub(4);
+    let split = KEYS
+        .iter()
         .position(|(k, what)| k.is_empty() && *what == "Files")
         .unwrap_or(KEYS.len());
-    let mut lines = if f.area().width >= 104 {
-        let (l, r) = (key_lines(&KEYS[..split]), key_lines(&KEYS[split..]));
+    let mut lines = if inner >= 92 {
+        let gap = 3;
+        let left = (inner - gap) / 2;
+        let right = inner - left - gap;
+        let l = look::wrap_lines(&key_lines(&KEYS[..split]), left);
+        let r = look::wrap_lines(&key_lines(&KEYS[split..]), right);
         (0..l.len().max(r.len()))
             .map(|i| {
-                let mut left = l.get(i).cloned().unwrap_or_default();
-                let pad = LEFT.saturating_sub(left.width());
-                left.spans.push(Span::raw(" ".repeat(pad)));
-                left.spans
+                let mut row = l.get(i).cloned().unwrap_or_default();
+                row.spans.push(Span::raw(
+                    " ".repeat(left as usize + gap as usize - row.width()),
+                ));
+                row.spans
                     .extend(r.get(i).cloned().unwrap_or_default().spans);
-                left
+                row
             })
             .collect()
     } else {
-        key_lines(KEYS)
+        look::wrap_lines(&key_lines(KEYS), inner)
     };
-    lines.push(Line::raw(""));
-    lines.push(Line::styled(
-        " /help lists the commands · any key or click closes this",
-        Style::new().fg(Color::DarkGray),
+    lines.extend(look::wrap_lines(
+        &[
+            Line::raw(""),
+            Line::styled(" /help lists typed commands.", Style::new().fg(look::MUTED)),
+        ],
+        inner,
     ));
-    let (row, at) = buttons(&[("Close", KeyCode::Esc)]);
-    lines.push(Line::from([vec![Span::raw(" ")], row.spans].concat()));
-    let area = centered(f.area(), lines.len() as u16 + 2);
-    dim_behind(f, area);
-    let y = area.y + lines.len() as u16;
-    if y + 1 < area.bottom() {
-        for (x, w, key) in at {
-            hits.targets
-                .push((Rect::new(area.x + 2 + x, y, w, 1), Click::Key(key)));
-        }
-    }
-    f.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .title(Span::styled(
-                    " Keyboard shortcuts ",
-                    Style::new().add_modifier(Modifier::BOLD),
-                )),
-        ),
-        area,
+    let offset = app.popup_offset("help", 0);
+    draw_popup(
+        f,
+        &mut app.hits.borrow_mut(),
+        " Keyboard shortcuts ",
+        &lines,
+        &key_buttons(inner, &[("Close", KeyCode::Esc)]),
+        ("help", width, offset),
     );
 }
 
 /// The Ctrl+O popup: the path being typed, what Tab found, and the files already attached.
-fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], hits: &mut Hits) {
+fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
     let bold = Style::new().add_modifier(Modifier::BOLD);
-    let dim = Style::new().fg(Color::DarkGray);
-    let width = f.area().width.saturating_sub(4).min(100).saturating_sub(2) as usize;
-    // A long path shows its end, where the typing is.
-    let room = width.saturating_sub(7).max(1);
-    let chars: Vec<char> = b.path.chars().collect();
-    let shown: String = if chars.len() > room {
-        std::iter::once('…')
-            .chain(chars[chars.len() + 1 - room..].iter().copied())
-            .collect()
-    } else {
-        b.path.clone()
-    };
+    let dim = Style::new().fg(look::MUTED);
+    let width = centered(f.area(), 0).width;
+    let inner = width.saturating_sub(4);
     let mut lines = vec![
         Line::raw("Type, paste or drag in a file's path. Tab completes it."),
         Line::styled(
-            "The pipeline checks and reads it; a payment it names stores it.",
+            "If a payment uses the file, the wallet stores it with that payment.",
             dim,
         ),
         Line::raw(""),
-        Line::from(vec![Span::styled("Path  ", bold), Span::raw(shown.clone())]),
+        Line::from(vec![
+            Span::styled("Path  ", bold),
+            Span::styled(
+                format!("{}▌", input_tail(&b.path, inner.saturating_sub(7))),
+                Style::new().bg(look::FOCUS),
+            ),
+        ]),
     ];
-    for n in b.found.iter().take(8) {
-        lines.push(Line::styled(format!("      {n}"), dim));
-    }
-    if b.found.len() > 8 {
-        lines.push(Line::styled(
-            format!("      … and {} more", b.found.len() - 8),
-            dim,
-        ));
-    }
     if let Some(n) = &b.note {
-        lines.push(Line::styled(n.clone(), Style::new().fg(Color::Red)));
+        lines.push(Line::styled(n.clone(), Style::new().fg(Color::Yellow)));
     }
     if !attached.is_empty() {
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::styled("Attached  ", bold),
-            Span::raw(format!("📎 {} (Ctrl+D detaches)", attached.join(", "))),
+            Span::raw(attached.join(", ")),
         ]));
     }
-    lines.push(Line::raw(""));
-    let (row, at) = buttons(&[("Attach", KeyCode::Enter), ("Cancel", KeyCode::Esc)]);
-    lines.push(row);
-    let area = centered(f.area(), lines.len() as u16 + 2);
-    dim_behind(f, area);
-    f.render_widget(
-        Paragraph::new(lines.clone()).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .title(Span::styled(" Attach a file ", bold))
-                .border_style(Style::new().fg(Color::Cyan)),
-        ),
-        area,
-    );
-    let y = area.y + lines.len() as u16;
-    if y + 1 < area.bottom() {
-        for (x, w, key) in at {
-            hits.targets
-                .push((Rect::new(area.x + 1 + x, y, w, 1), Click::Key(key)));
+    let mut lines = look::wrap_lines(&lines, inner);
+    let mut choices = Vec::new();
+    if !b.found.is_empty() {
+        lines.push(Line::from("Matching paths"));
+    }
+    const PATH_CHOICES: usize = 32;
+    for (i, path) in b.found.iter().take(PATH_CHOICES).enumerate() {
+        for row in look::choice(path, false, inner) {
+            choices.push((
+                Rect::new(0, lines.len() as u16, row.width() as u16, 1),
+                Click::AttachChoice(i),
+            ));
+            lines.push(row);
         }
     }
-    let col = (6 + shown.chars().count()) as u16;
-    f.set_cursor_position((
-        (area.x + 1 + col).min(area.right().saturating_sub(2)),
-        area.y + 4,
-    ));
+    if b.found.len() > PATH_CHOICES {
+        lines.extend(look::wrap_line(
+            &Line::styled("Type more of the path to narrow the matches.", dim),
+            inner,
+            0,
+        ));
+    }
+    let offset = app.popup_offset("attach", 0);
+    let controls = key_buttons(
+        inner,
+        &[
+            ("Attach", KeyCode::Enter),
+            ("Complete path", KeyCode::Tab),
+            ("Cancel", KeyCode::Esc),
+        ],
+    );
+    let mut hits = app.hits.borrow_mut();
+    let (body, scroll) = draw_popup(
+        f,
+        &mut hits,
+        " Attach a file ",
+        &lines,
+        &controls,
+        ("attach", width, offset),
+    );
+    hits.buttons(
+        body,
+        choices.into_iter().filter_map(|(mut r, click)| {
+            r.y = (r.y as usize).checked_sub(scroll)? as u16;
+            Some((r, click))
+        }),
+    );
+    if let Some(caret) = find_text(f.buffer_mut(), body, "▌") {
+        f.set_cursor_position((caret.x, caret.y));
+    }
+}
+
+type Controls = (Vec<Line<'static>>, Vec<(Rect, Click)>);
+
+fn key_buttons(width: u16, list: &[(&str, KeyCode)]) -> Controls {
+    look::buttons(
+        width,
+        list.iter()
+            .enumerate()
+            .map(|(i, &(label, key))| (Click::Key(key), label, i == 0)),
+    )
+}
+
+/// Paint a card with a scrollable body and a fixed footer. Its hit regions replace the
+/// covered screen's interactions so only the visible card can handle a click.
+fn draw_popup(
+    f: &mut Frame,
+    hits: &mut Hits,
+    title: &str,
+    lines: &[Line<'_>],
+    controls: &Controls,
+    (kind, width, offset): (&'static str, u16, usize),
+) -> (Rect, usize) {
+    let screen = f.area();
+    let height = (lines.len() + controls.0.len() + 2).min(screen.height as usize) as u16;
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    let mut block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(look::SURFACE))
+        .border_style(Style::new().fg(look::MUTED))
+        .title(title);
+    let content = block.inner(area);
+    let [body, footer] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length((controls.0.len() as u16).min(content.height)),
+    ])
+    .areas(content);
+    let limit = lines
+        .len()
+        .saturating_sub(body.height as usize)
+        .min(u16::MAX as usize);
+    let scroll = offset.min(limit);
+    if limit > 0 {
+        block = block.title_bottom(Line::raw(" Scroll ").right_aligned());
+    }
+    dim_behind(f, area);
+    f.render_widget(block, area);
+    f.render_widget(
+        Paragraph::new(lines.to_vec()).scroll((scroll as u16, 0)),
+        body,
+    );
+    f.render_widget(Paragraph::new(controls.0.clone()), footer);
+    hits.popup();
+    hits.popup_body = Some((kind, body, scroll, limit));
+    hits.popup_border = Some((kind, area));
+    hits.buttons(footer, controls.1.iter().copied());
+    (body, scroll)
+}
+
+fn input_tail(text: &str, width: u16) -> &str {
+    let mut from = text.len();
+    let mut room = usize::from(width);
+    let line = Line::raw(text);
+    let glyphs: Vec<_> = line.styled_graphemes(Style::new()).collect();
+    for glyph in glyphs.iter().rev() {
+        let cells = Span::raw(glyph.symbol).width();
+        if cells > room {
+            break;
+        }
+        room -= cells;
+        from = glyph.symbol.as_ptr() as usize - text.as_ptr() as usize;
+    }
+    &text[from..]
 }
 
 fn centered(r: Rect, height: u16) -> Rect {
@@ -5436,7 +6468,11 @@ fn complete_path(typed: &str) -> (String, Vec<String>) {
             .map(|(a, _)| a)
             .collect()
     });
-    (format!("{dir}{common}"), found)
+    let paths = found
+        .into_iter()
+        .map(|name| format!("{dir}{name}"))
+        .collect();
+    (format!("{dir}{common}"), paths)
 }
 
 fn expand(path: &str) -> Result<PathBuf> {
@@ -5558,7 +6594,7 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
             ]
         })
         .collect();
-    vec![tab(
+    let mut out = vec![tab(
         "Spending caps",
         &[
             "Contact",
@@ -5569,7 +6605,34 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
         ],
         rows,
         "No saved contacts.",
-    )]
+    )];
+    // Each wallet's own limits, over everything it sends (D205).
+    let wallets: Vec<Vec<String>> = (data["wallets"].as_array().into_iter().flatten())
+        .map(|w| {
+            vec![
+                str_cell(&w["name"]),
+                eth_cell(&w["tx_cap_eth"]),
+                eth_cell(&w["weekly_cap_eth"]),
+                eth_cell(&w["week_total_eth"]),
+                eth_cell(&w["weekly_left_eth"]),
+            ]
+        })
+        .collect();
+    if !wallets.is_empty() {
+        out.push(tab(
+            "Wallet limits (every payee, saved or not)",
+            &[
+                "Wallet",
+                "Per payment",
+                "Weekly",
+                "Sent this week",
+                "Left this week",
+            ],
+            wallets,
+            "",
+        ));
+    }
+    out
 }
 
 fn show_directory(data: &Value) -> Vec<(Who, String)> {
@@ -5765,6 +6828,16 @@ fn show_tx(data: &Value) -> Vec<(Who, String)> {
     if !errors.is_empty() {
         more += "\nThe node said:";
         for l in errors {
+            more += &format!("\n  {l}");
+        }
+    }
+    // The Cedar decisions that checked it (D204).
+    let decisions: Vec<&str> = (data["decisions"].as_array().into_iter().flatten())
+        .filter_map(|d| d["line"].as_str())
+        .collect();
+    if !decisions.is_empty() {
+        more += "\nChecked by:";
+        for l in decisions {
             more += &format!("\n  {l}");
         }
     }
@@ -6341,6 +7414,7 @@ mod tests {
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id.clone(),
             prompt: Prompt::Approve {
@@ -6389,7 +7463,7 @@ mod tests {
         };
         let wide = screen(&app, 120);
         assert!(
-            wide.contains("History  last ") && wide.contains("Outcome  the user declined"),
+            wide.contains("  History   last ") && wide.contains("Outcome  the user declined"),
             "{wide}"
         );
         assert!(!screen(&app, 80).contains("Last card"));
@@ -6409,6 +7483,7 @@ mod tests {
 
         // A popup takes over the footer and locks the prompt box.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w9".into(),
             prompt: Prompt::Password {
@@ -6667,6 +7742,7 @@ mod tests {
             estimate: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Mode {
@@ -6692,9 +7768,10 @@ mod tests {
         for want in [
             "How to send these payments",
             "1. no batching",
-            "▶ 2. all or nothing  ★ your default",
+            "  2. all or nothing  ",
+            "Your default",
             "what A does",
-            "[ ] Remember this as my default",
+            "  Remember default  ",
         ] {
             assert!(s.contains(want), "{want}: {s}");
         }
@@ -6763,8 +7840,8 @@ mod tests {
         for want in [
             "150.5 USDT",
             "20 USDT",
-            "per payment 25 USDT · weekly none · this week 20 USDT",
-            "and 20 USDT leave savings",
+            "Weekly No limit · per payment 80%",
+            "Sending  20 USDT",
         ] {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
@@ -6784,15 +7861,15 @@ mod tests {
             chain_id: 31337,
             payer_name: "savings".into(),
             payer_address: "0xabc".into(),
-            balance_eth: "10".into(),
+            balance_eth: "10.123456".into(),
             payments: vec![engine_proto::CardPayment {
                 payee_name: Some("vinay".into()),
                 payee_address: addr.into(),
                 saved: true,
                 amount_eth: "0.5".into(),
                 tx_cap_eth: Some("0.1".into()),
-                weekly_cap_eth: None,
-                week_total_eth: "0".into(),
+                weekly_cap_eth: Some("0.6".into()),
+                week_total_eth: "0.75".into(),
                 over_cap: true,
                 tag: "rent".into(),
                 tag_source: "linked".into(),
@@ -6809,6 +7886,7 @@ mod tests {
             speed: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -6826,29 +7904,46 @@ mod tests {
         let buf = t.backend().buffer().clone();
         let s: String = buf.content().iter().map(|c| c.symbol()).collect();
         for want in [
-            "⚠ Cap Override Required",
-            "vinay (saved)",
+            "Spending cap override",
+            "Policy password required",
+            "vinay",
             addr,
             "Sending  0.5 ETH",
-            "up to 21000 gwei (0.000021 ETH, network fee)",
-            "up to 0.500021 ETH leaves savings",
-            "OVER CAP",
+            "21000 gwei",
+            "Weekly 125% · per payment 500%",
+            "Weekly cap exceeded",
             "••••▌",
-            "4 characters",
             "2 of 3 attempts left",
         ] {
             assert!(s.contains(want), "{want}: {s}");
         }
-        // The chat behind is dimmed.
-        let behind = (0..buf.area.height)
-            .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
-            .find(|&(x, y)| buf[(x, y)].symbol() == "t" && buf[(x + 1, y)].symbol() == "e")
-            .unwrap();
-        assert!(buf[behind].modifier.contains(Modifier::DIM));
+        assert!(!s.contains("Per-payment cap exceeded") && !s.contains("(saved)"));
+        let hover = app
+            .hits
+            .borrow()
+            .details
+            .iter()
+            .find(|(_, exact)| exact == "10.123456 ETH")
+            .unwrap()
+            .0;
+        app.mouse = Some((hover.x, hover.y));
+        t.draw(|f| app.draw(f)).unwrap();
+        let screen: String = t
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(screen.contains("10.123456 ETH"), "{screen}");
+        // The header behind the card is dimmed.
+        let behind = find_text(&buf, buf.area, "Connecting").unwrap();
+        assert!(buf[(behind.x, behind.y)].modifier.contains(Modifier::DIM));
 
         // A new password below Fair is refused with what's missing; Fair goes on.
         app.modal = None;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::NewPassword,
@@ -6905,7 +8000,8 @@ mod tests {
             tor: true,
         });
         let head: String = app
-            .header()
+            .header(false, 120)
+            .0
             .spans
             .iter()
             .map(|s| s.content.as_ref())
@@ -7030,10 +8126,7 @@ mod tests {
             .iter()
             .flat_map(|l| l.spans.iter().map(|s| s.content.to_string()))
             .collect();
-        assert!(
-            lines.contains(" 🏷 fuel ") && lines.contains("your change"),
-            "{lines}"
-        );
+        assert!(lines.contains("  Change tag: fuel  "), "{lines}");
     }
 
     #[test]
@@ -7238,7 +8331,7 @@ code: rpc_failed",
         let want = format!("{}/invoice.csv", dir.display());
         assert_eq!(app.attach.as_ref().unwrap().path, want);
         // Without the pipeline nothing is attached: it reads files, the popup says so.
-        let (x, y) = find(&draw(&app), "[ Attach ]");
+        let (x, y) = find(&draw(&app), "  Attach  ");
         app.click(x + 2, y);
         let note = app.attach.as_ref().and_then(|b| b.note.clone());
         assert!(note.unwrap().contains("the pipeline, which isn't running"));
@@ -7253,6 +8346,7 @@ code: rpc_failed",
 
         // A popup's buttons answer for their keys; Home behind it doesn't react.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::Confirm {
@@ -7266,7 +8360,7 @@ code: rpc_failed",
         let (x, y) = find(&b, " Home ");
         app.click(x + 1, y);
         assert_eq!(app.nav.now, Screen::Chat);
-        let (x, y) = find(&b, "[ Yes ]");
+        let (x, y) = find(&b, "  Yes  ");
         app.click(x + 2, y);
         assert!(app.modal.is_none());
         engine
@@ -7296,6 +8390,7 @@ code: rpc_failed",
             asset: "ETH".into(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p3".into(),
             re: "w3".into(),
             prompt: Prompt::Approve {
@@ -7325,12 +8420,27 @@ code: rpc_failed",
             s.contains(&"2".repeat(40)),
             "the card keeps addresses whole"
         );
-        let (x, y) = find(&b, "rahul (saved)");
-        app.click(x, y + 2);
+        let (x, y) = find(&b, "  Payment 2 of 2  ");
+        app.click(x, y);
         assert_eq!(app.modal.as_ref().unwrap().sel, 1);
-        let (x, y) = find(&b, "vinay (saved)");
+        let (x, y) = find(&b, "  Payment 1 of 2  ");
         app.click(x, y);
         assert_eq!(app.modal.as_ref().unwrap().sel, 0);
+
+        // The tag button opens search, and the mouse can choose a new tag and link it.
+        let b = draw(&app);
+        let (x, y) = find(&b, "Change tag");
+        app.click(x, y);
+        typed(&mut app, "fuel");
+        let b = draw(&app);
+        let (x, y) = find(&b, "Link to recipient");
+        app.click(x, y);
+        let (x, y) = find(&draw(&app), "Create fuel");
+        app.click(x, y);
+        let modal = app.modal.as_ref().unwrap();
+        assert!(modal.tag_input.is_none());
+        assert_eq!(modal.edits[0].tag, "fuel");
+        assert!(modal.edits[0].link);
     }
 
     #[test]
@@ -7348,7 +8458,7 @@ code: rpc_failed",
         };
         let s = screen(&app);
         assert!(
-            s.contains("? keyboard shortcuts") && !s.contains("F2 panel"),
+            s.contains("  Keyboard shortcuts  ") && !s.contains("F2 panel"),
             "{s}"
         );
         app.key(KeyEvent::from(KeyCode::Char('?'))).unwrap();
@@ -7365,6 +8475,344 @@ code: rpc_failed",
             app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
         }
         assert!(!app.keys_help && app.editor.text() == "balance?");
+    }
+
+    #[test]
+    fn hovering_and_clicking_the_current_wallet_uses_its_exact_address() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: true,
+            watchdog: true,
+            tor: false,
+        });
+        let savings = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+        let travel = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+        app.payers = vec!["savings".into(), "travel".into()];
+        app.wallets = json!([{"name": "savings", "address": savings, "balance_eth": "1"}]);
+        app.directory = json!({"payers": [{"name": "travel", "address": travel}]});
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(54, 16)).unwrap();
+        let click_wallet = |app: &mut App,
+                            terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+                            index,
+                            address| {
+            app.open_menu(Menu::Wallet);
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let row = app
+                .hits
+                .borrow()
+                .targets
+                .iter()
+                .find(|(_, click)| *click == Click::Pick(index))
+                .unwrap()
+                .0;
+            app.mouse = Some((row.x, row.y));
+            terminal.draw(|f| app.draw(f)).unwrap();
+            let screen = terminal.backend().buffer();
+            assert!(find_text(screen, screen.area, address).is_some());
+            app.click(row.x, row.y);
+        };
+        click_wallet(&mut app, &mut terminal, 0, savings);
+        assert_eq!(app.payer.as_deref(), Some("savings"));
+        assert_eq!(
+            app.flash.as_ref().unwrap().1,
+            format!("Copied the address {savings}")
+        );
+        click_wallet(&mut app, &mut terminal, 1, travel);
+        assert_eq!(app.payer.as_deref(), Some("travel"));
+        assert!(
+            app.flash
+                .as_ref()
+                .unwrap()
+                .1
+                .starts_with("Default wallet: travel")
+        );
+        click_wallet(&mut app, &mut terminal, 1, travel);
+        assert_eq!(
+            app.flash.as_ref().unwrap().1,
+            format!("Copied the address {travel}")
+        );
+        app.open_menu(Menu::Wallet);
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(
+            app.flash
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("already the default wallet")
+        );
+    }
+
+    // regression: policy engine D210
+    #[test]
+    fn chat_centers_the_wordmark_with_clearance_above_the_conversation() {
+        let (wallet, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(wallet, tx, None);
+        app.nav.go(Screen::Chat);
+        app.nav.transition_started = None;
+        app.look = look::Look {
+            color: true,
+            ascii: false,
+        };
+        app.say(Who::Wallet, "The conversation stays visible.");
+        let render = |width, height| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|f| app.draw(f)).unwrap();
+            terminal.backend().buffer().clone()
+        };
+        let text = |buffer: &ratatui::buffer::Buffer| {
+            buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        for (width, chat_width, compact) in [
+            (69, 69, true),
+            (80, 80, false),
+            (100, 70, true),
+            (105, 75, false),
+            (120, 88, false),
+        ] {
+            let buffer = render(width, 24);
+            let mark = if compact {
+                look::compact_wordmark()
+            } else {
+                look::wordmark()
+            };
+            let mark_width = mark[0].width() as u16;
+            let left = (chat_width - mark_width) / 2;
+            for (row, line) in mark.iter().enumerate() {
+                let y = 2 + row as u16;
+                let drawn: String = (left..left + mark_width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                assert_eq!(drawn, line.to_string(), "terminal width {width}");
+            }
+            for y in [1, 7] {
+                assert!((0..chat_width).all(|x| buffer[(x, y)].symbol() == " "));
+            }
+            assert!(text(&buffer).contains("The conversation stays visible."));
+            assert!(!text(&buffer).contains("GARUDA"), "no duplicate text label");
+            if width >= panel::MIN_WIDTH {
+                let hits = app.hits.borrow();
+                let (aside, _) = hits.side_panel.unwrap();
+                assert_eq!(aside.x, chat_width + 2);
+                assert_eq!(
+                    aside.y, 2,
+                    "card starts alongside the first row of the wordmark"
+                );
+                assert_eq!(aside.bottom(), hits.input.y, "card reaches the composer");
+                assert_eq!(
+                    buffer[(aside.right() - 1, aside.bottom() - 1)].symbol(),
+                    "╯"
+                );
+            }
+        }
+        for (width, height) in [(38, 24), (80, 18)] {
+            let compact = text(&render(width, height));
+            assert!(compact.contains("GARUDA"));
+            assert!(!compact.contains('█'));
+        }
+    }
+
+    #[test]
+    fn navigation_starts_a_short_transition_in_either_direction() {
+        let mut nav = Nav {
+            now: Screen::Home,
+            back: Vec::new(),
+            fwd: Vec::new(),
+            transition_started: None,
+        };
+        nav.go(Screen::Chat);
+        let start = nav.transition_started.unwrap();
+        assert_eq!(nav.transition_progress(start), 0.0);
+        let halfway = nav.transition_progress(start + Duration::from_millis(120));
+        assert!(0.0 < halfway && halfway < 1.0);
+        assert_eq!(
+            nav.transition_progress(start + Duration::from_millis(240)),
+            1.0
+        );
+        nav.go(Screen::Chat);
+        assert_eq!(nav.transition_started, Some(start));
+        assert!(nav.back());
+        let back = nav.transition_started.unwrap();
+        assert_eq!(nav.transition_progress(back), 0.0);
+        nav.go(Screen::Home);
+        assert_eq!(nav.transition_started, Some(back));
+        assert!(nav.forward());
+        assert!(nav.transition_started.is_some());
+    }
+
+    #[test]
+    fn returning_home_moves_the_wordmark_from_chat_to_the_home_center() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.nav.go(Screen::Chat);
+        app.look.ascii = false;
+        app.panel = true;
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let origin = |terminal: &mut Terminal<TestBackend>, app: &App, time| {
+            terminal.draw(|f| app.draw_at(f, time)).unwrap();
+            (0..120)
+                .find(|&x| terminal.backend().buffer()[(x, 2)].symbol() == "█")
+                .unwrap()
+        };
+        let settled = app.nav.transition_started.unwrap() + Duration::from_millis(240);
+        let chat = origin(&mut terminal, &app, settled);
+        assert!(app.nav.back());
+        let start = app.nav.transition_started.unwrap();
+        assert_eq!(origin(&mut terminal, &app, start), chat);
+        let middle = origin(&mut terminal, &app, start + Duration::from_millis(120));
+        let home = origin(&mut terminal, &app, start + Duration::from_millis(240));
+        assert!(chat < middle && middle < home);
+        assert_eq!(home, (120 - look::WORDMARK_WIDTH) / 2 + 2);
+    }
+
+    #[test]
+    fn card_and_hover_effects_keep_text_and_hit_targets_in_place() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.look = look::Look {
+            color: true,
+            ascii: false,
+        };
+        app.open_prefs(0);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let now = Instant::now();
+        terminal.draw(|f| app.draw_at(f, now)).unwrap();
+        let (_, panel) = app.hits.borrow().popup_border.unwrap();
+        let (x, y) = (panel.x, panel.y);
+        let close = {
+            let hits = app.hits.borrow();
+            hits.targets
+                .iter()
+                .find(|(_, click)| *click == Click::Key(KeyCode::Esc))
+                .unwrap()
+                .0
+        };
+        let original = terminal.backend().buffer()[(close.x, close.y)].clone();
+        let original_border = terminal.backend().buffer()[(x, y)].fg;
+        assert_eq!(original_border, look::SKY);
+
+        app.mouse = Some((close.x, close.y));
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(20)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(close.x, close.y)], original);
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(70)))
+            .unwrap();
+        let mid = &terminal.backend().buffer()[(close.x, close.y)];
+        assert_eq!(mid.fg, original.fg);
+        assert_ne!(mid.bg, original.bg);
+        let middle_bg = mid.bg;
+        assert_eq!(
+            app.hits.borrow().at(close.x, close.y),
+            Some(Click::Key(KeyCode::Esc))
+        );
+
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(340)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(x, y)].fg, look::MUTED);
+        assert_eq!(buf[(x, y)].symbol(), "╭");
+        assert_eq!(buf[(close.x, close.y)].fg, original.fg);
+        assert_ne!(buf[(close.x, close.y)].bg, middle_bg);
+        assert!(!app.effects.borrow().running());
+
+        app.mouse = None;
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(350)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(close.x, close.y)], original);
+
+        app.look.color = false;
+        app.mouse = Some((close.x, close.y));
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(360)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert!(
+            buf[(close.x, close.y)]
+                .modifier
+                .contains(Modifier::UNDERLINED)
+        );
+        assert_eq!(buf[(x, y)].fg, Color::Reset);
+        assert!(!app.effects.borrow().running());
+    }
+
+    // regression: policy-engine D219
+    #[test]
+    fn typing_moves_a_highlight_around_the_ask_outline() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.look = look::Look {
+            color: true,
+            ascii: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let input = app.hits.borrow().input;
+        let edge = (input.x + 1, input.bottom() - 1);
+        let text = (input.x + 1, input.y + 1);
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::PAPER);
+
+        app.key(KeyEvent::from(KeyCode::Char('a'))).unwrap();
+        let now = Instant::now();
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(70)))
+            .unwrap();
+        let near = terminal.backend().buffer()[edge].fg;
+        assert_ne!(near, look::PAPER);
+        assert_ne!(near, look::SKY);
+        assert!(app.effects.borrow().running());
+
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(380)))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[edge].fg, look::SKY);
+        assert_eq!(buf[edge].symbol(), "─");
+        assert_eq!(buf[text].symbol(), "a");
+        assert_eq!(buf[text].fg, look::PAPER);
+
+        app.key(KeyEvent::from(KeyCode::Left)).unwrap();
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(1_000)))
+            .unwrap();
+        let fading = terminal.backend().buffer()[edge].fg;
+        assert!(fading != look::PAPER && fading != look::SKY);
+        terminal
+            .draw(|f| app.draw_at(f, now + Duration::from_millis(1_300)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::PAPER);
+        assert!(!app.effects.borrow().running());
+
+        app.paste("pasted text".into());
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert_ne!(terminal.backend().buffer()[edge].fg, look::PAPER);
+        app.open_prefs(0);
+        terminal.draw(|f| app.draw(f)).unwrap();
+        assert!(app.hits.borrow().composer_outline.is_none());
+        assert_eq!(terminal.backend().buffer()[edge].fg, look::MUTED);
     }
 
     #[test]
@@ -7399,16 +8847,21 @@ code: rpc_failed",
         });
         app.wallets = json!([{"name": "savings", "balance_eth": "1.23456789"}]);
         let head: String = app
-            .header()
+            .header(false, 120)
+            .0
             .spans
             .iter()
             .map(|s| s.content.as_ref())
             .collect();
         assert!(
-            head.contains("savings  1.234568 ETH") && head.contains("TESTNET · sepolia"),
+            head.contains("savings ▾    1.234568 ETH") && head.contains("TESTNET · sepolia"),
             "{head}"
         );
-        assert!(head.contains(" ‹  Home  Chat "), "{head}");
+        assert!(
+            !head.contains("11155111") && !head.contains("Planner"),
+            "{head}"
+        );
+        assert!(head.contains("  ‹     Home     Chat  "), "{head}");
 
         // What the strip says follows what is open.
         assert_eq!(app.activity(), None);
@@ -7425,6 +8878,86 @@ code: rpc_failed",
         app.pending.clear();
         app.pending.insert("w3".into(), Kind::Context(Ctx::Balance));
         assert_eq!(app.activity(), None, "quiet reads show nothing");
+    }
+
+    // regression: policy-engine D213
+    #[test]
+    fn header_navigation_stays_put_as_wallet_details_and_history_change() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.ready = Some(Ready {
+            network: "anvil".into(),
+            chain_id: 31337,
+            rpc: "local".into(),
+            pipeline_reads: true,
+            watchdog: true,
+            tor: false,
+        });
+        let positions = |app: &App, wordmark, width| {
+            let (line, targets) = app.header(wordmark, width);
+            assert!(line.width() <= usize::from(width));
+            let find = |click| targets.iter().find(|&&(_, c)| c == click).map(|&(r, _)| r);
+            (
+                [
+                    find(Click::Screen(Screen::Home)).unwrap(),
+                    find(Click::Screen(Screen::Chat)).unwrap(),
+                    find(Click::Prefs).unwrap(),
+                ],
+                find(Click::Back),
+                find(Click::Forward),
+            )
+        };
+        for width in [32, 54, 80, 120] {
+            app.nav = Nav {
+                now: Screen::Home,
+                back: Vec::new(),
+                fwd: Vec::new(),
+                transition_started: None,
+            };
+            app.payer = Some("savings".into());
+            app.wallets = Value::Null;
+            app.prefs = None;
+            app.strikes.flagged = false;
+            let (home, back, forward) = positions(&app, false, width);
+            assert!(back.is_none() && forward.is_none());
+
+            app.nav.go(Screen::Chat);
+            app.wallets = json!([{"name": "savings", "balance_eth": "1537.23456789"}]);
+            let (chat, back, forward) = positions(&app, true, width);
+            assert_eq!(chat, home);
+            assert_eq!(back.is_some(), width >= 84);
+            assert!(forward.is_none());
+            assert_eq!(positions(&app, false, width).0, home);
+
+            app.nav.back();
+            app.payer = Some("a much longer wallet name".into());
+            app.prefs = Some(prefs::Prefs::default());
+            app.strikes.flagged = true;
+            let (prefs, back, forward) = positions(&app, false, width);
+            assert_eq!(prefs, home);
+            assert!(back.is_none());
+            assert_eq!(forward.is_some(), width >= 84);
+        }
+    }
+
+    #[test]
+    fn assistant_read_guard_checks_queries_requests_and_conditions() {
+        assert!(assistant_read(&Reply::Query(Query::Caps)));
+        assert!(assistant_read(&Reply::Plan(vec![Item::Request(
+            json!({"intent": "history"})
+        )])));
+        let branch = Cond {
+            read: pipeline::Read::Balance("savings".into()),
+            op: ">".into(),
+            value: "1".into(),
+            then: vec![],
+            otherwise: vec![],
+        };
+        assert!(assistant_read(&Reply::Plan(vec![Item::If(Box::new(
+            branch
+        ))])));
+        assert!(!assistant_read(&Reply::Submit(json!({"intent": "pay"}))));
     }
 
     #[test]
@@ -7559,6 +9092,7 @@ code: rpc_failed",
             [json!("wallet"), json!("add"), json!("travel")]
         );
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -7578,6 +9112,7 @@ code: rpc_failed",
         // `add wallet <name>` alone: the user picks the file on the prompt.
         let (id, _) = submitted(&mut app, &mut engine, "/add wallet trips");
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -7983,6 +9518,7 @@ code: rpc_failed",
             tokens: Vec::new(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Approve {
@@ -7999,15 +9535,27 @@ code: rpc_failed",
         };
         let s = draw(&app);
         assert!(
-            s.contains("[ Economy ]") && s.contains("[ Express ]"),
+            s.contains("  Economy  ") && s.contains("  Express  "),
             "{s}"
         );
         assert!(
             s.contains("Normal: re-sends a stuck run every 10 min"),
             "{s}"
         );
-        // A click on a chip picks it; the chips were found where they were drawn.
-        let (r, i) = app.chips.borrow()[0];
+        // A click on a speed button selects it.
+        let (r, i) = app
+            .hits
+            .borrow()
+            .targets
+            .iter()
+            .find_map(|&(r, click)| {
+                if let Click::Speed(i) = click {
+                    Some((r, i))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         assert_eq!(i, 0);
         app.mouse_event(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -8032,6 +9580,84 @@ code: rpc_failed",
         assert_eq!(sent["answer"]["kind"], "approve", "{line}");
         assert_eq!(sent["answer"]["speed"], "express", "{line}");
         assert_eq!(sent["answer"]["secret"], "pw");
+    }
+
+    // regression: policy-engine D211
+    #[test]
+    fn narrow_prompt_scrolls_its_details_and_keeps_all_action_buttons_clickable() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let (w, engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, None);
+        app.look.color = true;
+        app.engine(FromEngine::Prompt {
+            origin: Some("demo agent".into()),
+            id: "p1".into(),
+            re: "w1".into(),
+            prompt: Prompt::Stuck {
+                lines: vec![format!(
+                    "{} Last detail.",
+                    "This payment is awaiting confirmation. ".repeat(4)
+                )],
+                choices: vec![
+                    "wait".into(),
+                    "speed_up".into(),
+                    "cancel".into(),
+                    "stop".into(),
+                ],
+            },
+        });
+        let mut t = Terminal::new(TestBackend::new(30, 12)).unwrap();
+        t.draw(|f| app.draw(f)).unwrap();
+        let find = |t: &Terminal<TestBackend>, label| {
+            let buf = t.backend().buffer();
+            find_text(buf, buf.area, label).unwrap_or_else(|| panic!("missing {label}: {buf:?}"))
+        };
+        let stop = find(&t, "  Stop watching  ");
+        let origin = find(&t, "Requested by demo");
+        assert_eq!(find(&t, "agent, not typed").y, origin.y + 1);
+        assert!(origin.y + 1 < stop.y);
+        assert_eq!(
+            app.hits.borrow().at(stop.x, stop.y),
+            Some(Click::Key(KeyCode::Char('x')))
+        );
+        assert!(stop.y > find(&t, "  Wait  ").y);
+        let (_, body, _, limit) = app.hits.borrow().popup_body.unwrap();
+        for _ in 0..limit.div_ceil(3) {
+            app.mouse_event(MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: body.x,
+                row: body.y,
+                modifiers: KeyModifiers::NONE,
+            });
+            t.draw(|f| app.draw(f)).unwrap();
+        }
+        assert_eq!(find(&t, "detail.").x, body.x + 2);
+        assert_eq!(stop, find(&t, "  Stop watching  "));
+        app.mouse_event(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: stop.x,
+            row: stop.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        t.draw(|f| app.draw(f)).unwrap();
+        assert_ne!(
+            t.backend().buffer()[(stop.x, stop.y)].bg,
+            t.backend().buffer()[(stop.x - 1, stop.y)].bg
+        );
+        app.click(stop.x, stop.y);
+        let mut engine = BufReader::new(engine);
+        let ToEngine::Answer { answer, .. } = sent(&mut engine) else {
+            panic!("expected a choice");
+        };
+        assert_eq!(
+            answer,
+            Answer::Choice {
+                choice: "stop".into(),
+                remember: false
+            }
+        );
     }
 
     #[test]
@@ -8061,6 +9687,7 @@ code: rpc_failed",
         let (tx, _rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -8150,13 +9777,14 @@ mod agent_tests {
         let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
             panic!("expected a submit")
         };
+        // The wallet writes both itself, with the agent's key fingerprint (D201).
+        assert_eq!(request["meta"]["102"], "agent", "marked as the agent's");
+        let who = request["meta"]["101"].as_str().unwrap_or_default();
+        let fp = app.agent.as_ref().map(|j| j.agent.fingerprint()).unwrap();
         assert_eq!(
-            request["meta"]["102"], "agent",
-            "the pipeline's origin is kept"
-        );
-        assert_eq!(
-            request["meta"]["101"], "mcp:claude-code",
-            "the allowed agent's name reaches the pipeline"
+            who,
+            format!("mcp:claude-code:{fp}"),
+            "the allowed agent and its key"
         );
         assert!(logged(&app, Who::You, "[from your agent claude-code · "));
         assert_eq!(request["payees"], json!(["vinay"]));

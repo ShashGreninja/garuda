@@ -154,6 +154,10 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("watchdog", "free", "bool: ask about stuck payments (off still reports them)", required=False),
         FieldSpec("speedup_limit", "free", "\"economy\", \"normal\" or \"express\": the most a speed-up may "
                   "raise the fee (2x, 4x or 8x the first)", required=False),
+        FieldSpec("unsaved_payees", "free", "\"allow\", \"password\" (each unsaved address needs the policy "
+                  "password) or \"block\" (saved payees only)", required=False),
+        FieldSpec("payee_cooloff_hours", "amount", "0 (off) to 168: paying a payee saved more recently needs "
+                  "the policy password", required=False),
     ), 'preferences(batch_mode="B.1")'),
     IntentSpec("status", "read", "live", "Wallets and balances, caps and what is left this week, mandates, deposits, pending, settings, tags, payees, payment requests.", (
         FieldSpec("sections", "free", "subset of " + ", ".join(STATUS_SECTIONS) + "; leave out for all", required=False, many=True),
@@ -203,7 +207,9 @@ DIRECTORY_CHANGE_FIELDS: dict[str, dict[str, str]] = {
     "payee_rename": {"name": "payee", "new_name": "typed"},
     "tag_remove": {"name": "free"},
     "tag_rename": {"name": "free", "new_name": "free"},
-    "wallet_set_cap": {"name": "payer", "tx_cap": "amount", "weekly_cap": "amount"},
+    "wallet_set_cap": {"name": "payer", "tx_cap": "amount", "weekly_cap": "amount",
+                       "usdc_tx_cap": "amount", "usdc_weekly_cap": "amount",
+                       "usdt_tx_cap": "amount", "usdt_weekly_cap": "amount"},
 }
 
 
@@ -277,6 +283,8 @@ def render(available_only: bool = True, *, compact: bool = False) -> str:
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
+    out.append("  (wallet_set_cap: the wallet's OWN limit over everything it sends, to any payee or address; "
+               "name is the wallet, e.g. \"limit savings to 1 eth a week\")")
     out.append("  (payee_add: address or ens, exactly one; with ens, name may be left out)")
     out.append("  (a cap is set in ETH, USDC and USDT together: tx_cap with usdc_tx_cap and usdt_tx_cap, "
                "weekly_cap with usdc_weekly_cap and usdt_weekly_cap)")

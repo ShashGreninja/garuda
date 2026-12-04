@@ -45,8 +45,12 @@ function menuContext(globals = {}) {
     });
 }
 
-test("settings show model preferences and fallback, with onboarding in its own disclosure", () => {
-    const c = menuContext();
+test("settings show model preferences, document filtering and onboarding", async () => {
+    const saved = [];
+    const c = menuContext({
+        extensionPrefs: { safety: "medium" },
+        chrome: { storage: { local: { set: async ({ extension_prefs }) => saved.push({ ...extension_prefs }) } } },
+    });
     const tabs = c.document.getElementById("tabs");
     const body = c.document.getElementById("menuBody");
     const gear = c.document.getElementById("settingsBtn");
@@ -61,6 +65,15 @@ test("settings show model preferences and fallback, with onboarding in its own d
     assert.ok(find(body, "summary", "Onboarding"));
     assert.ok(find(body, "button", "Run setup again"));
     assert.equal(find(body, "summary", "Wallet and network"), undefined);
+    const filtering = body.all().find(e => e.tagName === "LABEL" && e.textContent.startsWith("Document filtering"));
+    const select = filtering.children[0];
+    assert.deepEqual(select.children.map(e => [e.value, e.textContent]), [
+        ["easy", "Regular"], ["medium", "Enhanced"], ["hard", "Maximum"],
+    ]);
+    assert.equal(select.value, "medium");
+    select.value = "hard";
+    await select.onchange();
+    assert.deepEqual(saved, [{ safety: "hard" }]);
 });
 
 test("Filtering saves wire values and restores the previous level after a storage error", async () => {
