@@ -413,7 +413,7 @@ pub struct Eip1559<'a> {
 
 /// An unsigned EIP-1559 transaction with an empty access list, as `0x02 || rlp([...])`: the
 /// bytes `cast mktx --raw-unsigned` prints for the same fields, built here so that what the
-/// daemon signs is exactly what it asked for, whatever `cast` is on PATH (D200).
+/// daemon signs is exactly what it asked for, whatever `cast` is on PATH (D209).
 pub fn unsigned_1559(t: &Eip1559<'_>) -> String {
     let int = |v: alloy_primitives::U256| trim(&v.to_be_bytes::<32>());
     let to = t.to.map_or_else(Vec::new, |a| a.as_slice().to_vec());

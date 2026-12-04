@@ -1350,15 +1350,21 @@ Numbered after Garuda's D192–D194 on `MVP-garuda-installer` and macOS's D195; 
 
 Users load the local `extension/` folder in Chrome. The companion registers the ID derived from the existing manifest key on Ubuntu and Windows with Ubuntu WSL. Share the files privately until results are announced. The unpacked build can install without the pinned classifier when the snapshot is unavailable. The runtime still requires the classifier to read documents and web content.
 
-### D200. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
+### D197. Group extension controls in five panels (`extension`) (2026-12-04)
 
-Numbered after D197-D199, which other branches use.
+The gear opens Settings with five tabs visible. Payments shows one of Recurring, Payees, or Requests at a time. Wallet keeps its shortcut and controls. Analytics opens on recent payments, and Privacy collects both Tor controls and the zkAPI inference route. Expandable sections give access to inspection, export, zkAPI management and funding, and the remaining settings without showing all controls at once. The navigation reuses the existing host requests and approval flows.
 
-- **The bug (pentest F-SIGN-1, audit H2):** `cast::mktx_call` ran `cast mktx --raw-unsigned` and checked only that the output started with `0x02`; `sign::check` then compared the signed transaction with cast's own bytes, never with the engine's payee, amount or chain. `cast` is found on PATH, and in dev and demo mode any process the user runs can put one in `~/.foundry/bin`. The pentest's fake `cast` sent a payment to a stranger behind a card showing the right payee, and once signed a chain ID 1 (mainnet) transaction.
-- **Choice:** `sign::unsigned_1559` builds the type 2 RLP in-process (chain ID, nonce, tip, max fee, gas, `to` or empty for a creation, value, data, an empty access list), the way `unsigned_7702` already built type 4. `mktx_call` keeps its signature, so its ten callers (pay, batch, watchdog speed-up and cancel, recurring, autopay) are unchanged; the chain ID is the pinned network's (`net.chain_id`), and a tip above the max fee is refused. No transaction the daemon signs comes from `cast` any more.
-- **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
-- **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
-- **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
+### D198. Put theme switching in the chat header (`extension`) (2026-12-04)
+
+The header button cycles through Dark, Light, and System. System follows the OS preference and keeps the existing saved value `auto`. Settings opens with the Planner and Extractor forms visible, with local fallback in its own expandable section.
+
+### D199. Apply extension privacy through one slider (`extension`) (2026-12-04)
+
+Regular, Enhanced, and Maximum replace the separate Tor and inference controls. Regular opens selected for users without a saved mode and leaves their current routes in use until they apply a mode. The browser worker uses the engine's existing Chain Tor authorization and the host's Model Tor setting. Maximum alone shows zkAPI controls and routes inference to the existing client. An incomplete change stays pending so the user can retry it.
+
+### D200. Shorten setup and place approvals beside the side panel (`extension`) (2026-12-04)
+
+Setup groups wallet and network before reviewing models and privacy. The existing Settings and Privacy panels handle changes and return to setup when closed. Payment defaults uses the same tab strip as Recurring, Payees, and Requests. Approval opens at 420 by 640 pixels where the display allows it. The popup sits on the browser-content side of the panel and scrolls long cards.
 
 ### D201. An agent's request is labelled on every prompt, and its risky requests need the policy password (`MVP_audit_fixes`) (2026-12-03)
 - **The bug (audit H1, pipeline INADEQUACIES 41):** an agent writes both the script and the "user's words" the gate grounds it in, so an injection the agent read can release `pay 0x<attacker> 0.3`; the card didn't say an agent asked, and the keystore password was the only step.
@@ -1419,3 +1425,10 @@ Numbered after D197-D199, which other branches use.
 - **Why:** D180 asks the user once per agent per session, and pipeline D130 asks once per plan. An agent that was talked into a loop could still bury the user in questions until one is answered yes by habit.
 - **Choice:** `wallet/src/agent.rs` keeps each paired agent's run times; `verdict` returns `Limited` once it has run `RATE_PLANS` (10) plans within `RATE_WINDOW` (10 minutes). The wallet turns the plan away unasked with "this agent sent too many requests in the last ten minutes; try again later" and logs it in `/agent log`. Each agent has its own budget; the window slides.
 - **Tests:** `agent.rs` `an_allowed_agent_cant_flood_the_user_with_plans`.
+
+### D211. The daemon builds the unsigned EIP-1559 transaction itself, not `cast mktx` (`MVP_audit_fixes`) (2026-12-03)
+- **The bug (pentest F-SIGN-1, audit H2):** `cast::mktx_call` ran `cast mktx --raw-unsigned` and checked only that the output started with `0x02`; `sign::check` then compared the signed transaction with cast's own bytes, never with the engine's payee, amount or chain. `cast` is found on PATH, and in dev and demo mode any process the user runs can put one in `~/.foundry/bin`. The pentest's fake `cast` sent a payment to a stranger behind a card showing the right payee, and once signed a chain ID 1 (mainnet) transaction.
+- **Choice:** `sign::unsigned_1559` builds the type 2 RLP in-process (chain ID, nonce, tip, max fee, gas, `to` or empty for a creation, value, data, an empty access list), the way `unsigned_7702` already built type 4. `mktx_call` keeps its signature, so its ten callers (pay, batch, watchdog speed-up and cancel, recurring, autopay) are unchanged; the chain ID is the pinned network's (`net.chain_id`), and a tip above the max fee is refused. No transaction the daemon signs comes from `cast` any more.
+- **Rejected:** decoding cast's output and checking each field against the request (the pentest's first fix): it keeps `cast` in the path for no gain, and every check has to be kept in step with every caller. Calling `cast` by an absolute path alone: in demo mode the user's own `~/.foundry/bin/cast` is the one that would be pinned.
+- **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
+- **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
