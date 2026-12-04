@@ -13,17 +13,18 @@ unpacked=false
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo "Build on Linux amd64." >&2; exit 2; }
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+git_root=$(git -C "$repo" rev-parse --show-toplevel)
 output=${2:-"$repo/extension/dist"}
 mkdir -p "$output"
 output=$(realpath "$output")
-commit=$(git -C "$repo" rev-parse HEAD)
+commit=$(git -C "$git_root" rev-parse HEAD)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 src=$work/source
 store=$work/store
 companion=$work/companion
 mkdir -p "$src" "$store" "$companion"
-git -C "$repo" archive "$commit:source" | tar -x -C "$src"
+git -C "$git_root" archive "$commit:source" | tar -x -C "$src"
 
 # Ship the same reviewed Foundry tools on every machine. Only the build host needs Foundry.
 foundry_version=1.9.0
