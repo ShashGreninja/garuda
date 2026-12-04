@@ -9,4 +9,10 @@
 | Foundry and the configured Ethereum RPC | Foundry submits signed transaction data to the configured RPC. The selected chain exposes public transaction data. Anvil provides a local chain for the demo. | The configured RPC receives a signed transaction. |
 | Optional zkAPI client and wallet daemon | Processes the local zkAPI requests and proof data needed by its wallet path. External services receive the data required by the selected route. | Uses the user's local zkAPI wallet for that path. |
 
-The [source contracts and flow inventory](../source/docs/SECURITY-FLOWS.md) identify the checks and information boundaries by entry point. The [architecture diagram](../diagram/5109_architecture.svg) shows the component relationships.
+## Architecture references
+
+- [Terminal wallet, policy engine, and transaction execution](../source/docs/policy-engine/ARCHITECTURE.md)
+- [CaMeL pipeline and model roles](../source/docs/pipeline/ARCHITECTURE.md)
+- [Browser extension and native host](../source/docs/policy-engine/EXTENSION-CAMEL.md)
+- [Information boundaries and security checks](../source/docs/SECURITY-FLOWS.md)
+- [Interactive architecture diagram](../diagram/5109_architecture.svg)

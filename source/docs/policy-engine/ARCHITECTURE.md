@@ -159,6 +159,7 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
 - **Document filtering (D220):** `/filter` and the Filtering button below Ask open the Document filtering row directly below Privacy mode in Preferences. The wallet saves the selected level in `document-filtering.json` next to `models.json`. Changes apply to content the pipeline checks from then on.
 - **Parser (the old mock pipeline):** `wallet/src/pipeline.rs` maps a `/` command to a `Reply` (`Chat`, `Unknown`, `Table`, `Submit`, `Sequence`, `Plan`, `Query`, `AddWallet`, `Networks`, `Pref`, `Blocked`). A `Plan` holds `Item`s with `If`/`Cond` branches the wallet evaluates against engine reads; the plan is written once from the prompt alone (pipeline D50). Slash commands that change settings, preferences or records build the same intents the pipeline would and send them as `submit` (D130, D135).
 - **Attachments:** `/attach <file>` or Ctrl+O, at most 512 KiB in all, copied `0600` into the session dir and named to the pipeline (`attach`), which checks it and answers with a `$docN` handle; the wallet adds the file to the `submit` the reply's `attach` map names. No file text goes into a prompt.
+- **History exports:** `export.rs` writes CSV and JSON files to `~/wallet-exports` with mode `0600`.
 - **Flags:** `--socket <path>`, `--payer <wallet>`, `--pipeline <repo>` (dev mode only; else `EF_PIPELINE_DIR`, else the checkout the binary was built in). `--sandbox-exec` is internal: the wallet runs itself with it to start the child.
 
 ### Pipeline queries

@@ -29,8 +29,6 @@ The terminal wallet sends `clear` to drop the graph's conversation memory, earli
 | `ISSUES.md` | Open items with owners |
 | `INADEQUACIES.md` | Known limits and what would fix them |
 
-Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
-
 ## Run and test
 
 | Task | Command |
