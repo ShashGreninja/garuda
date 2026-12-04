@@ -34,8 +34,8 @@ use crate::store::{LedgerEntry, Status};
 use crate::types::{CapBreach, Receipt};
 
 /// v2: `tx_hash` is no longer unique, so the payments of one batch transaction share it.
-pub const SCHEMA_VERSION: i64 = 11;
-/// The version `SCHEMA` itself creates; `V4` to `V11` are applied on top of it.
+pub const SCHEMA_VERSION: i64 = 12;
+/// The version `SCHEMA` itself creates; `V4` to `V12` are applied on top of it.
 const V3: i64 = 3;
 const V4_VERSION: i64 = 4;
 const V5_VERSION: i64 = 5;
@@ -44,6 +44,7 @@ const V7_VERSION: i64 = 7;
 const V8_VERSION: i64 = 8;
 const V9_VERSION: i64 = 9;
 const V10_VERSION: i64 = 10;
+const V11_VERSION: i64 = 11;
 /// Longest `responses.message` and `node_errors.message` kept, in bytes (D103).
 pub const MAX_LOGGED_MESSAGE: usize = 8 * 1024;
 /// Longest `responses.data` kept, in bytes; a longer one is stored as NULL, `truncated` 1.
@@ -422,6 +423,28 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 /// `MVP-StableCoins_and_otherTokens` branch before MVP's `chain_transfers` took v10.
 const V11: &str = r#"
 ALTER TABLE payment_requests ADD COLUMN asset TEXT;
+"#;
+
+/// v12: every Cedar decision the engine made (D204), denials included, with the policy's
+/// hash, so what checked a payment can be shown and audited later. Amounts and totals are
+/// the asset's smallest unit as decimal text; `rules` is a JSON array of Cedar `@id`s.
+const V12: &str = r#"
+CREATE TABLE IF NOT EXISTS policy_decisions (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id            TEXT NOT NULL,
+  decided_at        INTEGER NOT NULL,
+  policy_sha256     TEXT NOT NULL,
+  allowed           INTEGER NOT NULL,
+  password_verified INTEGER NOT NULL,
+  payer_address     TEXT NOT NULL,
+  payee_address     TEXT NOT NULL,
+  asset             TEXT NOT NULL,
+  amount_atomic     TEXT NOT NULL,
+  week_total        TEXT NOT NULL,
+  wallet_week_total TEXT NOT NULL,
+  rules             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS policy_decisions_run ON policy_decisions(run_id, payee_address);
 "#;
 
 /// Moves the `derived` rows already in `request_meta` to `request_meta_derived`.
@@ -858,6 +881,32 @@ pub struct NewTx<'a> {
 
 /// A row as printed by `log`. `amount_display` is filled after the query so the SQL stays
 /// free of float maths.
+/// A Cedar decision to record (D204). Addresses are lowercase `0x` hex.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewDecision {
+    pub decided_at: u64,
+    pub policy_sha256: String,
+    pub allowed: bool,
+    pub password_verified: bool,
+    pub payer_address: String,
+    pub payee_address: String,
+    pub asset: String,
+    pub amount_atomic: String,
+    pub week_total: String,
+    pub wallet_week_total: String,
+    pub rules: Vec<String>,
+}
+
+/// A recorded decision, as `query tx` shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DecisionRow {
+    pub decided_at: i64,
+    pub policy_sha256: String,
+    pub allowed: bool,
+    pub password_verified: bool,
+    pub rules: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TxRow {
@@ -1120,7 +1169,7 @@ impl Writer {
                 ))
                 .context("migrating the history to schema v3")?,
             V3 | V4_VERSION | V5_VERSION | V6_VERSION | V7_VERSION | V8_VERSION | V9_VERSION
-            | V10_VERSION => {}
+            | V10_VERSION | V11_VERSION => {}
             v if v == SCHEMA_VERSION => {}
             v if v > SCHEMA_VERSION => bail!(
                 "{} is schema v{v}, but this binary only understands v{SCHEMA_VERSION}; upgrade policy-engine",
@@ -1180,16 +1229,22 @@ impl Writer {
             ))
             .context("migrating the history to schema v10")?;
         }
-        if v < SCHEMA_VERSION {
+        if v < V11_VERSION {
             let add = if has_column(&conn, "payment_requests", "asset")? {
                 ""
             } else {
                 V11
             };
             conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE; {add} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+                "BEGIN IMMEDIATE; {add} PRAGMA user_version = {V11_VERSION}; COMMIT;"
             ))
             .context("migrating the history to schema v11")?;
+        }
+        if v < SCHEMA_VERSION {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE; {V12} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+            ))
+            .context("migrating the history to schema v12")?;
         }
         let view: Option<String> = conn
             .query_row(
@@ -1583,6 +1638,32 @@ impl Writer {
                 crate::store::now() as i64
             ],
         )?;
+        lock_down(&self.path)
+    }
+
+    /// Every Cedar decision of a run (D204), in the order they were made.
+    pub fn add_decisions(&mut self, run_id: &str, rows: &[NewDecision]) -> Result<()> {
+        for d in rows {
+            self.conn.execute(
+                "INSERT INTO policy_decisions (run_id, decided_at, policy_sha256, allowed, password_verified,
+                   payer_address, payee_address, asset, amount_atomic, week_total, wallet_week_total, rules)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    run_id,
+                    d.decided_at as i64,
+                    d.policy_sha256,
+                    d.allowed,
+                    d.password_verified,
+                    d.payer_address,
+                    d.payee_address,
+                    d.asset,
+                    d.amount_atomic,
+                    d.week_total,
+                    d.wallet_week_total,
+                    serde_json::to_string(&d.rules)?,
+                ],
+            )?;
+        }
         lock_down(&self.path)
     }
 
@@ -2164,6 +2245,11 @@ impl Writer {
         reserved(&self.conn, chain_id, payee, now)
     }
 
+    /// What every live mandate of the wallet `payer` can still collect this week (D205).
+    pub fn reserved_by_payer(&self, chain_id: u64, payer: Address, now: u64) -> Result<U256> {
+        reserved_by_payer(&self.conn, chain_id, payer, now)
+    }
+
     /// How many cycles of a mandate were collected or paid (D140).
     pub fn cycles_paid(&self, chain_id: u64, payer: &str, mandate: u64) -> Result<u32> {
         Ok(self.conn.query_row(
@@ -2416,6 +2502,32 @@ impl Reader {
         reserved(&self.conn, chain_id, payee, now)
     }
 
+    /// What every live mandate of the wallet `payer` can still collect this week (D205).
+    pub fn reserved_by_payer(&self, chain_id: u64, payer: Address, now: u64) -> Result<U256> {
+        reserved_by_payer(&self.conn, chain_id, payer, now)
+    }
+
+    /// The decisions that checked one payment (D204): those of its run for its payee.
+    pub fn decisions_for_tx(&self, tx_id: &str) -> Result<Vec<DecisionRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT d.decided_at, d.policy_sha256, d.allowed, d.password_verified, d.rules
+             FROM policy_decisions d JOIN transactions t
+               ON t.run_id = d.run_id AND lower(t.payee_address) = lower(d.payee_address)
+             WHERE t.tx_id = ?1 ORDER BY d.id",
+        )?;
+        let rows = stmt.query_map(params![tx_id], |r| {
+            let rules: String = r.get(4)?;
+            Ok(DecisionRow {
+                decided_at: r.get(0)?,
+                policy_sha256: r.get(1)?,
+                allowed: r.get(2)?,
+                password_verified: r.get(3)?,
+                rules: serde_json::from_str(&rules).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn chain_transfers(&self, f: &ChainFilter) -> Result<Vec<ChainRow>> {
         chain_rows(&self.conn, f)
     }
@@ -2652,13 +2764,31 @@ fn mandates(conn: &Connection, chain_id: u64, payer: Option<&str>) -> Result<Vec
 /// skipped on resume until it is a week old; both only err toward refusing.
 fn reserved(conn: &Connection, chain_id: u64, payee: Address, now: u64) -> Result<U256> {
     let payee = format!("{payee:#x}");
+    reserved_where(conn, chain_id, now, |m| m.payee_address == payee)
+}
+
+/// What every live mandate of `payer` can still collect this week (D205): the wallet-wide
+/// counterpart of `reserved`.
+fn reserved_by_payer(conn: &Connection, chain_id: u64, payer: Address, now: u64) -> Result<U256> {
+    let payer = format!("{payer:#x}");
+    reserved_where(conn, chain_id, now, |m| {
+        m.payer_address.eq_ignore_ascii_case(&payer)
+    })
+}
+
+fn reserved_where(
+    conn: &Connection,
+    chain_id: u64,
+    now: u64,
+    pick: impl Fn(&MandateRow) -> bool,
+) -> Result<U256> {
     let week = crate::store::WEEK_SECS as i64;
     let now = now as i64;
     let mut collected =
         conn.prepare("SELECT cycle FROM transactions WHERE chain_id = ?1 AND payer_address = ?2 AND schedule_id = ?3")?;
     let mut total = U256::ZERO;
     for m in mandates(conn, chain_id, None)? {
-        if m.payee_address != payee || !matches!(m.status.as_str(), "active" | "paused") {
+        if !pick(&m) || !matches!(m.status.as_str(), "active" | "paused") {
             continue;
         }
         let paid: HashSet<u32> = collected
@@ -3313,6 +3443,7 @@ mod tests {
         let path = temp_path("legacy");
         let mut w = Writer::open(&path).unwrap();
         let entries = vec![LedgerEntry {
+            payer: None,
             id: 1,
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xb),
@@ -3404,6 +3535,7 @@ mod tests {
         let path = temp_path("clean");
         let mut w = Writer::open(&path).unwrap();
         let entries = vec![LedgerEntry {
+            payer: None,
             id: 1,
             chain_id: 11_155_111,
             payee: Address::repeat_byte(0xc),

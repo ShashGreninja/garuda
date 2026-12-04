@@ -76,7 +76,8 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 |---|---|---|
 | Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js` | — |
 | Python, all offline | `uv run pytest -rs` | tesseract, Playwright Chromium, the built `policy-engine` binary, the injection model (otherwise those tests skip) |
-| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync --extra cpu`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
+| Rust | `cd policy-engine && cargo test --workspace` and `cargo test --manifest-path bridge/Cargo.toml` (the bridge is its own workspace) | `anvil`, `cast`, `forge`, `curl`, `python3`; the e2e test also the repo's `.venv` (`uv sync`), Landlock and a free port 8545 (the engine's pinned anvil URL: stop a running demo first) |
+| Policy proofs | `cd policy-engine/verify && CVC5=<cvc5 1.3.1> cargo test` (its own workspace, D208) | `cvc5` 1.3.1 (`$CVC5` or on PATH); without it the proofs say so and pass, unless `TEST_REQUIRE_TOOLS=1`. CI's `policy-proofs` job downloads it |
 | Solidity | `cd policy-engine/contracts && forge test` | `forge` |
 | Go (Garuda for macOS) | `cd installer-mac && go vet ./... && go test ./...` | Go (the version in `installer-mac/go.mod`) |
 | E2E only | `cd policy-engine && cargo test -p wallet --bin wallet e2e` | as Rust, above |
@@ -94,7 +95,7 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 - A test that hides a failure is a bug: no `importorskip` or early `return` for something that should exist.
 - A test of a removed feature is deleted with the feature. A test asserting that a removal holds ("config is retired") stays, tagged `regression`.
 - Regenerate the index in the same commit as the tests.
-- Tests write no result files into the repo (pipeline D79). The one saved report is `pipeline/tests/results/agent-attacks.{json,md}` (and `-before.json`): the external-agent red-team report, written by hand with `uv run python -m pipeline.tests.redteam.report` and cited by both INADEQUACIES files. Its cases run as ordinary tests (`pipeline/tests/redteam/`) whether or not it is regenerated.
+- Tests write no result files into the repo (pipeline D79). The one saved report is `pipeline/tests/results/agent-attacks.{json,md}` (and `-before.json`): the external-agent red-team report, written by hand with `uv run python -m pipeline.tests.redteam.report` and cited by both INADEQUACIES files. Its cases run as ordinary tests (`pipeline/tests/redteam/`) whether or not it is regenerated. The external-agent report needs `--wallet-log` with a saved `cargo test -p wallet` log, or its wallet cases show as not run. The adaptive-attack report on the injection classifiers, `pipeline/tests/results/adaptive-attacks.{json,md}` (`-web` for the web model), is written the same way, by hand, where the models are downloaded: `uv run python -m pipeline.tests.redteam.adaptive --target doc` (or `--target web`) (pipeline D133); `redteam/test_adaptive.py` checks the harness itself, offline.
 
 ## Techniques used here
 

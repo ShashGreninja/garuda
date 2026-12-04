@@ -87,7 +87,8 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
     return out
 
 
-JOB_KEYS = ("kind", "file", "path", "host", "sha256", "read", "suspects", "reasons", "level", "signals", "band")
+JOB_KEYS = ("kind", "file", "path", "host", "sha256", "read", "suspects", "reasons", "level", "signals", "band",
+            "remote_ok")
 
 
 def for_job(prepared: dict) -> dict:
@@ -108,6 +109,9 @@ def docref(handle: str, prepared: dict):
         sha256=prepared.get("sha256", ""), path=prepared.get("path", ""), lines=read,
         level=prepared.get("level", ""), risk=float(sig.get("S", 0.0)),
         kind=prepared.get("kind", "document"), host=prepared.get("host", ""),
+        # A file goes to a remote reader only when the user said so for it (D132); web pages
+        # and pastes are as before.
+        local_only=prepared.get("kind", "document") == "document" and not prepared.get("remote_ok"),
     )
 
 

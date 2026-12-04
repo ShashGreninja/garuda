@@ -7,7 +7,7 @@
 #                                           # Sepolia: payees and tags, then one real
 #                                           # 0.0001 ETH payment to rahul (the PR's testnet check)
 #   KEYSTORE=... scripts/demo.sh ephemery   # the same on Ephemery (or hoodi); in the wallet,
-#                                           # `network sepolia` switches over
+#                                           # `/network sepolia` switches over
 #
 # Seeds `savings`, payees rahul (tx cap 0.5, weekly 1), anshika (0.2, 0.4), parth (0.05, 0.1) and
 # kabir (0.1, 0.5), tags rent/food/travel/gifts/utilities/subscriptions with rahul linked to rent
@@ -31,9 +31,9 @@ BIN=$HERE/target/release
 if [ "${SKIP_UV_SYNC:-0}" = 1 ]; then
     : # the environment is already synced (the agent-demo container)
 elif command -v uv >/dev/null; then
-    (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
+    (cd "$REPO" && uv sync --inexact --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
-    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
+    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync in $REPO)." >&2
 fi
 
 # OBS=1: the collector, Jaeger, Prometheus and Grafana on 127.0.0.1 (observability/), and
@@ -105,7 +105,7 @@ The mock answers commands; other sentences go to the pipeline, which needs Ollam
 qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth of an eth".
 
  1. /status                         every section: balances, caps and cap left, mandates, tags,
-    /status caps payees             payees with their linked tag; or only the sections you name
+    /contacts                       payees with their linked tags and spending caps
  2. /pay parth 0.03 tag gifts       the card's tag is food (parth is linked), "suggested: gifts"
  3. /pay anshika 0.02 tag books     tag "books" marked new; approving creates it
  4. /pay anshika 0.01               on the card: F4, type travel, Enter (change the tag), F5 (link
@@ -120,17 +120,12 @@ qwen2.5:7b-instruct (or PLLM_MODEL / QLLM_MODEL), e.g. "send rahul a hundredth o
     /pay rahul 1 usdt and parth 2 usdt   one transfer each, no batching prompt
     /request 5 usdt from parth      an EIP-681 link to the token's transfer
     pay kabir 20 dollars in usdt for dinner     the same through the pipeline
-    /swap 0.1 eth to usdc           not supported yet (declared);  /rate eth usdc  likewise
- 8. /status & pay rahul 0.01 & swap 0.1 eth to usdc
-                                    three separate requests from one prompt (meta 200-202)
- 9. /recent                         your last prompts with their metadata, never results
-    /context                        the names the model gets: wallets, payees, tags, mandates
-10. /{"intent":"status","requested_at":1}           refused: stale
-    /{"intent":"status","meta":{"99":"x"}}           refused: meta ids are 100-999
-    /{"intent":"status","meta":{"901":"anything"}}   accepted and stored, never acted on
-11. /{"intent":"insight","sql":"SELECT r.intent, r.code, m.meta_id, m.value FROM requests r JOIN request_meta m USING (run_id) ORDER BY r.received_at DESC LIMIT 15"}
-    /{"intent":"insight","sql":"SELECT r.requested_at, r.received_at, r.decided_at, t.occurred_at, t.block_time, t.settled_at FROM requests r JOIN transactions t USING (run_id)"}
-                                    what was asked, and each payment's timeline
+ 8. /add tag demo; pay rahul 0.01 tag demo
+                                    two steps reviewed in order
+ 9. /requests                       payment requests with their amounts, currencies and links
+10. /help history                   history filters, exports and transaction controls
+11. /how much did I spend this week
+                                    ETH spent over the last seven days
 12. /history   /history tag food   /mandates   /tags
                                     each payment as a sentence (the engine's
                                     template, no model), e.g. "Sent 0.4 ETH to rahul ..."

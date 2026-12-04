@@ -135,6 +135,8 @@ const CODE_WORDS = {
     stale: "That request was too old to run. Ask again.",
     policy_denied: "Your policy doesn't allow this, so nothing was sent.",
     preflight_failed: "The wallet couldn't prepare this payment. Nothing was sent.",
+    simulation_failed: "Simulated on the network first, this payment would fail. Nothing was signed.",
+    simulation_changed: "What this payment would do changed after the card was shown. Nothing was signed; try again.",
     keystore_mismatch: "That keystore doesn't match the wallet. Nothing was sent.",
     signing_failed: "Signing failed. Nothing was sent.",
     not_sent: "Some or all payments were not sent.",
@@ -153,6 +155,10 @@ const CODE_WORDS = {
 
 function codeWords(m) {
     let text = CODE_WORDS[m.code] || "The wallet refused this. Nothing was sent.";
+    if (m.code === "bad_rpc" && /connection refused/i.test(m.message)
+        && /http:\/\/(?:127\.0\.0\.1|localhost):8545(?:\/|\s|$)/.test(m.message)) {
+        return "The local Anvil network is unavailable. Close and reopen the wallet and try again. If it stays offline, update or reinstall the wallet companion. You can still select a public testnet.";
+    }
     if (m.code === "unsupported" && m.data?.intent === "rate") return "Exchange rate unavailable.";
     if (m.code === "unsupported" && m.data && m.data.intent) text = `"${m.data.intent}" isn't built yet.`;
     return text;
@@ -185,3 +191,18 @@ function txRow(hash, network) {
     r.append(v);
     return r;
 }
+
+/* Prompt history (the up arrow) is kept in localStorage, readable by anything with the browser
+   profile, so a prompt that looks like it holds a secret is never saved there (pipeline D123):
+   a 64-hex key, an RPC URL with a key in its path or query, a "key = ..." pair or a known key prefix. */
+const SECRET_HINTS = [
+    /\b(?:0x)?[0-9a-fA-F]{64}\b/,
+    /\bhttps?:\/\/[^\s/@]+@/i,
+    /\bhttps?:\/\/[^\s/?#]+[/?#][^\s]*[A-Za-z0-9_-]{16,}/i,
+    /\b(?:api[_-]?key|access[_-]?token|token|secret|password|passwd|pwd)\s*[:=]\s*\S+/i,
+    /\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|xprv[1-9A-HJ-NP-Za-km-z]{20,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,})/,
+];
+function keepInHistory(text) {
+    return typeof text === "string" && !SECRET_HINTS.some((re) => re.test(text));
+}
+

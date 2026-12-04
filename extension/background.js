@@ -15,7 +15,9 @@ const HISTORY_TURNS = 10;
 const S_KEY = "sessions_v1";
 const SESSION_STARTED_KEY = "chat_session_started";
 const ROLE_PAGES = { panel: "panel.html", approve: "approve.html" };
-const PANEL_PROTOCOL = 2;
+const PANEL_PROTOCOL = 3;
+const PRIVACY_KEY = "extension_privacy";
+const PRIVACY_MODES = ["regular", "enhanced", "maximum"];
 
 let port = null;
 let n = 0;
@@ -24,15 +26,23 @@ let sessions = { active: null, items: {} };
 let state = { conn: "connecting", why: "", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let thinkTimer = null;
 let approveWin = null;
+let approveOpening = null;
+const panelBounds = new Map();
 const views = new Set();
 const reads = new Set();
 const modelReads = new Map();
 const setupActions = new Map();
+const privacyRequests = new Map();
+let privacyRecord = {};
+let privacyModel = null;
+let privacyChanging = false;
+let privacyTarget = null;
+let privacyError = "";
 let lastWindowCheck = Promise.resolve();
 let startOnNextPanel = false;
 
 const nid = (p) => `${p}${++n}`;
-const busy = () => !!(state.thinking || state.open || state.prompt);
+const busy = () => !!(state.thinking || state.open || state.prompt || privacyChanging);
 
 /* ---------- conversations (saved in this browser profile) ---------- */
 
@@ -53,10 +63,11 @@ const loaded = (async () => {
     let started = false;
     try {
         const [r, session] = await Promise.all([
-            chrome.storage.local.get(S_KEY),
+            chrome.storage.local.get([S_KEY, PRIVACY_KEY]),
             chrome.storage.session.get(SESSION_STARTED_KEY),
         ]);
         if (r[S_KEY] && r[S_KEY].items) sessions = r[S_KEY];
+        privacyRecord = r[PRIVACY_KEY] || {};
         started = !!session[SESSION_STARTED_KEY];
     } catch { /* storage unavailable: start fresh */ }
     if (!sessions.active || !sessions.items[sessions.active]) makeSession();
@@ -227,6 +238,95 @@ function toHost(obj) {
     try { port.postMessage(obj); return true; } catch { return false; }
 }
 
+function publishPrivacy() {
+    const { mode, pending } = privacyRecord;
+    const chain = state.ready?.tor ?? null;
+    const target = mode === "regular" ? false : true;
+    const mismatch = !!mode && (chain !== target || privacyModel !== target);
+    setState({ privacy: { mode, pending, chain, model: privacyModel, changing: privacyChanging, target: privacyTarget,
+        blocked: privacyChanging || !!pending || mismatch, error: privacyError } });
+}
+
+function privacyRequest(message) {
+    return new Promise((resolve, reject) => {
+        const id = nid("p");
+        const timer = setTimeout(() => {
+            privacyRequests.delete(request.id);
+            reject(Error("The wallet did not finish the privacy change. Check Privacy and try again."));
+        }, message.type === "action" ? 660000 : 20000);
+        const request = { id, resolve, reject, timer, action: message.type === "action" };
+        privacyRequests.set(id, request);
+        if (!toHost({ ...message, id })) {
+            privacyRequests.delete(id);
+            clearTimeout(timer);
+            reject(Error("Connect to the wallet to change privacy mode."));
+        }
+    });
+}
+
+async function refreshPrivacy() {
+    if (!state.ready || privacyChanging) return;
+    const connection = port;
+    const record = privacyRecord;
+    try {
+        const reply = await privacyRequest({ type: "model_get" });
+        if (port !== connection || privacyChanging || record !== privacyRecord) return;
+        privacyModel = reply.ok && typeof reply.settings?.tor === "boolean" ? reply.settings.tor : null;
+    } catch {
+        if (port !== connection || privacyChanging || record !== privacyRecord) return;
+        privacyModel = null;
+    }
+    publishPrivacy();
+}
+
+async function changePrivacy(mode) {
+    if (!state.ready) return toast("Connect to the wallet to change privacy mode.");
+    if (typeof state.ready.tor !== "boolean") return toast("Update the wallet companion to change privacy modes.");
+    if (busy()) return toast("Finish the open request before changing privacy mode.");
+    privacyChanging = true;
+    privacyTarget = mode;
+    privacyError = "";
+    publishPrivacy();
+    const previous = privacyRecord;
+    const on = mode !== "regular";
+    try {
+        const model = await privacyRequest({ type: "model_get" });
+        if (model.type === "notice" || (model.ok && typeof model.settings?.tor !== "boolean")) {
+            throw Error("Update the wallet companion to change privacy modes.");
+        }
+        if (!model.ok) throw Error(model.message || "Could not read the wallet’s privacy settings.");
+        privacyModel = model.settings.tor;
+        const pending = { ...previous, pending: mode };
+        await chrome.storage.local.set({ [PRIVACY_KEY]: pending });
+        privacyRecord = pending;
+        if (!state.ready) throw Error("The wallet disconnected. Reconnect and retry the privacy change.");
+        if (state.ready.tor !== on) {
+            const result = await privacyRequest({ type: "action", action: "chain_tor", args: { on } });
+            if (!result.ok) {
+                await chrome.storage.local.set({ [PRIVACY_KEY]: previous });
+                privacyRecord = previous;
+                throw Error(result.message || result.text || "The privacy change was declined.");
+            }
+            if (!state.ready) throw Error("The wallet disconnected. Reconnect and retry the privacy change.");
+            state = { ...state, ready: { ...state.ready, tor: on } };
+        }
+        if (privacyModel !== on) {
+            const result = await privacyRequest({ type: "model_tor", on });
+            if (!result.ok || result.settings?.tor !== on) throw Error("Could not update Tor for remote models. Retry the privacy change.");
+            privacyModel = on;
+        }
+        if (state.ready?.tor !== on) throw Error("Chain routing changed. Retry the privacy change.");
+        await chrome.storage.local.set({ [PRIVACY_KEY]: { mode } });
+        privacyRecord = { mode };
+    } catch (error) {
+        privacyError = error.message;
+    } finally {
+        privacyChanging = false;
+        privacyTarget = null;
+        publishPrivacy();
+    }
+}
+
 function connect() {
     if (port) return;
     let p;
@@ -252,7 +352,14 @@ function connect() {
             try { target.port.postMessage({ k: "setup_action", tag: target.tag, ok: false, message: "The wallet connection closed before the network change completed." }); } catch { /* panel closed */ }
         }
         setupActions.clear();
+        for (const request of privacyRequests.values()) {
+            clearTimeout(request.timer);
+            request.reject(Error("The wallet disconnected. Reconnect and retry the privacy change."));
+        }
+        privacyRequests.clear();
+        privacyModel = null;
         setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
+        publishPrivacy();
         closeApprove();
         if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
         setTimeout(connect, 3000);
@@ -263,6 +370,17 @@ function connect() {
 
 function onHost(m) {
     if (!m || typeof m.type !== "string") return;
+    const privacy = privacyRequests.get(m.re);
+    if (privacy && privacy.action && m.type === "submitted" && typeof m.id === "string") {
+        privacyRequests.delete(m.re);
+        privacy.id = m.id;
+        privacyRequests.set(m.id, privacy);
+    } else if (privacy && (m.type === "notice" || m.type === (privacy.action ? "done" : "model_settings"))) {
+        privacyRequests.delete(m.re);
+        clearTimeout(privacy.timer);
+        privacy.resolve(m);
+        if (!privacy.action) return;
+    }
     if ((m.type === "model_settings" || m.type === "notice") && modelReads.has(m.re)) {
         const target = modelReads.get(m.re);
         modelReads.delete(m.re);
@@ -292,12 +410,20 @@ function onHost(m) {
         return;
     }
     if (m.type === "ready") {
+        const first = !state.ready;
         setState({ ready: m });
+        publishPrivacy();
+        if (first) loaded.then(() => {
+            publishPrivacy();
+            refreshPrivacy();
+        });
     } else if (m.type === "stage") {
         if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
         if (state.thinking) thinking(true);
-        setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, at: Date.now() } });
+        // `origin`: the engine's own line when an external agent asked (policy engine D201).
+        const origin = typeof m.origin === "string" ? m.origin.slice(0, 120) : null;
+        setState({ prompt: { id: m.id, re: m.re, prompt: m.prompt, origin, at: Date.now() } });
         pushEvent({ t: "host", m });
         openApprove();
     } else if (m.type === "done") {
@@ -322,17 +448,65 @@ function onHost(m) {
 
 /* ---------- approval window ---------- */
 
+function approvalPlacement(browser, panel, side) {
+    const target = { width: 420, height: 640 };
+    const valid = rect => rect && [rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)
+        && rect.width > 0 && rect.height > 0;
+    if (!valid(browser)) return target;
+    const work = valid(panel?.work) ? panel.work : browser;
+    const inset = 8, gap = 16;
+    const width = Math.round(Math.min(target.width, Math.max(1, work.width - 2 * inset)));
+    const height = Math.round(Math.min(target.height, Math.max(1, work.height - 2 * inset)));
+    const reserved = Math.min(browser.width, (panel?.panelWidth || 400) + inset);
+    const left = side === "left"
+        ? browser.left + reserved + gap
+        : browser.left + browser.width - reserved - gap - width;
+    const clamp = (value, start, size, extent) =>
+        Math.round(Math.max(start + inset, Math.min(value, start + size - extent - inset)));
+    return {
+        width, height,
+        left: clamp(left, work.left, work.width, width),
+        top: clamp(browser.top + (browser.height - height) / 2, work.top, work.height, height),
+    };
+}
+
+async function approvalBounds() {
+    try {
+        const browser = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+        const panel = Array.from(panelBounds.values()).reverse().find(p => p.windowId === browser?.id);
+        const layout = await chrome.sidePanel.getLayout?.().catch(() => null);
+        return approvalPlacement(browser, panel, layout?.side);
+    } catch {
+        return approvalPlacement();
+    }
+}
+
 async function openApprove() {
     if (approveWin !== null) {
-        chrome.windows.update(approveWin, { focused: true }).catch(() => { approveWin = null; openApprove(); });
+        const id = approveWin;
+        try {
+            await chrome.windows.update(id, { focused: true });
+        } catch {
+            if (approveWin === id) approveWin = null;
+            if (state.prompt) return openApprove();
+        }
         return;
     }
-    try {
-        const w = await chrome.windows.create({ url: chrome.runtime.getURL("approve.html"), type: "popup", width: 470, height: 780, focused: true });
-        approveWin = w.id;
-    } catch (e) {
-        console.error(e);
-    }
+    if (approveOpening) return approveOpening;
+    approveOpening = (async () => {
+        try {
+            const bounds = await approvalBounds();
+            if (!state.prompt) return;
+            const w = await chrome.windows.create({ url: chrome.runtime.getURL("approve.html"), type: "popup", ...bounds, focused: true });
+            if (w?.id == null) return;
+            if (state.prompt) approveWin = w.id;
+            else await chrome.windows.remove(w.id);
+        } catch (e) {
+            console.error(e);
+        }
+    })();
+    try { await approveOpening; }
+    finally { approveOpening = null; }
 }
 
 function closeApprove() {
@@ -385,7 +559,10 @@ chrome.runtime.onConnect.addListener(async (p) => {
     }
     const view = { port: p, role };
     views.add(view);
-    p.onDisconnect.addListener(() => views.delete(view));
+    p.onDisconnect.addListener(() => {
+        views.delete(view);
+        panelBounds.delete(p);
+    });
     p.onMessage.addListener((m) => onView(role, m, p));
     p.postMessage(role === "panel" ? snapshot() : { k: "snap", state, events: [], sessions: null });
     connect();
@@ -398,6 +575,15 @@ function cleanTitle(t) {
 function onView(role, m, source) {
     if (!m || typeof m.t !== "string") return;
     if (role === "panel") {
+        if (m.t === "panel_bounds") {
+            if (Number.isInteger(m.windowId) && Number.isFinite(m.panelWidth) && m.panelWidth > 0) {
+                panelBounds.delete(source);
+                panelBounds.set(source, { windowId: m.windowId, panelWidth: m.panelWidth, work: m.work });
+            }
+            return;
+        }
+        if (m.t === "privacy_get") return refreshPrivacy();
+        if (m.t === "privacy_set" && PRIVACY_MODES.includes(m.mode)) return changePrivacy(m.mode);
         if (m.t === "setup_network" && typeof m.id === "string" && ["sepolia", "ephemery", "hoodi", "anvil"].includes(m.network)) {
             if (busy()) return source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Finish the open request first." });
             const id = nid("x");
@@ -409,14 +595,12 @@ function onView(role, m, source) {
         } else if (m.t === "zk_fund" || m.t === "zk_setup" || m.t === "zk_manage") {
             if (busy()) return pushEvent({t:"host",m:{type:"notice",text:"Finish the open request first."}});
             if (!toHost({type:m.t,id:nid("z"),operation:m.operation,amount:m.amount,destination:m.destination})) pushEvent({t:"host",m:{type:"notice",text:"Wallet disconnected."}});
-        } else if (["model_get","model_set","model_tor","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
-            if (["model_set", "model_tor"].includes(m.t) && busy()) return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
+        } else if (["model_get","model_set","zk_status","zk_start","zk_stop"].includes(m.t) && typeof m.id === "string" && m.id.length < 40) {
+            if ((m.t === "model_set" && busy()) || (privacyChanging && m.t !== "model_get")) {
+                return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Finish the open request first." });
+            }
             const id = nid("m");
             const msg = { type: m.t, id };
-            if (m.t === "model_tor") {
-                if (typeof m.on !== "boolean") return source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Choose On or Off for Model Tor." });
-                msg.on = m.on;
-            }
             if (m.t === "model_set") for (const k of ["role", "provider", "model", "url", "key"]) {
                 if (typeof m[k] === "string") msg[k] = m[k];
             }
@@ -426,11 +610,13 @@ function onView(role, m, source) {
                 source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Not connected to the wallet." });
             }
         } else if ((m.t === "user_text" || m.t === "zk_turn") && typeof m.text === "string" && m.text.trim()) {
+            if (state.privacy?.blocked || privacyRecord.pending) return toast("Finish applying a privacy mode before sending a message.");
             const text = m.text.trim().slice(0, 4000);
             const files = Array.isArray(m.files)
                 ? m.files.slice(0, 8).filter((f) => f && typeof f.filename === "string" && typeof f.content === "string")
                 : [];
-            const msg = { type: m.t, id: nid("u"), text };
+            const type = privacyRecord.mode ? (privacyRecord.mode === "maximum" ? "zk_turn" : "user_text") : m.t;
+            const msg = { type, id: nid("u"), text };
             if (m.segments !== undefined) {
                 msg.segments = m.segments;
                 // Older hosts understand only the whole-message provenance flag.
@@ -439,7 +625,7 @@ function onView(role, m, source) {
             if (m.safety !== undefined) msg.safety = m.safety;
             if (typeof m.fallback_model === "string") msg.fallback_model = m.fallback_model;
             if (typeof m.wallet === "string" && m.wallet.length <= 32) msg.wallet = m.wallet;
-            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
+            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content, private: f.private === true }));
             if (!toHost(msg)) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;
@@ -455,6 +641,7 @@ function onView(role, m, source) {
                 broadcast({ k: "readid", tag: m.id, re: id }, "panel");
             }
         } else if (m.t === "action" && typeof m.action === "string" && m.args && typeof m.args === "object") {
+            if (m.action === "chain_tor" || privacyChanging) return toast("Use the Privacy panel to finish changing modes.");
             setState({ steps: [] });
             if (!toHost({ type: "action", id: nid("x"), action: m.action, args: m.args })) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });

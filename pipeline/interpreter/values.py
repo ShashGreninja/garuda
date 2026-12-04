@@ -10,6 +10,9 @@
   one. Reading a field gives a `Pick`; the gate asks the user to choose one record, and
   every Pick of that group takes the same index, so fields never mix across records.
 - `DocRef`: a parsed document. Its text never leaves the interpreter except to the Q-LLM.
+- `DocList`: a list whose length the document decided (qllm_extract's records with `many`, and
+  comprehensions over them). Its length, its truth and whatever a loop over it writes count as
+  read from the document (D118), so a document can't choose which requests are made.
 
 `to_wire()` turns intent arguments into JSON for the gate: a leaf is
 {"v", "p", "s", "t"} (value, provenance, source, tainted) and a pick is
@@ -58,6 +61,22 @@ class Pick:
     options: tuple[Tracked | None, ...]
 
 
+class DocList(list):
+    """A list a document decided the length of (D118). `source`, `doc` and `tainted` are those of
+    the document, for the values its length and its loops make."""
+
+    def __init__(self, items=(), source: str = "", doc: str = "", tainted: bool = False):
+        super().__init__(items)
+        self.source, self.doc, self.tainted = source, doc, tainted
+
+    def like(self, items) -> "DocList":
+        return DocList(items, self.source, self.doc, self.tainted)
+
+    def tracked(self, value) -> Tracked:
+        """`value` as a value read from this list's document."""
+        return Tracked(value, UNTRUSTED, self.source, self.tainted, self.doc)
+
+
 @dataclass
 class DocRef:
     handle: str
@@ -74,6 +93,7 @@ class DocRef:
     risk: float = 0.0                 # risk score S (meta 605)
     kind: str = "document"            # "document" | "web" | "paste"
     host: str = ""                    # web pages: the site (meta 603)
+    local_only: bool = False          # read only by a local Q-LLM, never sent off this machine (D132)
 
 
 class ScriptError(Exception):
@@ -147,5 +167,5 @@ def leaves(wire, path: str = ""):
             yield from leaves(v, f"{path}.{k}" if path else k)
 
 
-__all__ = ["CONFIG", "DocRef", "LEAF_KEYS", "is_leaf", "LITERAL", "Pick", "Record", "RecordChoice", "ScriptError", "TOOL", "Tracked",
+__all__ = ["CONFIG", "DocList", "DocRef", "LEAF_KEYS", "is_leaf", "LITERAL", "Pick", "Record", "RecordChoice", "ScriptError", "TOOL", "Tracked",
            "UNTRUSTED", "leaf", "leaves", "project", "to_wire"]

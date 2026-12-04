@@ -2,7 +2,7 @@
 
     .venv/bin/python -I -m pipeline.serve
 
-The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `safety`, `ping` or
+The wallet starts it, sends `hello`, then one `turn`, `agent`, `attach`, `detach`, `clear`, `safety`, `ping` or
 `config` at a time (`agent`: a script an external agent wrote, with the user's words, D75). A turn's released requests go back as one `reply`; the wallet runs them on the
 engine, so the pipeline never holds `engine.sock`, an engine prompt or a password. Engine
 reads go out as `query` lines (engine/client.py `RelayEngine`); the user is asked through
@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import sys
-from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -103,7 +102,9 @@ FIELDS = {
     "config": ({"id", "config"}, set()),
     "turn": ({"id", "segments"}, {"hint", "trace"}),
     "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
-    "attach": ({"id", "path"}, {"name"}),
+    "attach": ({"id", "path"}, {"name", "private"}),
+    "detach": ({"id"}, set()),
+    "clear": ({"id"}, set()),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
     "answer": ({"re", "value"}, set()),
@@ -147,27 +148,16 @@ def parse(line: bytes) -> dict:
 
 
 def settings_from(cfg: dict | None) -> Settings:
-    """The wallet's model settings (section 5). `Settings.from_config` comes with MVP03;
-    until then the environment's settings with the wallet's default wallet and safety level."""
-    from_config = getattr(Settings, "from_config", None)
+    """The wallet's model settings (section 5); with no `config` (tests, a standalone run), the
+    environment's dev seed (`Settings.from_env`)."""
     try:
-        if cfg is not None and from_config is not None:
-            return from_config(cfg)
-        settings = Settings.from_env()
-        if cfg:
-            payer = cfg.get("default_payer")
-            settings = replace(settings, default_payer=payer.strip().lower() if isinstance(payer, str) else None,
-                               injection_level=cfg.get("safety") or settings.injection_level)
-        return settings
+        return Settings.from_env() if cfg is None else Settings.from_config(cfg)
     except (ValueError, TypeError, KeyError, AttributeError):
         raise PipelineError("E_CONFIG", detail="the model settings aren't valid") from None
 
 
 def new_gateway(settings: Settings, ui: RelayUI) -> ModelGateway:
-    try:
-        return ModelGateway(settings, ask_fallback=ui.fallback)
-    except TypeError:                 # a gateway without fallback questions (before MVP03)
-        return ModelGateway(settings)
+    return ModelGateway(settings, ask_fallback=ui.fallback)
 
 
 def new_session(settings: Settings, ui: RelayUI, engine: RelayEngine, gateway) -> Session:
@@ -385,9 +375,21 @@ class Server:
         tmp = os.environ.get("TMPDIR")
         if tmp and not path.resolve().is_relative_to(Path(tmp).resolve()):
             raise BadMessage("an attached file must be inside the session directory", rid)
-        handle = self.session.attach(path, msg.get("name") or None)
+        private = msg.get("private", False)
+        if not isinstance(private, bool):
+            raise BadMessage("private must be true or false", rid)
+        handle = self.session.attach(path, msg.get("name") or None, private=private)
         band = self.session.documents[handle].get("band") or "proceed"
         self.send({"type": "attached", "re": rid, "handle": handle, "band": band})
+
+    def on_detach(self, rid: str, msg: dict) -> None:
+        self.session.remove_documents()
+        self.send({"type": "ok", "re": rid})
+
+    def on_clear(self, rid: str, msg: dict) -> None:
+        self.session.clear_conversation()
+        self.graph = build(self.session)
+        self.send({"type": "ok", "re": rid})
 
     def on_safety(self, rid: str, msg: dict) -> None:
         self.session.set_level(msg["level"])

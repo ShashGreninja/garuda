@@ -1,6 +1,6 @@
 # Garuda for macOS
 
-Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs in the terminal and does the same job as Garuda for Linux (`installer/` on `MVP-garuda-installer`): it reads the Mac, suggests an installation map you can change, asks which privacy mode you want, and then installs what the manifest lists for that map. The code is a separate copy of the Linux installer with the platform parts rewritten. The decision behind it is policy-engine D195.
+Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs in the terminal and does the same job as Garuda for Linux (`installer/` on `MVP-garuda-installer`): it reads the Mac, suggests an installation map you can change, asks which privacy level you want, and then installs what the manifest lists for that map. The code is a separate copy of the Linux installer with the platform parts rewritten. The decision behind it is policy-engine D195.
 
 The built-in manifest is a demo: its URLs, checksums and sizes are placeholders. Run it with `--demo` to walk through the whole flow without changing anything. A real install needs a real manifest (`--manifest FILE`) and root, which Garuda asks `sudo` for.
 
@@ -40,11 +40,23 @@ On Apple Silicon the GPU shares the machine's memory, and Ollama runs models on 
 | Intel, 16 GB and AVX2 | `qwen3.5:4b` on the processor |
 | Anything less | remote |
 
-The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. PyTorch uses MPS on Apple Silicon. Intel Macs get CPU PyTorch 2.2, the last Intel build. zkAPI's client ships only for Linux x86_64, so for now a Mac gets regular privacy only. If Seatbelt doesn't work (a managed Mac can block it), Garuda warns first, and its first choice is to quit.
+The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. zkAPI's client ships only for Linux x86_64, so a Mac gets Regular and Enhanced privacy but not Maximum. If Seatbelt doesn't work (a managed Mac can block it), Garuda warns first, and its first choice is to quit.
+
+## Privacy levels
+
+The privacy screen has the same three levels as Garuda for Linux (policy-engine D221):
+
+| Level | Model requests | Chain traffic |
+|---|---|---|
+| Regular | Straight to the provider | Straight to the RPC and the indexer |
+| Enhanced (the default) | Through Tor | Through Tor |
+| Maximum | Through zkAPI, over Tor | Through Tor |
+
+Maximum needs zkAPI, which has no macOS build yet, so its card is greyed out. Enhanced needs a manifest with a Tor bundle for your Mac. Regular works with older manifests and skips Tor setup. To change levels, run Garuda again. It ships the Tor Project's expert bundle and runs it under a hidden `_garudator` account through the LaunchDaemon `org.ethereumfoundation.tor`, listening only on `127.0.0.1:9050`. If another Tor already listens there (one from Homebrew, say), Garuda leaves its own off and the wallet uses that one. With Enhanced, Garuda waits up to two minutes after the install for Tor to connect, and tells you if your network blocks it. You can also turn Tor on or off later in the wallet's Preferences (F6).
 
 ## The manifest
 
-`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so LibreOffice comes as its signed disk image: Garuda mounts it read-only, copies the app into `/Applications` with `ditto` (which keeps its code signature), and unmounts it. `when` keys are `torch`, `accel`, `office`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
+`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so LibreOffice comes as its signed disk image: Garuda mounts it read-only, copies the app into `/Applications` with `ditto` (which keeps its code signature), and unmounts it. `when` keys are `accel`, `office`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
 
 ## The system setup
 
@@ -58,6 +70,7 @@ This is the same setgid setup as Linux, done with macOS tools:
 | socket in `/run/policy-engine` (systemd makes it) | `/usr/local/var/policy-engine/engine.sock` (macOS clears `/var/run` at boot) |
 | POSIX ACL so only the owner runs `wallet` | `chmod +a "user:<owner> allow read,execute"` |
 | `gpasswd -d` | `dseditgroup -o edit -d` |
+| the distribution's `tor` and `tor.service` | Tor's expert bundle in `/opt/garuda/tor`, run by the LaunchDaemon `org.ethereumfoundation.tor` as `_garudator` |
 | `~/.config/<browser>/NativeMessagingHosts` | `~/Library/Application Support/<browser>/NativeMessagingHosts` |
 
 The wallet itself runs on macOS (D195). The pipeline child's sandbox is Seatbelt instead of Landlock, with the same rules: read and run the `--ro` trees, write the `--rw` ones, and open TCP connections only to the allowed ports. The engine reads its peer with `getpeereid` and refuses debuggers with `PT_DENY_ATTACH`.

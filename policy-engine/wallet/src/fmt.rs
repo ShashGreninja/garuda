@@ -126,6 +126,70 @@ pub fn shorten_all(text: &str) -> String {
     out
 }
 
+/// Truncate only the visible fraction. The caller keeps the original for inspection.
+pub fn truncate_decimal(exact: &str, places: usize) -> String {
+    let Some((whole, fractional)) = exact.split_once('.') else {
+        return exact.to_string();
+    };
+    if whole.is_empty()
+        || !whole
+            .trim_start_matches('-')
+            .bytes()
+            .all(|c| c.is_ascii_digit())
+        || !fractional.bytes().all(|c| c.is_ascii_digit())
+    {
+        return exact.to_string();
+    }
+    let visible = fractional
+        .get(..places)
+        .unwrap_or(fractional)
+        .trim_end_matches('0');
+    if visible.is_empty() {
+        if (whole == "0" || whole == "-0") && fractional.bytes().any(|b| b != b'0') {
+            let unit = format!("0.{:0>places$}", 1);
+            return if whole == "-0" {
+                format!(">-{unit}")
+            } else {
+                format!("<{unit}")
+            };
+        }
+        return whole.to_string();
+    }
+    format!("{whole}.{visible}")
+}
+
+/// Percentage and breach status are derived from the engine's already-resolved amounts.
+pub fn cap_percent(amount: &str, cap: Option<&str>) -> (String, bool) {
+    let Some(cap) = cap else {
+        return ("No limit".into(), false);
+    };
+    let (Some(amount), Some(cap)) = (
+        crate::pipeline::decimal(amount),
+        crate::pipeline::decimal(cap),
+    ) else {
+        return ("—".into(), false);
+    };
+    if amount < 0 || cap < 0 {
+        return ("—".into(), false);
+    }
+    if cap == 0 {
+        return (
+            if amount > 0 { "Over zero limit" } else { "0%" }.into(),
+            amount > 0,
+        );
+    }
+    let pct = (amount as f64 / cap as f64) * 100.0;
+    let shown = if amount > cap && pct < 100.05 {
+        ">100%".into()
+    } else if amount < cap && pct >= 99.95 {
+        "<100%".into()
+    } else {
+        let shown = format!("{pct:.1}");
+        format!("{}%", shown.strip_suffix(".0").unwrap_or(&shown))
+    };
+    (shown, amount > cap)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

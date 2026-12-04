@@ -81,6 +81,10 @@ class GateInput:
     model: str
     sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
     request_labels: list[str] = field(default_factory=list)  # `query context` requests ("alice #3: ...")
+    # Set for an external agent's plan (D131): one confirmation, headed by this, listing every
+    # value of every request, free fields included, with the gate's own lines. A plan of reads
+    # only moves nothing and shows its answer only in the wallet, so it isn't asked.
+    confirm_all: str | None = None
 
 
 @dataclass
@@ -90,12 +94,45 @@ class Released:
     attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
 
 
-def _ground_assets(plains: list[dict], texts: list[str]) -> None:
-    """A token in `assets` (or a request's `asset`) must be one the user typed, and a token the
-    user typed must be paid as that token (policy engine D187, D188). Without the second rule
-    "pay alice 10 usdc" with `assets` left out would release 10 ETH: the amount is grounded,
-    the asset is not."""
-    typed = {m.group(1).upper() for t in texts for m in _TOKENS.finditer(TOKEN.sub(" ", t))}
+_INTENT_KIND = {name: spec.kind for name, spec in INTENTS.items()}
+_NOT_ETH = {"usdc", "usdt", "usd"}
+_UNIT_NAME = {"usdc": "USDC", "usdt": "USDT", "usd": "dollars"}
+
+
+def _tokens(text: str) -> set[str]:
+    return {m.group(1).upper() for m in _TOKENS.finditer(TOKEN.sub(" ", text))}
+
+
+def typed_units(texts: list[str]) -> dict[Decimal, set[str]]:
+    """Each number the user typed -> the units it was typed with: "" (bare), "eth", "gwei", "wei",
+    "usdc", "usdt" or "usd" ("20 dollars", "$20"). The number as typed, not converted (D119)."""
+    out: dict[Decimal, set[str]] = {}
+    for text in texts:
+        text = TOKEN.sub(" ", text)
+        for m in _NUM.finditer(text):
+            try:
+                n = Decimal(m.group(1)).normalize()
+            except InvalidOperation:
+                continue
+            unit = (m.group(2) or "").lower()
+            unit = {"ether": "eth", "dollar": "usd", "dollars": "usd"}.get(unit, unit)
+            if not unit and text[:m.start()].rstrip().endswith("$"):
+                unit = "usd"
+            out.setdefault(n, set()).add(unit)
+    return out
+
+
+def _ground_assets(plains: list[dict], texts: list[str], current: str) -> None:
+    """Assets, checked in code (policy engine D187, D188; pipeline D110-D112, D119):
+
+    - a token in `assets` (or a request's `asset`) must be one the user typed in this conversation;
+    - a token the user typed in THIS message must be paid as that token, so "pay alice 10 usdc" with
+      `assets` left out can't release 10 ETH. Only this message: a token asked about earlier (a rate
+      question) must not stop a later ETH payment (D119);
+    - an amount typed only in another unit ("10 usdc" paid in ETH, "500 gwei" as 500 ETH) is refused
+      field by field in `_check_literal` (D119, D122);
+    - dollars in this message with no token in it name no asset: a plan that pays or requests is refused."""
+    typed = {sym for t in texts for sym in _tokens(t)}
     paid: set[str] = set()
     for p in plains:
         if p.get("intent") not in ("pay", "recurring", "request"):
@@ -106,16 +143,47 @@ def _ground_assets(plains: list[dict], texts: list[str]) -> None:
                 if sym not in typed:
                     raise PipelineError("E_UNGROUNDED", what=f"an asset ({sym})")
                 paid.add(sym)
-    missing = sorted(typed - paid)
-    if missing and any(p.get("intent") in ("pay", "request") for p in plains):
+    pays = any(p.get("intent") in ("pay", "request") for p in plains)
+    now = _tokens(current)
+    if (missing := sorted(now - paid)) and pays:
         raise PipelineError("E_PLAN_REJECTED", detail=f"you asked for {', '.join(missing)}, but the plan "
                                                       "pays ETH; nothing was sent")
-    # Dollars name no asset and there is no exchange rate (D110, D112): with no token typed, a plan
-    # that pays or requests anything would turn "20 dollars" into 20 ETH.
-    if not typed and any(_DOLLARS.search(TOKEN.sub(" ", t)) for t in texts) and any(
-            p.get("intent") in ("pay", "request") for p in plains):
+    if not now and _DOLLARS.search(TOKEN.sub(" ", current)) and pays:
         raise PipelineError("E_PLAN_REJECTED", detail="dollars name no asset; say USDC or USDT (there is "
                                                       "no exchange rate to ETH); nothing was sent")
+
+
+_TOKEN_UNITS = {"usdc", "usdt", "usd"}
+_SMALL_UNITS = {"gwei": Decimal(10) ** -9, "wei": Decimal(10) ** -18}
+_UNIT_LABEL = {"usdc": "USDC", "usdt": "USDT", "usd": "dollars", "gwei": "gwei", "wei": "wei", "eth": "ETH"}
+# Words that, just before a name, say the user doesn't want it (D122): "not bob", "don't pay bob".
+_NEGATION = re.compile(r"\b(?:not|don'?t|do\s+not|never|except|instead\s+of|rather\s+than)\b(?:\s+\S+){0,2}\s*$",
+                       re.IGNORECASE)
+
+
+def amount_grounded(d: Decimal, denom: str, units: dict[Decimal, set[str]]) -> bool:
+    """`d` (normalised) as an amount in `denom` ("ETH" or a token symbol) is something the user
+    typed in a unit that means it (D122): for ETH a bare number, "eth", or the exact value of a
+    "gwei"/"wei" number; for a token a bare number, that token or dollars."""
+    seen = units.get(d, set())
+    if denom == "ETH":
+        if seen & {"", "eth"}:
+            return True
+        return any((n * _SMALL_UNITS[u]).normalize() == d for n, us in units.items() for u in us if u in _SMALL_UNITS)
+    return bool(seen & {"", denom.lower(), "usd"})
+
+
+def only_negated(name: str, texts: list[str]) -> bool:
+    """Every place the user typed `name` follows "not", "don't", "instead of", ... in the same clause."""
+    pat = re.compile(rf"(?<![a-z0-9_]){re.escape(name.strip().lower())}(?![a-z0-9_])")
+    found = negated = 0
+    for text in texts:
+        low = text.lower()
+        for m in pat.finditer(low):
+            found += 1
+            clause = re.split(r"[,.;:!?\n]", low[:m.start()])[-1]
+            negated += bool(_NEGATION.search(clause))
+    return found > 0 and found == negated
 
 
 def typed_amounts(texts: list[str]) -> set[Decimal]:
@@ -137,6 +205,27 @@ def typed_word(value: str, texts: list[str]) -> bool:
     if not v:
         return False
     pat = re.compile(rf"(?<![a-z0-9_]){re.escape(v)}(?![a-z0-9_])")
+    return any(pat.search(t.lower()) for t in texts)
+
+
+def typed_number_ref(n: str, texts: list[str]) -> bool:
+    """A record's number the user typed as a reference (D123): "#3", "# 3", "number 3", "no. 3",
+    "id 3", "request 3" or "mandate 3"; a bare 3, or the 3 in "0.3", isn't one."""
+    if not n.isdigit():
+        return False
+    num = rf"0*{int(n)}(?![0-9.])"
+    pat = re.compile(rf"(?:#\s?|\b(?:number|no\.?|id|request|mandate|payment)\s*#?\s*){num}", re.IGNORECASE)
+    return any(pat.search(t) for t in texts)
+
+
+def typed_whole(value: str, texts: list[str]) -> bool:
+    """`value` typed as a whole word (D123): "al" isn't typed by "alice", nor "$web1" by "$web10".
+    A value that starts with a letter may follow a digit ("20usdc")."""
+    v = value.strip().lower()
+    if not v:
+        return False
+    left = r"(?<![a-z_])" if v[0].isalpha() else r"(?<![a-z0-9_])"
+    pat = re.compile(rf"{left}{re.escape(v)}(?![a-z0-9_])")
     return any(pat.search(t.lower()) for t in texts)
 
 
@@ -192,6 +281,7 @@ class Gate:
         choose = self._picks(g.result.get("groups") or {}, reqs, docs)
         self._choose = choose
         amounts = typed_amounts(g.user_texts)
+        self._units = typed_units(g.user_texts)
         confirm_lines: list[str] = []
         plains: list[dict] = []
         for req in reqs:
@@ -200,10 +290,17 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
-        _ground_assets(plains, g.user_texts)
+        _ground_assets(plains, g.user_texts, g.prompt)
         _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
-        if confirm_lines:
+        acts = any(_INTENT_KIND.get(p["intent"]) != "read" for p in plains)
+        if g.confirm_all is not None and (acts or confirm_lines):
+            lines = [line for p in plains for line in plan_lines(p)]
+            if confirm_lines:
+                lines += ["", "and these were not typed by you:", *confirm_lines]
+            if not self.ui.confirm(g.confirm_all, lines):
+                raise PipelineError("E_CANCELLED")
+        elif confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)
             if not ok:
                 raise PipelineError("E_CANCELLED")
@@ -288,24 +385,29 @@ class Gate:
                     for k, v in (ch.items() if isinstance(ch, dict) else []):
                         if k == "change":
                             continue
-                        self._check_leafs(f"changes[{i}].{k}", kinds.get(k, "typed"), "never", v, g, amounts, docs, confirm)
+                        self._check_leafs(f"changes[{i}].{k}", kinds.get(k, "typed"), "never", v, g, amounts, docs, confirm,
+                                          denom=_cap_denomination(k))
                 continue
             f = spec.field(name)
-            self._check_leafs(name, f.kind, f.untrusted, wire, g, amounts, docs, confirm)
+            self._check_leafs(name, f.kind, f.untrusted, wire, g, amounts, docs, confirm,
+                              denom=_denomination(intent, name, args))
 
-    def _check_leafs(self, where, kind, untrusted, wire, g, amounts, docs, confirm) -> None:
+    def _check_leafs(self, where, kind, untrusted, wire, g, amounts, docs, confirm, denom=None) -> None:
+        """`denom`: the unit an amount field is in ("ETH" or a token symbol), or one per list item;
+        None for counts and other unitless numbers."""
         if isinstance(wire, list):
             for i, w in enumerate(wire):
-                self._check_leafs(f"{where}[{i}]", kind, untrusted, w, g, amounts, docs, confirm)
+                d = (denom[i] if i < len(denom) else "ETH") if isinstance(denom, list) else denom
+                self._check_leafs(f"{where}[{i}]", kind, untrusted, w, g, amounts, docs, confirm, d)
             return
         if isinstance(wire, dict) and "pick" in wire:
             # Every option must be allowed in this field; only the one you picked is shown to confirm.
             for opt in wire["options"]:
                 if opt is not None:
-                    self._check_leafs(where, kind, untrusted, opt, g, amounts, docs, [])
+                    self._check_leafs(where, kind, untrusted, opt, g, amounts, docs, [], denom)
             chosen = wire["options"][getattr(self, "_choose", {}).get(wire["pick"], 0)]
             if chosen is not None:
-                self._check_leafs(where, kind, untrusted, chosen, g, amounts, docs, confirm)
+                self._check_leafs(where, kind, untrusted, chosen, g, amounts, docs, confirm, denom)
             return
         if not is_leaf(wire):
             raise PipelineError("E_PAYLOAD_INVALID", detail=f"{where}: unexpected value")
@@ -326,9 +428,9 @@ class Gate:
             return
         if prov in ("config", "tool") or value is None:
             return
-        self._check_literal(where, kind, value, g, amounts, confirm)
+        self._check_literal(where, kind, value, g, amounts, confirm, denom)
 
-    def _check_literal(self, where, kind, value, g: GateInput, amounts, confirm) -> None:
+    def _check_literal(self, where, kind, value, g: GateInput, amounts, confirm, denom=None) -> None:
         if kind == "free":
             return
         if not isinstance(value, (str, int)) or isinstance(value, bool):
@@ -348,14 +450,22 @@ class Gate:
                 return
             if text.lower().startswith("0x"):
                 raise PipelineError("E_UNGROUNDED", what="an address")
-            if text.startswith("#") and typed_word(text[1:], g.user_texts):
-                return
+            if text.startswith("#"):
+                # A mandate's number: "#3" or "mandate 3" typed, not any 3 ("0.3" isn't #3) (D123).
+                if typed_number_ref(text[1:], g.user_texts):
+                    return
+                raise PipelineError("E_UNGROUNDED", what=f"a mandate number ({text})")
             if "." in text:
                 if not typed_ens(text, g.user_texts):
                     raise PipelineError("E_UNGROUNDED", what=f"an ENS name ('{text}')")
+                if only_negated(text, g.user_texts):
+                    confirm.append(f"{where} = {text}   (you wrote it after \"not\" or \"don't\": is {text} meant?)")
                 return
             if not typed_word(text, g.user_texts):
                 raise PipelineError("E_UNGROUNDED", what=f"a payee name ('{text}')")
+            if only_negated(text, g.user_texts):
+                # "send 0.5 to alice, not bob" with bob chosen: ask, don't guess (D122).
+                confirm.append(f"{where} = {text}   (you wrote it after \"not\" or \"don't\": is {text} meant?)")
             return
         if kind == "amount":
             if text == "all" or text == "none":
@@ -364,12 +474,28 @@ class Gate:
                 d = Decimal(text).normalize()
             except InvalidOperation:
                 return  # the model check reports the bad shape
-            if d not in amounts:
+            if denom is not None:
+                units = getattr(self, "_units", {})
+                if amount_grounded(d, denom, units):
+                    return
+                seen = units.get(d, set()) - {""}
+                if seen and denom == "ETH":
+                    # A number typed only as gwei, wei, a token or dollars never becomes that many ETH (D119, D122).
+                    names = " or ".join(sorted(_UNIT_LABEL[u] for u in seen))
+                    raise PipelineError("E_PLAN_REJECTED", detail=f"you wrote {text} in {names}, but the plan has "
+                                                                  f"{text} ETH; nothing was sent")
+                if seen:
+                    names = " or ".join(sorted(_UNIT_LABEL[u] for u in seen))
+                    confirm.append(f"{where} = {text} {denom}   (you wrote {text} in {names})")
+                    return
+            elif d in amounts:
+                return
+            if denom is not None or d not in amounts:
                 confirm.append(f"{where} = {text}   (worked out by the assistant, not typed by you)")
             return
         if kind == "request_id":
             labelled = {m for lb in g.request_labels for m in _LABEL_ID.findall(lb)}
-            if not (text.isdigit() and (Decimal(text) in amounts or str(int(text)) in labelled)):
+            if not (text.isdigit() and (typed_number_ref(text, g.user_texts) or str(int(text)) in labelled)):
                 raise PipelineError("E_UNGROUNDED", what=f"a request number ({text})")
             return
         if kind == "asset":
@@ -382,7 +508,7 @@ class Gate:
                 return
             if TOKEN.fullmatch(text.strip()) and g.vault.get(text.strip()) is not None:
                 return
-            if not any(text.lower() in t.lower() for t in g.user_texts):
+            if not typed_whole(text, g.user_texts):
                 raise PipelineError("E_UNGROUNDED", what=f"a value for {where}")
 
     # ---- finishing -----------------------------------------------------------------------------
@@ -444,6 +570,57 @@ class Gate:
                     for path, lf in src)[:8000]
                 meta["601"] = worst(lf.get("r") or Reliability.UNRELIABLE_UNVERIFIED for _, lf in src).value
         return meta
+
+
+def _denomination(intent: str, name: str, args: dict):
+    """The unit of an amount field (D122): "ETH", a token symbol, a list of them (one per payment),
+    or None for counts and other unitless numbers, where any typed number grounds as before."""
+    def plain(field):
+        try:
+            return project(args.get(field), {})
+        except (KeyError, TypeError, IndexError):
+            return None
+
+    if intent == "pay" and name == "amounts":
+        assets = plain("assets")
+        return [str(a).upper() if isinstance(a, str) else "ETH" for a in assets] if isinstance(assets, list) else "ETH"
+    if intent == "recurring" and name in ("amounts", "caps"):
+        return "ETH"
+    if intent == "request" and name == "amount":
+        asset = plain("asset")
+        return str(asset).upper() if isinstance(asset, str) else "ETH"
+    if intent == "deposit" and name in ("deposit", "gas", "amount"):
+        return "ETH"
+    if intent == "rate" and name == "amount":
+        base = plain("base")
+        return str(base).upper() if isinstance(base, str) and base.strip() else None
+    return None
+
+
+def _cap_denomination(field: str):
+    if field in ("tx_cap", "weekly_cap"):
+        return "ETH"
+    if field.startswith(("usdc_", "usdt_")) and field.endswith("_cap"):
+        return field[:4].upper()
+    return None
+
+
+def plan_lines(plain: dict) -> list[str]:
+    """One request as the lines an agent's confirmation shows (D131): the intent, then every field
+    and value, lists by item; code-written apart from the values themselves."""
+    def show(v) -> str:
+        if isinstance(v, list):
+            return ", ".join(show(x) for x in v)
+        if isinstance(v, dict):
+            return "{" + ", ".join(f"{k}: {show(x)}" for k, x in v.items()) + "}"
+        return "none" if v is None else str(v)
+
+    out = [f"{plain.get('intent', '?')}:"]
+    for k, v in plain.items():
+        if k in ("intent", "requested_at", "meta") or v is None or v == []:
+            continue
+        out.append(f"  {k} = {show(v)}")
+    return out
 
 
 def _settings_alone(reqs: list[dict]) -> None:

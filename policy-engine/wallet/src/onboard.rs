@@ -130,8 +130,7 @@ impl App {
         self.onboard.offered = true;
         self.say(
             Who::Wallet,
-            "Let's set up the wallet: a few questions, each one skippable. `onboard stop` or \
-             Esc leaves, `onboard` starts again.",
+            "Let's set up the wallet. You can skip any question. Use /onboard stop or Esc to leave.",
         );
         self.onboard_enter(Step::Password);
     }
@@ -141,7 +140,7 @@ impl App {
         self.onboard.waiting = false;
         self.say(
             Who::Wallet,
-            "Onboarding stopped. Type `onboard` to start it again.",
+            "Onboarding stopped. Use /onboard to start it again.",
         );
     }
 
@@ -236,7 +235,7 @@ impl App {
             .collect();
         let mut text = format!("All set. Try, with your own names:\n{}", lines.join("\n"));
         if !ok {
-            text += "\nThe pipeline can't read your names yet: type `allow reads` to let it.";
+            text += "\nThe wallet could not load your names from the engine.";
         }
         self.say(Who::Wallet, text);
         self.onboard.step = None;
@@ -251,9 +250,25 @@ impl App {
             self.onboard_start();
             return true;
         }
+        if lower == "/onboard stop" {
+            self.onboard_stop();
+            return true;
+        }
         let Some(step) = self.onboard.step else {
             return false;
         };
+        if let Some(name) = lower
+            .split_whitespace()
+            .next()
+            .filter(|n| n.starts_with('/'))
+            && (step != Step::Password
+                || name == "/"
+                || crate::pipeline::complete(name)
+                    .iter()
+                    .any(|(command, _)| *command == name))
+        {
+            return false;
+        }
         match lower.as_str() {
             "onboard stop" | "stop" => self.onboard_stop(),
             _ if step == Step::Finish => self.say(Who::Note, "One moment: reading your names."),
@@ -263,10 +278,8 @@ impl App {
                 self.hello();
             }
             "set up" | "setup" | "yes" if step == Step::Zkapi => {
-                match self.set_zkapi_enabled(true) {
-                    Ok(()) => self.say(Who::Note, "Opening zkAPI setup in a new terminal…"),
-                    Err(e) => self.say(Who::Error, format!("zkAPI: {e}")),
-                }
+                self.request_privacy(crate::prefs::Privacy::Maximum);
+                self.say(Who::Note, "Open F7 to finish Maximum privacy setup.");
                 self.onboard_enter(step.next());
             }
             _ if step == Step::Zkapi => self.say(Who::Note, "Type `set up` or `skip`."),
@@ -290,7 +303,7 @@ impl App {
             {
                 self.say(
                     Who::Error,
-                    "A URL stays in the wallet: rpc add <network> <name> <url>",
+                    "Use /rpc add <network> <name> <url> to keep the URL in the wallet.",
                 )
             }
             _ => {
@@ -358,7 +371,7 @@ mod tests {
     fn ready(re: &str, password_set: bool, payers: &[&str]) -> FromEngine {
         serde_json::from_value(json!({"type": "ready", "re": re, "version": 1,
             "network": "anvil", "chain_id": 31337, "payers": payers,
-            "password_set": password_set, "pipeline_reads": false, "rpc": "local"}))
+            "password_set": password_set, "pipeline_reads": false, "tor": false, "rpc": "local"}))
         .unwrap()
     }
 
@@ -377,7 +390,11 @@ mod tests {
         app.models.dir = Some(dir.clone());
         app.zkapi_start(); // as at launch: the saved mode (off)
         ZK_INSTALLED.with(|z| z.set(true));
-        app.engine(ready("x", true, &["savings"]));
+        let mut installed = ready("x", true, &["savings"]);
+        if let FromEngine::Ready { tor, .. } = &mut installed {
+            *tor = true;
+        }
+        app.engine(installed);
         type_in(&mut app, "onboard");
         for _ in 0..4 {
             type_in(&mut app, "skip");
@@ -391,7 +408,15 @@ mod tests {
         assert!(logged(&app, Who::Note, "Type `set up` or `skip`."));
         type_in(&mut app, "set up");
         assert!(app.zkapi_mode.enabled(), "saved as on");
-        assert!(app.zkapi_setup_pending, "the setup terminal opens next");
+        assert!(
+            app.zk_starting,
+            "the protected route is checked in the background"
+        );
+        assert!(logged(
+            &app,
+            Who::Note,
+            "Open F7 to finish Maximum privacy setup."
+        ));
         assert_eq!(app.onboard.step, Some(Step::Finish));
         // Already on, or not installed: no step 6.
         type_in(&mut app, "onboard");
@@ -423,7 +448,10 @@ mod tests {
         assert!(logged(&app, Who::Wallet, "You are on anvil through local"));
         // A URL outside `rpc add` stays here.
         type_in(&mut app, "add my node at https://key@example.org");
-        assert!(logged(&app, Who::Error, "A URL stays in the wallet"));
+        assert!(logged(&app, Who::Error, "/rpc add <network> <name> <url>"));
+        assert_eq!(app.onboard.step, Some(Step::Network));
+        type_in(&mut app, "/help settings");
+        assert!(logged(&app, Who::Table, "Help: settings"));
         assert_eq!(app.onboard.step, Some(Step::Network));
         type_in(&mut app, "skip");
         assert_eq!(app.onboard.step, Some(Step::Finish));
@@ -450,7 +478,7 @@ mod tests {
         assert!(app.key(KeyEvent::from(KeyCode::Esc)).unwrap());
         assert_eq!(app.onboard.step, None);
         type_in(&mut app, "onboard");
-        type_in(&mut app, "onboard stop");
+        type_in(&mut app, "/onboard stop");
         assert_eq!(app.onboard.step, None);
         assert!(
             app.key(KeyEvent::from(KeyCode::Esc)).unwrap(),

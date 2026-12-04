@@ -144,6 +144,49 @@ def test_attach_then_pay_the_document(tmp_path, monkeypatch):
     assert r["reply"]["payees"] == [GOOD] and r["reply"]["amounts"] == ["0.5"]
 
 
+@pytest.mark.regression("pipeline D134")
+def test_clear_forgets_model_memory_and_keeps_an_attachment(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    path = tmp_path / "invoice.txt"
+    path.write_bytes((DOCS / "invoice_clean.txt").read_bytes())
+    w = FakeWallet().send(hello())
+    w.send({"type": "attach", "id": "upload", "path": str(path)})
+    w.send(turn(f"earlier conversation marker {GOOD}"))
+    w.send({"type": "note", "results": [{"intent": "pay", "code": "ok"}]})
+    w.send({"type": "clear", "id": "reset"})
+    w.send(turn("new conversation", id_="next"))
+    g = ScriptedGateway().push("pllm", chat("Earlier answer marker."))
+    g.push("pllm", chat("New answer."))
+    g, srv = run(w, g)
+
+    first, second = (str(call["messages"]) for call in g.calls)
+    assert "earlier conversation marker" in first
+    assert "new conversation" in second
+    assert "earlier conversation marker" not in second
+    assert "Earlier answer marker." not in second
+    assert "[engine answered:" not in second
+    assert srv.session.user_texts == ["new conversation"]
+    assert not srv.session.vault.entries
+    assert list(srv.session.documents) == ["$doc1"]
+    assert w.of("ok", re="reset") == [{"type": "ok", "re": "reset"}]
+
+
+@pytest.mark.regression("pipeline D134")
+def test_detach_forgets_document_handles_without_reusing_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    path = tmp_path / "invoice.txt"
+    path.write_bytes((DOCS / "invoice_clean.txt").read_bytes())
+    w = FakeWallet().send(hello())
+    w.send({"type": "attach", "id": "first", "path": str(path)})
+    w.send({"type": "detach", "id": "remove"})
+    w.send({"type": "attach", "id": "second", "path": str(path)})
+    _, srv = run(w)
+
+    assert w.of("ok", re="remove") == [{"type": "ok", "re": "remove"}]
+    assert [m["handle"] for m in w.of("attached")] == ["$doc1", "$doc2"]
+    assert list(srv.session.documents) == ["$doc2"]
+
+
 def test_attach_outside_the_session_dir_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path / "session"))
     (tmp_path / "session").mkdir()
@@ -226,7 +269,8 @@ def test_rate_note_pairs_codes_with_the_released_requests():
     messages = str(g.calls[1]["messages"])
     assert "USDC to ETH: succeeded; USDT to ETH: unsupported" in messages
     assert "WALLET CAPABILITIES" in g.calls[1]["system"]
-    assert "Payments and payment requests support ETH only" in g.calls[1]["system"]
+    # The assets the engine's context lists, never "ETH only" (pipeline D121).
+    assert "Payments and payment requests here support ETH, USDT." in g.calls[1]["system"]
 
 
 def test_unmatched_result_note_does_not_describe_a_rate():

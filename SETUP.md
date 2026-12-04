@@ -104,10 +104,10 @@ The binaries are `policy-engine/target/release/policy-engine` and `policy-engine
 ### The pipeline
 
 ```sh
-uv sync --extra cpu
+uv sync
 ```
 
-This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-only PyTorch for the injection classifier. `setup-engine-user.sh` asks whether to use the optional CUDA build instead. The wallet runs `.venv/bin/python` from this checkout (dev mode).
+This downloads Python 3.14 if you don't have it and creates `.venv/` (about 420 MB; the injection classifiers run on onnxruntime, with no PyTorch). The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
 Install the document classifier for attachments. Web pages and pasted text use a separate model. Both model downloads require authorized Hugging Face access. Web pages also need Playwright Chromium.
 
@@ -135,7 +135,7 @@ policy-engine/scripts/demo.sh
 
 What it does:
 
-1. Builds the binaries and runs `uv sync --extra cpu`.
+1. Builds the binaries and runs `uv sync`.
 2. Starts anvil on `127.0.0.1:8545`. Stop anything else on that port first.
 3. Makes a new keystore. You choose its password; you type it on the card to approve each payment.
 4. Asks you to choose the policy password (at least 4 characters). It guards caps and settings.
@@ -173,7 +173,7 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
+The script asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
 
 The setup then:
 
@@ -211,7 +211,7 @@ EOF
 sudo systemctl restart policy-engine
 ```
 
-`POLICY_NETWORK` is one of `sepolia`, `ephemery`, `hoodi` or `anvil`. A network you pick later in the wallet (`network hoodi`) wins over this file, including after a restart. Never commit an RPC URL that holds an API key.
+`POLICY_NETWORK` is one of `sepolia`, `ephemery`, `hoodi` or `anvil`. A network you pick later in the wallet (`/network hoodi`) wins over this file, including after a restart. Never commit an RPC URL that holds an API key.
 
 ### Add a wallet
 
@@ -238,7 +238,7 @@ It asks for the policy password, then the keystore password, and copies the keys
 | What changed | Run |
 |---|---|
 | Rust code | `(cd policy-engine && cargo build --release)`, then `sudo policy-engine/scripts/setup-engine-user.sh` |
-| Pipeline code, `dev` mode | `uv sync --extra cpu` (the wallet runs this checkout directly) |
+| Pipeline code, `dev` mode | `uv sync` (the wallet runs this checkout directly) |
 | Pipeline code, `setgid` mode | `sudo policy-engine/scripts/setup-engine-user.sh` (reinstalls `/opt/ef-pipeline`) |
 
 ## 6. First run in the wallet
@@ -248,7 +248,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Open Preferences with F6. The planner (P-LLM) defaults to OpenRouter with `meta-llama/llama-3.3-70b-instruct`, and the extractor (Q-LLM) defaults to Ollama with `qwen2.5:7b-instruct` for reading files and pages locally. Enter your OpenRouter key in the planner's API key row to save and use these choices. If `OPENROUTER_API_KEY` is already set, press Enter on the Planner Provider row to save the choices. You can change either provider. The wallet saves model choices in `~/.config/wallet/models.json` and a key entered in Preferences in `~/.config/wallet/openrouter.key` (both mode `0600`).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode, type `/allow reads` to enable questions like "how much did I spend?". Type `/help` for the command list.
+Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode, type `/allow reads` once to enable spending questions. Type `/help` for the command list.
 
 ## 7. Where things live
 
@@ -275,8 +275,8 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode, typ
 |---|---|---|
 | `connecting to the policy engine at /run/policy-engine/engine.sock` | The service is down, or your session doesn't have `pe-clients` yet | `systemctl status policy-engine`; `journalctl -u policy-engine -n 50`; in `dev` mode, `id -nG` must list `pe-clients` (log out and in) |
 | `Something already answers on 127.0.0.1:8545` (demo) | An old anvil is still running | `pkill anvil`, or find it with `ss -ltnp \| grep 8545` |
-| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync --extra cpu` in the checkout |
-| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync --extra cpu` worked |
+| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync` in the checkout |
+| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync` worked |
 | `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
 | Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
@@ -323,7 +323,7 @@ pkill anvil; pkill -f 'daemon --socket /tmp/wallet-demo'   # leftover demo proce
 rm -rf /tmp/wallet-demo.*                                     # demo folders kept with KEEP=1
 (cd policy-engine && cargo clean && cargo build --release)
 rm -rf .venv pipeline/injection/models
-uv sync --extra cpu
+uv sync
 uv run python -m pipeline.injection.download
 uv run playwright install chromium
 ```
@@ -340,7 +340,16 @@ sudo rm -rf /var/lib/policy-engine/.config/policy-engine /var/lib/policy-engine/
 sudo policy-engine/scripts/setup-engine-user.sh       # recreates the folders, asks for a new policy password, starts the service
 ```
 
-The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `/add wallet <name> <file>`, from your backup.
+The keystores are still in the engine's home. Add each one to the new store from your backup with `/add wallet <name> <file>`. If you reuse a wallet name, the engine keeps the old copy as `<name>.orphan-<time>`.
+
+On a Mac installed with Garuda, the engine's home is `/var/db/policy-engine` and launchd runs it:
+
+```sh
+sudo cp -a /var/db/policy-engine/.foundry/keystores ~/pe-keystores-backup && sudo chown -R "$USER": ~/pe-keystores-backup
+sudo launchctl bootout system/org.ethereumfoundation.policy-engine
+sudo rm -rf /var/db/policy-engine/.config/policy-engine /var/db/policy-engine/.local
+./garuda --manifest <your manifest>   # Garuda again (it asks for sudo): recreates the folders, asks for a new policy password, starts the engine
+```
 
 ### Level 4: uninstall everything
 

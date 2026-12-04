@@ -2,8 +2,8 @@
 //! blocks: FE-AGENT, FE-WALLET, FE-SANDBOX, PL-SERVE, PL-CORE, PL-ORCH, PL-GATE, PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND
 //! Both user paths end to end (docs/TESTING.md), through the wallet's event loop, the
 //! sandboxed `python -I -m pipeline.serve` child, the `policy-engine` daemon binary, `cast` and
-//! anvil. Only the screen isn't drawn: the test presses the user's keys through the wallet's
-//! own handlers.
+//! anvil. The test uses the wallet's own keyboard and mouse handlers and draws cards into
+//! an in-memory terminal.
 //! - The external agent: its `submit_script` through the real MCP server process and the
 //!   wallet's agent socket. No model runs on this path (pipeline D75).
 //! - Typed text: the Planner is the wallet's `custom` provider, pointed at a fake
@@ -16,6 +16,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -188,7 +189,6 @@ fn start_chain(home: &Path) -> Chain {
     // Seeded over the socket the way scripts/seed.py does, answering each prompt.
     let mut seed = Seeder::connect(&socket, keystore);
     seed.submit(json!({"intent": "wallet", "action": "add", "name": "savings"}));
-    seed.submit(json!({"intent": "settings", "action": "allow_reads"}));
     seed.submit(json!({"intent": "directory", "changes": [
         // Each cap kind is set in ETH, USDC and USDT together (D187, D188).
         {"change": "payee_add", "name": "alice", "address": ALICE, "tx_cap": "0.05", "weekly_cap": "0.1",
@@ -440,7 +440,10 @@ fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
     app.agent_path = Some(agent_socket.clone());
     // Models picked: the fake one, or the local default, which nothing calls on the agent path.
     app.models.dir = Some(chain.home.join("config"));
-    std::fs::create_dir_all(chain.home.join("config")).unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(chain.home.join("config"))
+        .unwrap();
     app.models.saved = true;
     if let Some(fake) = planner {
         app.models.models.planner = models::Role {
@@ -486,6 +489,25 @@ fn start_wallet(chain: &Chain, planner: Option<&FakeModel>) -> Wallet {
 }
 
 impl Wallet {
+    /// The one question about an agent's plan (pipeline D131): it names the agent, and the user
+    /// says yes.
+    fn yes_to_the_agents_plan(&mut self) {
+        self.pump_until("the question about the agent's plan", |a| {
+            matches!(
+                a.ask.as_ref().map(|q| &q.kind),
+                Some(AskKind::Confirm { .. })
+            )
+        });
+        let Some(AskKind::Confirm { question, .. }) = self.app.ask.as_ref().map(|q| &q.kind) else {
+            unreachable!()
+        };
+        assert!(
+            question.starts_with("Your agent e2e-agent asks for this"),
+            "{question}"
+        );
+        self.app.ask_key(KeyCode::Char('y'));
+    }
+
     fn pump_until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !done(&self.app) {
@@ -527,6 +549,20 @@ impl Wallet {
         self.app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
     }
 
+    fn click_button(&mut self, label: &str) {
+        let backend = ratatui::backend::TestBackend::new(48, 16);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| self.app.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let r = find_text(buf, buf.area, label).unwrap_or_else(|| panic!("missing {label}"));
+        self.app.mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: r.x,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+
     /// Pumps until the agent's tool call returns.
     fn finish(&mut self, call: std::thread::JoinHandle<(Mcp, Value)>) -> (Mcp, Value) {
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -554,7 +590,7 @@ fn ready_to_run() -> bool {
     let why = if std::net::TcpListener::bind("127.0.0.1:8545").is_err() {
         "something already listens on 127.0.0.1:8545, where the engine expects anvil (a demo?)"
     } else if !python.exists() {
-        "no .venv (run `uv sync --extra cpu` in the repo)"
+        "no .venv (run `uv sync` in the repo)"
     } else if !helper::sandbox_available() {
         "this system has no pipeline sandbox (Landlock or Seatbelt)"
     } else {
@@ -589,14 +625,18 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
     w.pump_until("the question about the new agent", |a| {
         matches!(a.ask.as_ref().map(|q| &q.kind), Some(AskKind::Pair { .. }))
     });
-    w.app.ask_key(KeyCode::Char('y'));
+    w.click_button("  Allow  ");
+    w.yes_to_the_agents_plan();
     w.pump_until("the approval card", |a| {
         matches!(
             a.modal.as_ref().map(|m| &m.prompt),
             Some(Prompt::Approve { .. })
         )
     });
-    w.type_secret(KEYSTORE_PASSWORD);
+    for c in KEYSTORE_PASSWORD.chars() {
+        w.app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+    }
+    w.click_button("  Approve and sign  ");
     let (agent, r) = w.finish(call);
     assert_eq!(r["outcome"], "sent", "{r}");
     assert_eq!(r["results"], json!([{"intent": "pay", "code": "ok"}]));
@@ -612,6 +652,7 @@ fn an_agents_plan_pays_on_anvil_and_every_refusal_holds() {
         r#"pay(payees=["alice"], amounts=["0.08"])"#,
         "send 0.08 eth to alice",
     );
+    w.yes_to_the_agents_plan();
     w.pump_until("the engine's question", |a| a.modal.is_some());
     assert!(
         matches!(w.engine_prompt(), Some(Prompt::Password { .. })),
@@ -679,6 +720,63 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
     let model = FakeModel::start();
     let mut w = start_wallet(&chain, Some(&model));
 
+    // Applying the setting below Ask reaches the real, already-running pipeline.
+    w.click_button("Filtering · Enhanced");
+    w.app.key(KeyEvent::from(KeyCode::Right)).unwrap();
+    w.app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    assert_eq!(w.app.config["safety"], "hard");
+    let id = format!("w{}", w.app.n);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let ev =
+            w.rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("the pipeline did not acknowledge document filtering");
+        let applied = matches!(&ev, Ev::Pipe(_, Ok(FromPipe::Ok { re })) if *re == id);
+        w.app.handle(ev);
+        if applied {
+            break;
+        }
+    }
+    w.app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+
+    // D224: fixed commands still go straight to the daemon with a model configured.
+    crate::tests::type_in(&mut w.app, "/balance");
+    w.settled("the slash balance");
+    assert!(crate::tests::logged(&w.app, Who::Table, "Wallets"));
+    assert_eq!(model.calls(), 0);
+
+    for typed in [
+        "/withdraw banana",
+        "/history tomorrow",
+        "/export nonsense",
+        "/activity last banana",
+    ] {
+        crate::tests::type_in(&mut w.app, typed);
+        assert!(w.app.log.last().unwrap().1.starts_with("Use "), "{typed}");
+        assert!(
+            w.app.pending.is_empty() && w.engine_prompt().is_none(),
+            "{typed}"
+        );
+    }
+    assert_eq!(model.calls(), 0);
+
+    let mut seed = Seeder::connect(&chain.socket, Value::Null);
+    for (amount, asset) in [("0.5", "ETH"), ("20", "USDT"), ("1.000001", "USDC")] {
+        seed.submit(
+            json!({"intent": "request", "wallet": "savings", "counterparty": "alice",
+                          "amount": amount, "asset": asset}),
+        );
+    }
+    crate::tests::type_in(&mut w.app, "/requests");
+    w.settled("the payment request list");
+    for amount in ["0.5 ETH", "20 USDT", "1.000001 USDC"] {
+        assert!(crate::tests::logged(
+            &w.app,
+            Who::Wallet,
+            &format!("{amount} into savings")
+        ));
+    }
+
     // 1. "send 0.01 eth to alice": the Planner's plan becomes one card; the user approves it
     //    with the keystore password and the payment is mined.
     let alice = wei(&chain.url, ALICE);
@@ -741,6 +839,40 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
             .any(|(_, t)| t.contains("savings")),
         "{:#?}",
         w.app.log
+    );
+
+    crate::tests::type_in(&mut w.app, "/clear");
+    assert!(w.app.log.is_empty());
+    model.plan(r#"status(sections=["wallets"])"#);
+    w.say("which wallets are saved after clearing the conversation?");
+    w.settled("the first answer after /clear");
+    let latest = model.seen.lock().unwrap().last().unwrap().to_lowercase();
+    assert!(latest.contains("which wallets are saved after clearing"));
+    assert!(!latest.contains("what's in my wallets"));
+
+    // The compact history still reads the real daemon data when assistant reads are off.
+    let history_at = w.app.log.len();
+    w.app.run_command("deny reads");
+    assert!(!w.app.assistant_reads);
+    w.app.run_command("history");
+    w.pump_until("typed history while assistant reads are off", |app| {
+        app.log[history_at..]
+            .iter()
+            .any(|(who, _)| *who == Who::History)
+    });
+    w.app.nav.go(crate::Screen::Chat);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(78, 25)).unwrap();
+    terminal.draw(|f| w.app.draw(f)).unwrap();
+    let text: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        text.contains("Counterparty") && text.contains("0.01 ETH"),
+        "{text}"
     );
 
     // The model never saw the address the user typed.

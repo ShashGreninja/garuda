@@ -3,11 +3,10 @@
 
 use std::path::PathBuf;
 
-use ratatui::style::{Color, Style};
-use ratatui::text::Span;
 use serde_json::{Value, json};
 
 use crate::models::Models;
+use crate::prefs::{DOCUMENT_FILTERING_FILE, DocumentFiltering};
 use crate::{App, Who};
 
 pub struct ModelState {
@@ -61,30 +60,27 @@ impl ModelState {
 
 impl App {
     pub(crate) fn models_ready(&self) -> Result<(), String> {
+        if self.zkapi_mode.load_error().is_some() {
+            return Err("choose a privacy mode in Preferences to repair its settings".into());
+        }
         self.models.ready_for_mode(self.zkapi_mode.enabled())
     }
 
     pub(crate) fn pipeline_config(&self) -> Value {
-        let safety = self.config["safety"].as_str().unwrap_or("medium");
-        let payer = self.config["default_payer"].clone();
-        let mut config = self
-            .models
-            .models
-            .to_config(self.models.dir.as_deref(), safety, &payer);
+        let safety = self.document_filtering().level();
+        let payer = if self.assistant_reads {
+            json!(self.payer)
+        } else {
+            Value::Null
+        };
+        let mut models = self.models.models.clone();
+        models.tor = self.privacy().tor();
+        let mut config = models.to_config(self.models.dir.as_deref(), safety, &payer);
         if self.zkapi_mode.enabled() {
-            // Keep provider settings on disk for normal mode, but do not pass their keys or
-            // endpoints to Python while the selected transport is zkAPI.
+            // Keep role backends, but leave the direct-provider credentials out of the child.
             config["remote"] = json!({});
             if let Some(object) = config.as_object_mut() {
                 object.remove("proxy");
-            }
-            for role in ["pllm", "qllm"] {
-                let model = config[role]["primary"]["model"].clone();
-                config[role] = json!({
-                    "primary": {"backend": "local", "model": model},
-                    "fallback": null,
-                    "on_fail": "off",
-                });
             }
         }
         let proxy_socket = self
@@ -116,6 +112,35 @@ impl App {
                 "Neither XDG_CONFIG_HOME nor HOME is set: model settings won't be saved.",
             );
         };
+        self.assistant_reads = match crate::zkapi::read_private_json(&d, "assistant-reads.json") {
+            Ok(None) => true,
+            Ok(Some(value)) if value.is_boolean() => value == true,
+            _ => {
+                self.say(
+                    Who::Error,
+                    "Repair the assistant reads setting in Preferences. Assistant reads are off.",
+                );
+                false
+            }
+        };
+        match crate::zkapi::read_private_json(&d, DOCUMENT_FILTERING_FILE) {
+            Ok(None) => {}
+            Ok(Some(value))
+                if value
+                    .as_str()
+                    .and_then(DocumentFiltering::from_level)
+                    .is_some() =>
+            {
+                self.config["safety"] = value;
+            }
+            _ => {
+                self.config["safety"] = json!(DocumentFiltering::default().level());
+                self.say(
+                    Who::Error,
+                    "Could not load document filtering. Enhanced is active.",
+                );
+            }
+        }
         self.models.dir = Some(d.clone());
         self.models.saved = false;
         match Models::load(&d) {
@@ -160,34 +185,110 @@ impl App {
         }
     }
 
-    /// The status line's model part: red where a role goes remote.
-    pub(crate) fn model_badge(&self) -> Vec<Span<'static>> {
-        if self.models_ready().is_err() {
-            return vec![Span::raw(" · models: not set (F6)")];
+    pub(crate) fn request_privacy(&mut self, mode: crate::prefs::Privacy) {
+        if self.thinking || self.privacy_change.is_some() {
+            return self.flash("Finish the current request before changing privacy mode.");
         }
-        if self.zkapi_mode.enabled() {
-            let mut out = vec![Span::raw(format!(
-                " · Planner: zkAPI {}",
-                self.models.models.planner.model
-            ))];
-            if let Some(extractor) = &self.models.models.extractor {
-                out.push(Span::raw(format!(
-                    " · Extractor: zkAPI {}",
-                    extractor.model
-                )));
+        if self.models.dir.is_none() {
+            return self.flash("Wallet config directory is unavailable.");
+        }
+        let Some(ready) = &self.ready else {
+            return self.flash("Wait for the engine to connect.");
+        };
+        if ready.tor == mode.tor() {
+            return self.apply_privacy(mode);
+        }
+        let id = self.send(crate::Kind::Submit, |id| engine_proto::ToEngine::Submit {
+            id,
+            request: json!({"intent": "preferences", "tor": mode.tor(), "requested_at": crate::now()}),
+            attachments: Vec::new(),
+        });
+        self.privacy_change = Some((id, mode));
+    }
+
+    pub(crate) fn apply_privacy(&mut self, mode: crate::prefs::Privacy) {
+        let enabled = mode == crate::prefs::Privacy::Maximum;
+        let old_tor = self.models.models.tor;
+        self.models.models.tor = mode.tor();
+        let result = (|| {
+            if self.models.saved {
+                let dir = self
+                    .models
+                    .dir
+                    .as_deref()
+                    .ok_or("Wallet config directory is unavailable")?;
+                self.models.models.save(dir).map_err(|e| e.to_string())?;
             }
-            return out;
+            self.zkapi_mode.set_enabled(enabled)?;
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = result {
+            self.models.models.tor = old_tor;
+            if self.models.saved
+                && let Some(dir) = &self.models.dir
+            {
+                let _ = self.models.models.save(dir);
+            }
+            self.pipe = None;
+            self.set_config(self.pipeline_config());
+            return self.flash(format!("Could not save the privacy mode: {error}"));
         }
-        (self.models.models.badge().into_iter())
-            .map(|(text, remote)| {
-                let style = if remote {
-                    Style::new().fg(Color::White).bg(Color::Red)
-                } else {
-                    Style::new()
-                };
-                Span::styled(format!(" · {text}"), style)
-            })
-            .collect()
+        self.zk_start_generation = self.zk_start_generation.wrapping_add(1);
+        self.zkapi_setup_pending = false;
+        self.zkapi_proxy = None;
+        self.zkapi_server = None;
+        self.pipe = None;
+        self.pipe_tried = false;
+        self.set_config(self.pipeline_config());
+        if enabled {
+            self.start_zk_in_background();
+            self.flash("Maximum selected. Open zkAPI setup and status if setup is needed.");
+        } else {
+            self.flash("Privacy mode saved.");
+        }
+    }
+
+    pub(crate) fn change_assistant_reads(&mut self, on: bool) {
+        if self.thinking
+            || !self.queue.is_empty()
+            || self
+                .pending
+                .values()
+                .any(|request| matches!(request, crate::Kind::Cond(_) | crate::Kind::Relay(_, _)))
+        {
+            return self.flash("Finish the current request before changing assistant reads.");
+        }
+        if self.assistant_reads == on {
+            return;
+        }
+        let Some(dir) = self.models.dir.as_deref() else {
+            return self.flash("Wallet config directory is unavailable.");
+        };
+        if let Err(error) =
+            crate::zkapi::write_private_json(dir, "assistant-reads.json", &json!(on))
+        {
+            return self.flash(format!("Could not save assistant reads: {error}"));
+        }
+        self.assistant_reads = on;
+        self.pipe = None;
+        self.pipe_tried = false;
+        self.results.clear();
+        self.set_config(self.pipeline_config());
+        self.flash(if on {
+            "The assistant may now read wallet data."
+        } else {
+            "The assistant's wallet reads are off."
+        });
+    }
+
+    pub(crate) fn assistant_ready(&self) -> Option<Value> {
+        let mut ready = self.last_ready.clone()?;
+        if !self.assistant_reads {
+            ready["payers"] = json!([]);
+            ready["cancel_due"] = json!([]);
+            ready["pipeline_reads"] = json!(false);
+        }
+        Some(ready)
     }
 }
 

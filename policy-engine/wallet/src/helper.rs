@@ -339,8 +339,60 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
     Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
 }
 
+/// The first Landlock ABI with network rules (Linux 6.7): setgid mode needs it, since without it
+/// the pipeline could connect anywhere (D203).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const MIN_REQUIRED_ABI: i64 = 4;
+
+/// How much of the ruleset the kernel enforced (Landlock's `RulesetStatus`, without the crate,
+/// so this decision is built and tested on every platform).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enforced {
+    Fully,
+    Partially,
+    Not,
+}
+
+/// Whether the sandbox is good enough to run the pipeline (D203): `Ok(None)` to go on, `Ok(Some)`
+/// to go on with a warning, `Err` to refuse. `require` (setgid mode) refuses a kernel without
+/// network rules or without Landlock; dev mode warns about both.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn sandbox_verdict(abi: i64, enforced: Enforced, require: bool) -> Result<Option<String>> {
+    if enforced == Enforced::Not {
+        if require {
+            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
+        }
+        return Ok(Some(
+            "warning: no Landlock on this kernel; the pipeline runs without its sandbox".into(),
+        ));
+    }
+    if abi < MIN_REQUIRED_ABI {
+        if require {
+            bail!(
+                "Landlock ABI {abi} has no network rules (ABI {MIN_REQUIRED_ABI}, Linux 6.7, is the first); \
+                 setgid mode refuses to run with a partial sandbox"
+            );
+        }
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} has no network rules; the pipeline may connect to any port"
+        )));
+    }
+    if enforced == Enforced::Partially && !require {
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} enforces only part of the sandbox's rules"
+        )));
+    }
+    Ok(None)
+}
+
 #[cfg(target_os = "linux")]
 fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
+    let kernel = landlock_abi();
+    // Refused before anything is restricted, so the error reaches the pipeline log as is.
+    if require && kernel < MIN_REQUIRED_ABI {
+        sandbox_verdict(kernel, Enforced::Partially, true)?;
+    }
     let abi = ABI::V9;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
@@ -355,11 +407,13 @@ fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Res
                 .map(|p| Ok::<_, landlock::RulesetError>(NetPort::new(*p, AccessNet::ConnectTcp))),
         )?
         .restrict_self()?;
-    if status.ruleset == RulesetStatus::NotEnforced {
-        if require {
-            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
-        }
-        eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
+    let enforced = match status.ruleset {
+        RulesetStatus::FullyEnforced => Enforced::Fully,
+        RulesetStatus::PartiallyEnforced => Enforced::Partially,
+        RulesetStatus::NotEnforced => Enforced::Not,
+    };
+    if let Some(warning) = sandbox_verdict(kernel, enforced, require)? {
+        eprintln!("{warning}");
     }
     Ok(())
 }
@@ -977,9 +1031,225 @@ fn read_lines(out: impl Read, epoch: u64, tx: Sender<Ev>) {
     let _ = tx.send(Ev::PipeExit(epoch));
 }
 
+/// Garuda's Ollama (policy-engine D194), owned by the front end that started it: started when
+/// the pipeline's `config` sends a role to the local backend at `host` and nothing answers
+/// there, stopped when this owner is dropped. Another front end that finds it running uses it
+/// without owning it, and starts its own if the owner has gone.
+pub struct Ollama {
+    bin: PathBuf,
+    models: PathBuf,
+    host: String,
+    child: Option<Child>,
+}
+
+impl Ollama {
+    pub fn new(bin: impl Into<PathBuf>, models: impl Into<PathBuf>, host: &str) -> Ollama {
+        Ollama {
+            bin: bin.into(),
+            models: models.into(),
+            host: host.into(),
+            child: None,
+        }
+    }
+
+    /// Whether `config` sends anything to this Ollama.
+    pub fn wanted(&self, config: &Value) -> bool {
+        config["inference"]["mode"] != "zkapi"
+            && config["local"]["host"] == self.host.as_str()
+            && ["pllm", "qllm"].iter().any(|r| {
+                ["primary", "fallback"]
+                    .iter()
+                    .any(|k| config[r][k]["backend"] == "local")
+            })
+    }
+
+    fn up(&self) -> bool {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(&self.host)));
+        std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    }
+
+    /// Starts Ollama if `config` wants it and none answers; with `wait`, until it answers
+    /// (at most 20 s), so the turn that follows finds it. Never with the `pe-clients` group:
+    /// the child gets only the real gid, so it can't reach the engine's socket.
+    pub fn ensure(&mut self, config: &Value, wait: bool) -> Result<()> {
+        if !self.wanted(config) || !self.bin.is_file() || self.up() {
+            return Ok(());
+        }
+        let exited = match &mut self.child {
+            Some(c) => c.try_wait()?.is_some(),
+            None => true,
+        };
+        if exited {
+            // SAFETY: a plain read of this process's credentials.
+            let gid = unsafe { libc::getgid() };
+            let child = Command::new(&self.bin)
+                .arg("serve")
+                .env("OLLAMA_HOST", format!("127.0.0.1:{}", port_of(&self.host)))
+                .env("OLLAMA_MODELS", &self.models)
+                // The models are root-owned (Garuda pulled them): never prune or rewrite them.
+                .env("OLLAMA_NOPRUNE", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .gid(gid)
+                .process_group(0)
+                .spawn()
+                .with_context(|| format!("starting {}", self.bin.display()))?;
+            self.child = Some(child);
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while wait && !self.up() {
+            if Instant::now() > until {
+                bail!("Ollama didn't answer on {} within 20 s", self.host);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Ollama {
+    fn drop(&mut self) {
+        if let Some(c) = &mut self.child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    // regression: D203 DR-SBX-2
+    #[test]
+    fn setgid_mode_refuses_a_landlock_without_network_rules() {
+        use super::{Enforced, sandbox_verdict};
+        // setgid: ABI 1-3 enforce files but not connections, so they are refused.
+        for abi in 1..4 {
+            let e = sandbox_verdict(abi, Enforced::Partially, true).unwrap_err();
+            assert!(e.to_string().contains("no network rules"), "{e}");
+        }
+        assert!(sandbox_verdict(0, Enforced::Not, true).is_err());
+        // ABI 4 and later run; a partial ruleset there misses only newer rights.
+        assert_eq!(sandbox_verdict(4, Enforced::Partially, true).unwrap(), None);
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, true).unwrap(), None);
+        // Dev mode runs on every kernel, and says what is missing.
+        assert!(
+            sandbox_verdict(3, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("no network rules")
+        );
+        assert!(
+            sandbox_verdict(0, Enforced::Not, false)
+                .unwrap()
+                .unwrap()
+                .contains("no Landlock")
+        );
+        assert!(
+            sandbox_verdict(6, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("only part")
+        );
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, false).unwrap(), None);
+    }
     use super::*;
+
+    // regression: policy-engine D194, PR #124
+    #[test]
+    fn garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner() {
+        if Command::new("python3").arg("-V").output().is_err() {
+            assert!(
+                std::env::var("TEST_REQUIRE_TOOLS").as_deref() != Ok("1"),
+                "python3 serves the fake Ollama"
+            );
+            eprintln!("skipped: no python3 for the fake Ollama");
+            return;
+        }
+        let session = Session::new().unwrap();
+        let dir = &session.0;
+        let fake = dir.join("ollama");
+        // Readiness probes only connect. Leave them in the listen queue so the fake
+        // can release the port as soon as the owning process exits.
+        std::fs::write(
+            &fake,
+            r#"#!/bin/sh
+set -e
+printf '%s\n' "$1 $OLLAMA_MODELS $OLLAMA_NOPRUNE" > "${0%/*}/ran"
+exec python3 - "${OLLAMA_HOST##*:}" 2>"${0%/*}/stderr" <<'PY'
+import signal
+import socket
+import sys
+
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", int(sys.argv[1])))
+    listener.listen()
+    signal.pause()
+PY
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let host = format!("http://127.0.0.1:{port}");
+        let config = |backend: &str, mode: &str| {
+            json!({
+                "pllm": {"primary": {"backend": "remote"}, "fallback": null},
+                "qllm": {"primary": {"backend": backend}, "fallback": null},
+                "local": {"host": host}, "inference": {"mode": mode}
+            })
+        };
+
+        let mut owner = Ollama::new(&fake, dir.join("models"), &host);
+        owner.ensure(&config("remote", "normal"), true).unwrap();
+        owner.ensure(&config("local", "zkapi"), true).unwrap();
+        assert!(
+            !owner.up() && owner.child.is_none(),
+            "nothing local: not started"
+        );
+        let mut other = Ollama::new(&fake, dir.join("models"), "http://127.0.0.1:11434");
+        assert!(
+            !other.wanted(&config("local", "normal")),
+            "another host is not ours"
+        );
+
+        let start = |ollama: &mut Ollama| {
+            ollama
+                .ensure(&config("local", "normal"), true)
+                .unwrap_or_else(|err| {
+                    let stderr = std::fs::read_to_string(dir.join("stderr")).unwrap_or_default();
+                    panic!("{err:#}\nFake Ollama stderr: {stderr}");
+                });
+        };
+        start(&mut owner);
+        assert!(owner.up());
+        let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
+        assert_eq!(
+            ran.trim(),
+            format!("serve {} 1", dir.join("models").display())
+        );
+        // A second front end finds it running and uses it without owning it.
+        other = Ollama::new(&fake, dir.join("models"), &host);
+        start(&mut other);
+        assert!(other.child.is_none());
+        drop(owner);
+        let until = Instant::now() + Duration::from_secs(5);
+        while other.up() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!other.up(), "stopped with its owner");
+        // ...and starts its own when it next needs one.
+        start(&mut other);
+        assert!(other.up() && other.child.is_some());
+        drop(other);
+    }
 
     #[test]
     fn lines_are_parsed_strictly() {

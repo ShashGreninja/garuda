@@ -25,6 +25,26 @@ companion=$work/companion
 mkdir -p "$src" "$store" "$companion"
 git -C "$repo" archive "$commit" | tar -x -C "$src"
 
+# Ship the same reviewed Foundry tools on every machine. Only the build host needs Foundry.
+foundry_version=1.9.0
+for tool in anvil cast; do
+  if [[ -n ${EF_RELEASE_FOUNDRY_DIR:-} ]]; then
+    binary=$EF_RELEASE_FOUNDRY_DIR/$tool
+  else
+    binary=$(command -v "$tool" || true)
+  fi
+  if [[ ! -x $binary ]] || ! version_output=$("$binary" --version) ||
+     [[ ${version_output%%$'\n'*} != "$tool Version: $foundry_version" ]]; then
+    echo "Install Foundry $foundry_version on the build machine or set EF_RELEASE_FOUNDRY_DIR to its bin directory (missing $tool)." >&2
+    exit 1
+  fi
+  install -D -m 0755 "$binary" "$companion/foundry/$tool"
+done
+for license in MIT APACHE; do
+  curl -fsSL "https://raw.githubusercontent.com/foundry-rs/foundry/v$foundry_version/LICENSE-$license" \
+    -o "$companion/foundry/LICENSE-$license"
+done
+
 version=$(sed -n 's/^  "version": "\([0-9.]*\)",$/\1/p' "$src/extension/manifest.json")
 [[ -n $version ]] || { echo "Can't read the extension manifest version." >&2; exit 1; }
 name=ai-wallet-$version-${commit:0:12}
@@ -63,7 +83,7 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
 
 (
   cd "$src"
-  uv sync --locked --no-dev --extra cpu
+  uv sync --locked --no-dev
   PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
   if ! $draft || { $unpacked && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
     if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then
