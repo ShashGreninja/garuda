@@ -1115,7 +1115,7 @@ fn discover_local_models() -> Vec<String> {
             "--fail",
             "--silent",
         ])
-        .arg(format!("{}/api/tags", models::OLLAMA))
+        .arg(format!("{}/api/tags", models::local_host()))
         .output()
     else {
         return Vec::new();

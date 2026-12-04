@@ -404,6 +404,7 @@ fn run_config_terminal(args: &[&str], maximum: bool) -> std::io::Result<()> {
             &client,
             &paths.config_dir,
             &mut crate::server_manager::UpstreamAccountSetup { relay: &relay },
+            true,
         );
     }
     let protected = ["config", "--relay-url", relay.as_str()];

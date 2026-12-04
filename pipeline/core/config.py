@@ -28,6 +28,7 @@ NETWORKS = ("sepolia", "anvil")
 # pllm: the privileged planner (one call per user message). qllm: the quarantined extractor.
 ROLES = ("pllm", "qllm")
 BACKENDS = ("local", "remote")
+REMOTE_TIMEOUT = 90  # seconds, for a remote model call
 ON_FAIL = ("auto", "ask", "off")
 LEVELS = ("easy", "medium", "hard")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -161,8 +162,9 @@ class Settings:
                     continue
                 if ref.backend not in BACKENDS:
                     raise _bad(f"{role}: backend must be local or remote")
-                if (ref.backend == "remote" and ref.endpoint not in self.remote
-                        and self.inference_mode != "zkapi"):
+                # In zkapi mode a remote model goes through the wallet's proxy (D227), and the
+                # wallet leaves the providers' URLs and keys out of the config.
+                if ref.backend == "remote" and ref.endpoint not in self.remote and self.inference_mode != "zkapi":
                     raise _bad(f"{role}: remote endpoint {ref.endpoint!r} is not in remote")
 
     def role(self, name: str) -> RoleModels:
@@ -189,8 +191,8 @@ class Settings:
     def timeout_for(self, ref: ModelRef) -> float:
         if ref.backend == "local":
             return self.local_timeout
-        endpoint = self.remote.get(ref.endpoint)
-        return endpoint.timeout if endpoint else 90.0
+        ep = self.remote.get(ref.endpoint)  # none in zkapi mode
+        return ep.timeout if ep else REMOTE_TIMEOUT
 
     # Only the old CLI banner (pipeline/__main__.py) reads these two; delete them with it.
     def local_enabled(self) -> bool:
@@ -218,7 +220,7 @@ class Settings:
             if not isinstance(key, str):
                 raise _bad(f"remote.{name}.key must be a string")
             remote[name] = Endpoint(_url(ep["base_url"], f"remote.{name}.base_url", loopback_only=False),
-                                    SecretStr(key.strip()), _timeout(ep.get("timeout", 90), f"remote.{name}.timeout"))
+                                    SecretStr(key.strip()), _timeout(ep.get("timeout", REMOTE_TIMEOUT), f"remote.{name}.timeout"))
         payer = cfg.get("default_payer")
         if payer is not None and not isinstance(payer, str):
             raise _bad("default_payer must be a string or null")

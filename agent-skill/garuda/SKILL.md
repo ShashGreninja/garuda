@@ -1,20 +1,18 @@
 ---
 name: garuda
-description: Do a wallet request (pay someone, check a balance, set up a recurring payment) on a test network through the user's EthereumFoundation wallet, using the ef-wallet MCP server. Use when the user types /garuda followed by a request, e.g. "/garuda pay 0.01 eth to rahul".
+description: Check a Garuda wallet balance, pay someone, or set up a recurring payment on a test network through the ef-wallet MCP server. Use when the user selects the garuda skill or asks to use Garuda with a wallet request.
 argument-hint: <your request, e.g. pay 0.01 eth to rahul>
 ---
 
 # garuda: run a request in the user's wallet
 
-The user's request is the text they typed after `/garuda`: $ARGUMENTS
-
-(If your agent does not fill that in, the request is the rest of the user's message after `/garuda`.) If there is no request, ask the user what they want the wallet to do, and stop.
+Use the request after the skill mention, such as `$garuda check my wallet balance` in Codex or `/garuda check my wallet balance` in Claude Code, Antigravity, and a configured Gemini CLI. If the user names Garuda in ordinary prose, use their wallet request as written. Ask what they want the wallet to do if they invoked the skill without a request.
 
 You write a script for the request and hand it to the user's running wallet through the `ef-wallet` MCP server. The wallet checks the script against the user's words, and the user approves every payment in the wallet with their own password. You never see balances, passwords or keys.
 
 ## Steps
 
-0. Make sure you can call the `ef-wallet` tools (see "Finding the tools" below). Do this before anything else; never give up at this step on the first try.
+0. Use the `ef-wallet` MCP tools (see "Finding the tools" below). Keep the request in this chat and run it through MCP. Opening a wallet window is only a step towards handling the request. Ask the user to use that window to allow the agent, review the result or approve a payment.
 1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly. If the user's wallet isn't running, the server opens it in its own terminal window now; tell the user a wallet window may appear and that they answer it there.
 2. Write one script that does the request and nothing else. Use only names, amounts and tokens that are in the user's request; do not add payees, raise amounts, or guess a wallet the user didn't name (leave it to the default).
 3. Call `check_script` with the script. If it reports an error, fix the script and check again. After three failed checks, stop and tell the user what the error says.

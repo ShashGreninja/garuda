@@ -4,6 +4,7 @@
 //! asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
+mod addwallet;
 mod agent;
 mod editor;
 mod effects;
@@ -69,6 +70,7 @@ fn main() -> Result<()> {
     let mut socket = PathBuf::from(engine_proto::DEFAULT_SOCKET);
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
+    let mut add_wallet = None;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -83,13 +85,22 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
+            // Garuda's install (D229): register a keystore without the TUI.
+            "add-wallet" => {
+                let name = args.next().context("add-wallet needs a name")?;
+                let path = args.next().context("add-wallet needs a keystore file")?;
+                add_wallet = Some((name, path));
+            }
             "--agent-socket" => {
                 agent_on = true;
                 agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
             }
             "-h" | "--help" => {
                 println!(
-                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\n\
+                    "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\n\
+                     add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
+                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
                      `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
@@ -106,6 +117,12 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    if let Some((name, path)) = add_wallet {
+        let keystore = read_keystore(&path)?;
+        let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
+        println!("Added wallet {name} ({address}).");
+        return Ok(());
+    }
     let flowtrace = trace::init(mode == helper::Mode::Dev);
     // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md). After drop_group, and never in the
     // `--sandbox-exec` trampoline above, which returns before this.
@@ -4940,7 +4957,13 @@ impl App {
                         Style::new().fg(look::MUTED),
                     ));
                 }
-                (" Approve payment ", l, "Keystore password ".into())
+                // A Ledger signs it (D227): no password here; the device asks.
+                let ask = if card.signer.as_deref() == Some("ledger") {
+                    "Enter, then confirm on your Ledger ".into()
+                } else {
+                    "Keystore password ".into()
+                };
+                (" Approve payment ", l, ask)
             }
             Prompt::Password {
                 reason,
@@ -5395,6 +5418,10 @@ fn modal_keys(m: &Modal) -> &'static str {
     match &m.prompt {
         Prompt::Approve { .. } if m.tag_input.is_some() => {
             "Type to filter or name a new tag · ↑/↓ choose · Enter pick · Esc leave it as it was"
+        }
+        Prompt::Approve { card, .. } if card.signer.as_deref() == Some("ledger") => {
+            "Enter approve, then check and confirm each transaction on your Ledger · Esc decline · \
+             ↑/↓ payment · F4 pick a tag"
         }
         Prompt::Approve { .. } if m.speed_focus => {
             "←/→ or click pick the speed · Tab back to the password · Enter approve and sign · \
@@ -7534,6 +7561,7 @@ mod tests {
             notes: Vec::new(),
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         app.view = panel::View::History;
@@ -7959,6 +7987,7 @@ mod tests {
                 "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
                 "kabir (0x7099…): +20 USDT".into(),
             ],
+            signer: None,
             speed: None,
         };
         let text: Vec<String> = card_lines(&card, &[], None)
@@ -8016,6 +8045,7 @@ mod tests {
             notes: vec![],
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         app.engine(FromEngine::Prompt {
@@ -8232,6 +8262,7 @@ mod tests {
             notes: vec![],
             tokens: Vec::new(),
             simulation: Vec::new(),
+            signer: None,
             speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
@@ -8542,6 +8573,7 @@ code: rpc_failed",
                     notes: vec![],
                     tokens: Vec::new(),
                     simulation: Vec::new(),
+                    signer: None,
                     speed: None,
                 },
                 wrong_tries: 0,
@@ -9712,6 +9744,7 @@ code: rpc_failed",
             files: vec![],
             notes: vec![],
             simulation: Vec::new(),
+            signer: None,
             speed: Some("normal".into()),
             tokens: Vec::new(),
         };

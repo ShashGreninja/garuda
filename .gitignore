@@ -28,6 +28,8 @@ training/web_injection/data/
 security-audit/results
 security-audit/sandbox
 
+# Garuda offline bundles (installer/build-bundle.sh)
+installer/dist/
 # Copies macOS/iCloud makes of a file or folder ("name 2.ext", "dir 2"); never real work.
 * 2.*
 * 2/

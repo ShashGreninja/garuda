@@ -153,6 +153,8 @@ mod tests {
             name: "savings".into(),
             address: Address::repeat_byte(1),
             account: "savings-ks".into(),
+            locked: false,
+            ledger: None,
         };
         let saved = d.payees[0].clone();
         let tx = build(
