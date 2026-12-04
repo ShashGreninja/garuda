@@ -5989,6 +5989,10 @@ fn card_display(
         line.spans.insert(0, label);
         d.lines.push(line);
     }
+    // What the transactions did when the engine simulated them on the node (D223).
+    for (k, s) in c.simulation.iter().enumerate() {
+        d.row(if k == 0 { "Simulated" } else { "" }, s.clone(), None);
+    }
     for file in &c.files {
         d.row("File", file.clone(), None);
     }
@@ -7457,6 +7461,7 @@ mod tests {
             files: Vec::new(),
             notes: Vec::new(),
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         app.view = panel::View::History;
@@ -7877,6 +7882,11 @@ mod tests {
             tags: vec![],
             files: vec![],
             notes: vec![],
+            // regression: D223
+            simulation: vec![
+                "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
+                "kabir (0x7099…): +20 USDT".into(),
+            ],
             speed: None,
         };
         let text: Vec<String> = card_lines(&card, &[], None)
@@ -7889,6 +7899,9 @@ mod tests {
             "20 USDT",
             "Weekly No limit · per payment 80%",
             "Sending  20 USDT",
+            "Simulated",
+            "only this moves:",
+            "kabir (0x7099…): +20 USDT",
         ] {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
@@ -7930,6 +7943,7 @@ mod tests {
             files: vec![],
             notes: vec![],
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         app.engine(FromEngine::Prompt {
@@ -8145,6 +8159,7 @@ mod tests {
             files: vec![],
             notes: vec![],
             tokens: Vec::new(),
+            simulation: Vec::new(),
             speed: None,
         };
         let names = |typed: &str| -> Vec<String> {
@@ -8454,6 +8469,7 @@ code: rpc_failed",
                     files: vec![],
                     notes: vec![],
                     tokens: Vec::new(),
+                    simulation: Vec::new(),
                     speed: None,
                 },
                 wrong_tries: 0,
@@ -9561,6 +9577,7 @@ code: rpc_failed",
             tags: vec![],
             files: vec![],
             notes: vec![],
+            simulation: Vec::new(),
             speed: Some("normal".into()),
             tokens: Vec::new(),
         };

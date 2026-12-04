@@ -19,6 +19,7 @@ This file goes through every path into the wallet. For each it says which of the
 | Grounding | A name, address, wallet or amount the planner wrote must be in the user's own words or the user's saved lists, or the gate refuses it (`E_UNGROUNDED`) | `pipeline/gate/release.py` |
 | Clean planner memory | Text that came from a document, page or paste never goes back into the planner's conversation memory: any memory line that holds it is replaced by a fixed line (pipeline D128) | `pipeline/orchestrator/taint.py` |
 | Engine | A separate OS user. It resolves names from the user's lists, applies the per-payee caps, the wallet's own limits, the unsaved-payee rule and the cool-off in Cedar, and shows an approval card built only from resolved data. Signing needs the keystore password typed on that card; going over a cap needs the policy password. Every Cedar evaluation error is a denial, and the policy is proved never to error | `policy-engine/engine/`, `policy-engine/policy/policy.cedar`; policy engine D74, D204-D208 |
+| Simulation | A payment's exact transactions are run on the network's own node before the card and again just before signing. What they would move is on the card, and anything the request didn't ask for (another recipient, another amount, an approval) is denied by a Cedar rule no password overrides. No simulation company sees the payment | `policy-engine/engine/src/daemon/simulate.rs`; policy engine D223 |
 | Sandbox | The pipeline runs as a Landlock (Linux) or Seatbelt (macOS) sandboxed child with a cleared environment. It can't read the keystores, and it reaches the engine only through the front end | `policy-engine/wallet/src/helper.rs`; policy engine D94, D110, D195, D203 |
 
 ## Path by path
@@ -43,6 +44,8 @@ This file goes through every path into the wallet. For each it says which of the
 - `extension/RED-TEAM.md` covers the browser front end: message allow-listing, prompt binding, and the approval window.
 
 ## What is not covered
+
+- **What the node says.** The simulation is only as honest as the node that runs it, which the wallet already trusts for balances and gas. A light client checking it against the chain's headers would close this (policy engine INADEQUACIES 98). The re-check runs just before signing, not at inclusion (INADEQUACIES 99).
 
 - **A careless yes.** Every path ends at a human approval. A user who approves a value an attacker forged, on the plan question or on the card, pays it, within the caps and the Cedar policy (pipeline INADEQUACIES 41).
 - **A same-user process.** A process running as the same OS user that can read the MCP server's memory can take its key and send plans as that agent. Each plan still needs the user's yes, and since D222 there are at most ten in ten minutes (policy engine INADEQUACIES 80). Running agents under their own OS user would close this.

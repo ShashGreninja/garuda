@@ -1851,12 +1851,32 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     let (ok, code_, msg) = done(c.submit(pay_to(&[carol, dave], &[&much, &much])));
     assert!(!ok && code_ == "preflight_failed", "{code_} {msg}");
 
-    // The node refuses the first transaction (the wallet was emptied while the card was
-    // open): it is not paid, and the second, whose nonce would sit behind the gap, is not
-    // sent. Both stop counting, and the nonce is reused by the next payment.
+    // The wallet is emptied while the card is open: the second simulation, after the
+    // password and before signing, sees it, and nothing is signed or sent (D223).
     let funds = balance(url, &payer.to_string());
     let p = c.submit(pay_to(&[carol, dave], &["0.001", "0.001"]));
     rpc(&["anvil_setBalance", &payer.to_string(), "0x1"]);
+    let (ok, code_, data) = approve(c, &p);
+    assert!(!ok && code_.starts_with("simulation_"), "{code_} {data}");
+    assert!(data.get("txs").is_none(), "nothing signed: {data}");
+    rpc(&[
+        "anvil_setBalance",
+        &payer.to_string(),
+        &format!("0x{funds:x}"),
+    ]);
+
+    // The node refuses the first transaction (the wallet's nonce moved on while the card was
+    // open, which a simulation doesn't check): it is not paid, and the second, whose nonce
+    // would sit behind the gap, is not sent. Both stop counting.
+    let p = c.submit(pay_to(&[carol, dave], &["0.001", "0.001"]));
+    let nonce: u64 = cast(&["nonce", &payer.to_string(), "--rpc-url", url])
+        .parse()
+        .unwrap();
+    rpc(&[
+        "anvil_setNonce",
+        &payer.to_string(),
+        &format!("0x{:x}", nonce + 1),
+    ]);
     let (ok, code_, data) = approve(c, &p);
     assert!(!ok && code_ == "not_sent", "{code_} {data}");
     assert_eq!(data["txs"][0]["status"], "failed");
