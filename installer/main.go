@@ -78,6 +78,17 @@ func main() {
 		fail(err)
 	}
 	if privacy != "" {
+		if *demo {
+			agents, err := runHarnessUI()
+			if err != nil {
+				fail(err)
+			}
+			if len(agents) > 0 {
+				fmt.Println("Demo: Garuda would connect the selected coding agents.")
+				printAgentInstructions(os.Stdout, agents)
+			}
+			return
+		}
 		owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
 			fail(err)
@@ -103,10 +114,19 @@ func main() {
 				fail(err)
 			}
 		}
-		if err := connectAgent(owner, wallet, input, os.Stdout); err != nil {
+		agents, err := runHarnessUI()
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
 		}
-		fmt.Println("Done. Open a new terminal and run: wallet")
+		connected, err := connectAgents(owner, wallet, agents, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
+		}
+		if connected {
+			fmt.Println("Done.")
+		} else {
+			fmt.Println("Done. Open a new terminal and run: wallet")
+		}
 	}
 }
 

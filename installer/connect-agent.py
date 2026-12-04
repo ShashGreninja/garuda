@@ -194,6 +194,7 @@ def main():
     parser.add_argument("agent", choices=TARGETS)
     parser.add_argument("--wallet")
     parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--no-instructions", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("run this command as the wallet owner")
@@ -206,7 +207,7 @@ def main():
         if isinstance(exc, (json.JSONDecodeError, tomllib.TOMLDecodeError, UnicodeError)):
             parser.exit(1, "Agent settings are invalid. Fix the config file and try again.\n")
         parser.exit(1, f"{exc}\n")
-    if not args.remove:
+    if not args.remove and not args.no_instructions:
         print("Restart your agent and use the garuda skill. Use wallet --agent to start the wallet manually.")
         command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), args.agent, "--remove"])
         print(f"To disconnect: {command}")

@@ -108,12 +108,13 @@ type model struct {
 	detected bool
 	minShown bool
 
-	steps    []step
-	stepAt   int
-	stepDone float64 // MB of the current step done
-	doneMB   float64
-	totalMB  float64
-	quitting bool
+	steps         []step
+	stepAt        int
+	stepDone      float64 // MB of the current step done
+	doneMB        float64
+	totalMB       float64
+	quitting      bool
+	continueSetup bool
 }
 
 type detectedMsg System
@@ -239,6 +240,7 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		}
 	case scDone:
 		if k == "enter" {
+			m.continueSetup = true
 			m.quitting = true
 			return m, tea.Quit
 		}
@@ -559,14 +561,12 @@ func (m model) viewDone() string {
 	}
 	b.WriteString(sText.Render("Next:") + "\n")
 	// One Render per line: a multi-line Render pads its first line to the widest one.
-	b.WriteString(sAccent.Render("› ") + sText.Render("After enter, choose the policy password here. Then the engine starts.") + "\n")
-	b.WriteString(sAccent.Render("› ") + sText.Render("Open a new terminal and run ") + sAccent.Render("wallet") +
-		sText.Render(". Its first run sets your") + "\n")
-	b.WriteString(sText.Render("  keystore, the network and the remote model's API key.") + "\n")
+	b.WriteString(sAccent.Render("› ") + sText.Render("Set the policy password and choose a wallet in this terminal.") + "\n")
+	b.WriteString(sAccent.Render("› ") + sText.Render("Continue to any zkAPI setup, then choose whether to connect a coding agent.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
 	b.WriteString(sAccent.Render("› ") + sText.Render("To remove Garuda: ") + sAccent.Render("garuda uninstall") +
 		sText.Render(" (your wallet data is kept).") + "\n")
-	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("enter finish")
+	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("enter next")
 }
 
 func keys(ks ...string) string {
@@ -668,8 +668,7 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 	return m, tick()
 }
 
-// runUI runs the flow; installed is true once a real install has done every step.
-// runUI returns the privacy level installed, or "" when nothing was.
+// runUI returns the chosen privacy level if the user continues to post-install setup.
 func runUI(man Manifest, demo bool) (privacy string, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 	m := newModel(man, demo, owner)
@@ -684,7 +683,7 @@ func runUI(man Manifest, demo bool) (privacy string, err error) {
 	if fm.err != nil {
 		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
 	}
-	if demo || fm.screen != scDone || fm.stepAt != len(fm.steps) {
+	if !fm.continueSetup || fm.stepAt != len(fm.steps) {
 		return "", nil
 	}
 	return fm.plan.Privacy, nil

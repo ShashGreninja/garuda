@@ -44,7 +44,7 @@ To host the same files later, run `build-bundle.sh --base-url https://...`. The 
 
 ## Your own agent (MCP)
 
-Garuda offers to connect Claude Code, Codex, Antigravity or Gemini CLI after wallet setup. Press Enter to skip. If you choose an agent, Garuda installs the `garuda` skill and registers `wallet-mcp` with the name of the wallet you selected. Restart the agent to use the skill. See the [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) to connect another agent, start the wallet manually, or disconnect.
+After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda installs the `garuda` skill and registers `wallet-mcp` with your wallet name in each selected agent's default settings. The installer shows how to verify each connection, start the wallet, and make a first request. On WSL, run the agent in the same distro as the wallet. See the [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) to connect later or disconnect.
 
 
 ## What it reads

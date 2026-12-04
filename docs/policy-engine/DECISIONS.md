@@ -1669,3 +1669,7 @@ The companion bundles Foundry 1.9.0 and starts a persistent Anvil node through s
 ### D242. Configure Filtering and preview Privacy during browser setup (`extension`) (2026-12-04)
 
 Setup puts the model forms and Filtering on the second screen and Privacy on the third, superseding the setup flow in D200. Settings shows Filtering below the forms and keeps password and session flag operations under Wallet security. Filtering labels map to the existing safety levels and thresholds. Privacy previews routing before an explicit Apply, so reading about a mode cannot trigger a routing change or approval.
+
+### D243. Connect multiple coding agents in Garuda (`MVP-garuda-installer-harness`) (2026-12-04)
+
+After the wallet and any zkAPI setup, Garuda opens an optional coding agent panel. No finishes the standard setup. Yes opens a checklist for Claude Code, Codex, Antigravity and Gemini CLI. Garuda configures each selected client as the wallet owner. A conflict in one client gets a retry command while the other clients are configured. The finish instructions show the client-specific MCP check, how to run `wallet --agent`, and a balance request to verify the connection. The demo previews both paths without writing config.

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -179,23 +178,31 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	if err := os.WriteFile(agentSetup, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(agentPython, []byte("#!/bin/sh\nprintf '%s %s %s\\n' \"$(id -u)\" \"$HOME\" \"$*\"\n"), 0o755); err != nil {
+	helper := "#!/bin/sh\nprintf '%s %s %s\\n' \"$(id -u)\" \"$HOME\" \"$*\"\n[ \"$3\" != codex ]\n"
+	if err := os.WriteFile(agentPython, []byte(helper), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var agentOutput bytes.Buffer
-	if err := connectAgent("alice", "savings", bufio.NewReader(strings.NewReader("\n")), &agentOutput); err != nil {
+	if connected, err := connectAgents("alice", "savings", nil, &agentOutput); connected || err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(agentOutput.String(), agentSetup) {
 		t.Fatal("skipping agent setup ran the helper")
 	}
 	agentOutput.Reset()
-	if err := connectAgent("alice", "savings", bufio.NewReader(strings.NewReader("4\n")), &agentOutput); err != nil {
-		t.Fatal(err)
+	if connected, err := connectAgents("alice", "savings", harnesses[:], &agentOutput); !connected || err != nil {
+		t.Fatalf("connected %t: %v", connected, err)
 	}
-	wantAgent := fmt.Sprintf("%d /home/alice -I %s gemini --wallet savings", auid, agentSetup)
-	if !strings.Contains(agentOutput.String(), wantAgent) {
-		t.Errorf("agent setup output:\n%s\nwant %s", agentOutput.String(), wantAgent)
+	for _, agent := range harnesses {
+		want := fmt.Sprintf("%d /home/alice -I %s %s --wallet=savings", auid, agentSetup, agent.id)
+		if !strings.Contains(agentOutput.String(), want) {
+			t.Errorf("agent setup output:\n%s\nwant %s", agentOutput.String(), want)
+		}
+	}
+	output := agentOutput.String()
+	if !strings.Contains(output, "Codex setup failed") || !strings.Contains(output, "Gemini CLI: run gemini mcp list") ||
+		strings.Contains(output, "Codex: run codex mcp list") {
+		t.Errorf("failed agents should get retry instructions and working agents should get next steps:\n%s", output)
 	}
 	for _, f := range []string{ks, ks + "/savings", ks + "/travel"} {
 		st := stat(t, f)

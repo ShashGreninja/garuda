@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 516 | 24 | 2 | — | 100 | 7 | 542 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 55 | — | — | — | 6 | — | 55 |
-| **all** | 1089 | 191 | 2 | — | 205 | 19 | 1282 |
+| **all** | 1092 | 191 | 2 | — | 205 | 19 | 1285 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 55 | — | — | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 2 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 32 | 1 | — | — | 11 | — |
+| [IN-GARUDA](#in-garuda) | 35 | 1 | — | — | 11 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1497,7 +1497,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 
 | Test | Where | Tier | Regression | Needs | Notes |
 |---|---|---|---|---|---|
-| TestContainerInstall | `installer/container_test.go:29` | integration | policy-engine D238 | go |  |
+| TestHarnessWizardNoSkipsSetup | `installer/agent_test.go:10` | unit |  | go |  |
+| TestHarnessWizardSelectsMultiple | `installer/agent_test.go:21` | unit |  | go |  |
+| TestHarnessWizardQuitDiscardsSelection | `installer/agent_test.go:44` | unit |  | go |  |
+| TestContainerInstall | `installer/container_test.go:28` | integration | policy-engine D238 | go |  |
 | TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
 | TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
 | TestParseMemTotal | `installer/detect_test.go:32` | unit |  | go |  |
@@ -1684,7 +1687,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
-| policy-engine D238 | TestContainerInstall (`installer/container_test.go:29`) |
+| policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
 
 ## Live and manual tests
 
