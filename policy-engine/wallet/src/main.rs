@@ -460,6 +460,7 @@ enum Click {
     Pick(usize),
     /// The ⚙ tab in the header: the Preferences card.
     Prefs,
+    DocumentFiltering,
     /// A row of that card.
     Pref(usize),
 }
@@ -755,7 +756,11 @@ const INPUT_ROWS: usize = 6;
 impl App {
     fn new(w: UnixStream, tx: mpsc::Sender<Ev>, payer: Option<String>) -> App {
         let models = setup::ModelState::new();
-        let mut config = models.models.to_config(None, "medium", &json!(payer));
+        let mut config = models.models.to_config(
+            None,
+            prefs::DocumentFiltering::default().level(),
+            &json!(payer),
+        );
         config["inference"] = json!({"mode": "normal", "proxy_socket": null});
         App {
             w,
@@ -1677,6 +1682,7 @@ impl App {
             Some(Click::Chain) if self.ready.is_some() => self.open_menu(Menu::Net),
             Some(Click::Payer) if !self.payers.is_empty() => self.open_menu(Menu::Wallet),
             Some(Click::Prefs) => self.open_prefs(0),
+            Some(Click::DocumentFiltering) => self.open_prefs(prefs::DOCUMENT_FILTERING_ROW),
             Some(
                 Click::Key(_)
                 | Click::AttachChoice(_)
@@ -1976,7 +1982,21 @@ impl App {
             self.nav.go(Screen::Chat);
             return true;
         }
-        match text.to_lowercase().as_str() {
+        let lower = text.to_lowercase();
+        if let Some(args) = lower
+            .strip_prefix("/filter")
+            .filter(|args| args.is_empty() || args.starts_with(char::is_whitespace))
+        {
+            match args.trim() {
+                "" => self.open_prefs(prefs::DOCUMENT_FILTERING_ROW),
+                label => match prefs::DocumentFiltering::from_label(label) {
+                    Some(mode) => self.change_document_filtering(mode),
+                    None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
+                },
+            }
+            return true;
+        }
+        match lower.as_str() {
             "/home" => {
                 self.nav.go(Screen::Home);
                 return true;
@@ -2051,24 +2071,16 @@ impl App {
             self.detach();
             return true;
         }
-        if let Some(level) = (text.strip_prefix("safety ")).or(text.strip_prefix("/safety ")) {
-            let level = level.trim().to_lowercase();
-            if !matches!(level.as_str(), "easy" | "medium" | "hard") {
-                self.say(Who::Error, "safety easy, medium or hard");
-                return true;
+        if let Some(level) = lower
+            .strip_prefix("safety ")
+            .or(lower.strip_prefix("/safety "))
+        {
+            match prefs::DocumentFiltering::from_level(level.trim()) {
+                Some(mode) => self.change_document_filtering(mode),
+                None => self.flash("Use /filter regular, /filter enhanced or /filter maximum."),
             }
-            self.config["safety"] = json!(level);
-            if self.pipe.is_some() {
-                let id = self.id();
-                self.pipe_send(json!({"type": "safety", "id": id, "level": level}));
-            }
-            self.say(
-                Who::Note,
-                format!("document checks: {level}, for files attached from now on"),
-            );
             return true;
         }
-        let lower = text.to_lowercase();
         match lower.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["/quit"] => return false,
             ["/mouse", on @ ("on" | "off")] => {
@@ -3952,12 +3964,14 @@ impl App {
         let (rows, (row, col)) = self.editor.layout(text_width);
         let shown = rows.len().min(INPUT_ROWS);
         let activity = self.activity();
-        let [head, mut body, strip, input, foot] = Layout::vertical([
+        let hint = self.composer_hint();
+        let [head, mut body, strip, input, foot, hint_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
             Constraint::Length(u16::from(activity.is_some())),
             Constraint::Length(shown as u16 + 2),
             Constraint::Length(1),
+            Constraint::Length(u16::from(hint.is_some())),
         ])
         .areas(f.area());
         if let Some(what) = activity {
@@ -4101,6 +4115,9 @@ impl App {
                 chat.height -= WORDMARK_BAND;
             }
             self.draw_chat(f, chat, side);
+        }
+        if let Some(hint) = hint {
+            f.render_widget(Paragraph::new(hint), hint_area);
         }
         self.draw_input(f, input, foot, rows, row, col);
         self.finish_frame(f, frame_time);
@@ -4497,51 +4514,27 @@ impl App {
             ));
         }
 
-        // The footer: what the keys do right now, or a short note.
-        let note = (self.flash.as_ref())
-            .filter(|(at, _)| at.elapsed() < FLASH)
-            .map(|(_, t)| t.as_str());
-        let keys = match (&self.modal, note) {
-            (None, _) if self.attach.is_some() => Line::styled(
-                " Type a path · Tab completes · Enter attach · Esc cancel",
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-            (Some(m), _) => Line::styled(
-                format!(" {}", modal_keys(m)),
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-            (None, Some(t)) => Line::styled(format!(" {t}"), Style::new().fg(Color::Yellow)),
-            (None, None) if slash_prefix(&self.editor.text()).is_some() => {
-                let typed = self.editor.text();
-                let found = pipeline::complete(typed.trim());
-                match found.as_slice() {
-                    [] => Line::styled(
-                        " No such command · /help lists them",
-                        Style::new().fg(Color::Yellow),
-                    ),
-                    [(name, _, what), rest @ ..] => {
-                        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
-                        Line::from(vec![
-                            Span::styled(
-                                format!(" {name}"),
-                                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::raw(format!(" {what}")),
-                            Span::styled(
-                                if more.is_empty() {
-                                    "  · Tab completes".to_string()
-                                } else {
-                                    format!("  · also {} · Tab completes", more.join(" "))
-                                },
-                                Style::new().fg(Color::DarkGray),
-                            ),
-                        ])
-                    }
+        if !foot.is_empty() {
+            let label = format!("Filtering · {}", self.document_filtering().label());
+            let controls = if locked {
+                Line::styled(format!("  {label}"), Style::new().fg(look::MUTED))
+            } else {
+                let mut available =
+                    usize::from(foot.width).saturating_sub(Span::raw(&label).width() + 5);
+                let zkapi = self.privacy() == prefs::Privacy::Maximum;
+                let zkapi_width = "zkAPI".len() + 5;
+                if zkapi && available >= "Keys".len() + 4 + zkapi_width {
+                    available -= zkapi_width;
                 }
-            }
-            (None, None) if !locked => {
-                let mut items = vec![(Click::Help, "Keyboard shortcuts", false)];
-                if self.privacy() == prefs::Privacy::Maximum {
+                let shortcuts = ["Keyboard shortcuts", "Shortcuts", "Keys"]
+                    .into_iter()
+                    .find(|label| label.len() + 4 <= available)
+                    .unwrap_or("?");
+                let mut items = vec![
+                    (Click::DocumentFiltering, label.as_str(), false),
+                    (Click::Help, shortcuts, false),
+                ];
+                if zkapi {
                     items.push((Click::Key(KeyCode::F(7)), "zkAPI", false));
                 }
                 if self.nav.now == Screen::Chat && foot.width >= panel::MIN_WIDTH {
@@ -4552,13 +4545,12 @@ impl App {
                     };
                     items.push((Click::Key(KeyCode::F(2)), label, false));
                 }
-                let (mut lines, targets) = look::buttons(foot.width, items);
+                let (lines, targets) = look::buttons(foot.width, items);
                 self.hits.borrow_mut().buttons(foot, targets);
-                lines.drain(..).next().unwrap_or_default()
-            }
-            (None, None) => Line::default(),
-        };
-        f.render_widget(Paragraph::new(keys), foot);
+                lines.into_iter().next().unwrap_or_default()
+            };
+            f.render_widget(Paragraph::new(controls), foot);
+        }
         if let Some(m) = &self.modal {
             self.draw_modal(f, m);
         } else if let Some(a) = &self.ask {
@@ -4589,6 +4581,50 @@ impl App {
         } else if self.keys_help {
             draw_keys_help(f, self);
         }
+    }
+
+    fn composer_hint(&self) -> Option<Line<'static>> {
+        let bold = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+        if let Some(modal) = &self.modal {
+            return Some(Line::styled(format!(" {}", modal_keys(modal)), bold));
+        }
+        if self.attach.is_some() {
+            return Some(Line::styled(
+                " Type a path · Tab completes · Enter attach · Esc cancel",
+                bold,
+            ));
+        }
+        if let Some((_, note)) = self.flash.as_ref().filter(|(at, _)| at.elapsed() < FLASH) {
+            return Some(Line::styled(
+                format!(" {note}"),
+                Style::new().fg(Color::Yellow),
+            ));
+        }
+        let typed = self.editor.text();
+        let prefix = slash_prefix(&typed)?;
+        let found = pipeline::complete(prefix);
+        let [(name, _, what), rest @ ..] = found.as_slice() else {
+            return Some(Line::styled(
+                " No such command · /help lists them",
+                Style::new().fg(Color::Yellow),
+            ));
+        };
+        let more: Vec<&str> = rest.iter().map(|(n, _, _)| *n).collect();
+        Some(Line::from(vec![
+            Span::styled(
+                format!(" {name}"),
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(" {what}")),
+            Span::styled(
+                if more.is_empty() {
+                    "  · Tab completes".to_string()
+                } else {
+                    format!("  · also {} · Tab completes", more.join(" "))
+                },
+                Style::new().fg(Color::DarkGray),
+            ),
+        ]))
     }
 
     fn finish_frame(&self, f: &mut Frame, frame_time: Instant) {

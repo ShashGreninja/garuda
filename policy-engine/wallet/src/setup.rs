@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::models::Models;
+use crate::prefs::{DOCUMENT_FILTERING_FILE, DocumentFiltering};
 use crate::{App, Who};
 
 pub struct ModelState {
@@ -66,7 +67,7 @@ impl App {
     }
 
     pub(crate) fn pipeline_config(&self) -> Value {
-        let safety = self.config["safety"].as_str().unwrap_or("medium");
+        let safety = self.document_filtering().level();
         let payer = if self.assistant_reads {
             json!(self.payer)
         } else {
@@ -122,6 +123,24 @@ impl App {
                 false
             }
         };
+        match crate::zkapi::read_private_json(&d, DOCUMENT_FILTERING_FILE) {
+            Ok(None) => {}
+            Ok(Some(value))
+                if value
+                    .as_str()
+                    .and_then(DocumentFiltering::from_level)
+                    .is_some() =>
+            {
+                self.config["safety"] = value;
+            }
+            _ => {
+                self.config["safety"] = json!(DocumentFiltering::default().level());
+                self.say(
+                    Who::Error,
+                    "Could not load document filtering. Enhanced is active.",
+                );
+            }
+        }
         self.models.dir = Some(d.clone());
         self.models.saved = false;
         match Models::load(&d) {

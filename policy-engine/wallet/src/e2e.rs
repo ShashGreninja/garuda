@@ -699,6 +699,25 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
     let model = FakeModel::start();
     let mut w = start_wallet(&chain, Some(&model));
 
+    // Applying the setting below Ask reaches the real, already-running pipeline.
+    w.click_button("Filtering · Enhanced");
+    w.app.key(KeyEvent::from(KeyCode::Right)).unwrap();
+    w.app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    assert_eq!(w.app.config["safety"], "hard");
+    let id = format!("w{}", w.app.n);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let ev =
+            w.rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("the pipeline did not acknowledge document filtering");
+        let applied = matches!(&ev, Ev::Pipe(_, Ok(FromPipe::Ok { re })) if *re == id);
+        w.app.handle(ev);
+        if applied {
+            break;
+        }
+    }
+    w.app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+
     // 1. "send 0.01 eth to alice": the Planner's plan becomes one card; the user approves it
     //    with the keystore password and the payment is mined.
     let alice = wei(&chain.url, ALICE);

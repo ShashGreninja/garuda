@@ -31,7 +31,7 @@ from ..engine.client import EngineClient
 from ..gate.release import Released
 from ..interpreter.job import run_subprocess
 from ..pllm.planner import Planner, PlannerContext
-from ..readers.document.decide import LEVELS
+from ..readers.document.decide import FILTERING_LABELS, LEVELS
 from ..readers.document.prepare import prepare_subprocess, run_reader
 from ..readers.paste.terminal import Segment
 from ..ui import UI
@@ -201,7 +201,7 @@ class Session:
         if band == "block":
             raise PipelineError("E_DOCUMENT_BLOCKED", name=name,
                                 detail=f"its risk score {prepared['signals']['S']:.2f} is at the block level "
-                                       f"for safety level {self.level}")
+                                       f"in {FILTERING_LABELS[self.level]} mode")
         if band == "ask" and not self.ui.confirm(ASK.format(what=what), []):
             raise PipelineError("E_CANCELLED")
         self.documents[handle] = prepared
