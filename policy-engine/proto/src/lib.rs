@@ -219,6 +219,9 @@ pub enum Query {
     Tx { hash: String },
     /// Every tag, with how many payments carry it.
     Tags,
+    /// The Cedar policy and schema the engine enforces, as compiled in, and their SHA-256
+    /// (D204): `{"sha256", "policy", "schema"}`. Nothing in it is the user's.
+    Policy,
     /// Payments whose outcome isn't known yet.
     Pending,
     /// Recurring payments (mandates) on this chain, with their state on chain: cycles paid,
@@ -298,6 +301,9 @@ pub struct TagEdit {
     pub link: bool,
 }
 
+// One message is built, written and dropped at a time, so the prompt variant's size (it holds a
+// card) costs nothing; boxing it would change every match on a prompt (D201).
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FromEngine {
@@ -335,6 +341,11 @@ pub enum FromEngine {
         id: String,
         re: String,
         prompt: Prompt,
+        /// Set when the request came from an external agent, not typed in the client (D201):
+        /// who asked, e.g. "your agent claude-code (key 1a2b3c4d)". The client shows it on the
+        /// prompt; it is written by the engine from the request's meta, never by the pipeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<String>,
     },
     /// The end of the request `re`. `code` is `ok` or a stable error code.
     Done {

@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,6 +43,28 @@ func started(t *testing.T, s System) model {
 	return next.(model)
 }
 
+// regression: PR #124
+func TestOlderManifestCanInstallInRegularMode(t *testing.T) {
+	m := started(t, mac(24, false, false))
+	m.manifest.Components = slices.DeleteFunc(m.manifest.Components, func(c Component) bool {
+		return c.Dest == torDir
+	})
+	privacy := press(m, "enter")
+	regular := press(privacy, "left", "enter")
+	if regular.err != nil || regular.screen != scInstall {
+		t.Fatalf("Regular did not reach install: %v", regular.err)
+	}
+	for _, step := range regular.steps {
+		if step.label == "Set up Tor's account and launch daemon" {
+			t.Fatal("Regular still tries to set up Tor")
+		}
+	}
+	enhanced := press(privacy, "enter")
+	if enhanced.err == nil || enhanced.screen == scInstall || len(enhanced.steps) != 0 {
+		t.Fatal("Enhanced should refuse a missing Tor bundle before any install step")
+	}
+}
+
 func TestFlowToDone(t *testing.T) {
 	m := started(t, mac(24, false, false))
 	if m.screen != scMap {
@@ -62,7 +85,7 @@ func TestFlowToDone(t *testing.T) {
 	if m.plan.QLLM != "local" {
 		t.Fatal("r must restore the recommendation")
 	}
-	m = press(m, "down", "down", "down", "right") // LibreOffice: install -> skip
+	m = press(m, "down", "down", "right") // LibreOffice: install -> skip
 	if m.plan.Office != "skip" {
 		t.Fatalf("office = %s", m.plan.Office)
 	}

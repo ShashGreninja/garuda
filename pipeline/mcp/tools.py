@@ -107,7 +107,7 @@ class Harness:
     key: str = field(default_factory=inbox.new_key, repr=False)
     name_fixed: bool = False                     # PIPELINE_AGENT_NAME set: initialize doesn't rename
     wait: float = WAIT                           # how long a tool call waits before `pending`
-    # Opens the wallet in its own terminal window when none is listening (launch.py, D118).
+    # Opens the wallet in its own terminal window when none is listening (launch.py, D128).
     ensure_wallet: Callable[[], object] | None = None
     _jobs: dict[str, _Job] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)

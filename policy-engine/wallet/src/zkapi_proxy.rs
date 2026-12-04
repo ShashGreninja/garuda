@@ -773,12 +773,12 @@ for role in ("pllm", "qllm"):
     result = gateway.invoke_json(role, "test", [HumanMessage("return n")], schema)
     assert result.data == {"n": 7} and result.backend == "zkapi", result
 "#;
+        // CI and local setup prepare the project environment with uv sync.
         let output = Command::new("uv")
-            .args(["run", "--offline", "--project"])
+            .args(["run", "--offline", "--no-sync", "--project"])
             .arg(&repo)
             .args(["python", "-c", script])
             .current_dir(&repo)
-            .env("UV_CACHE_DIR", "/tmp/uv-cache-zkapi")
             .env("ZKAPI_TEST_SOCKET", &path)
             .output()
             .expect("run the Python pipeline gateway against the Rust UDS listener");

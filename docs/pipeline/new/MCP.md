@@ -30,7 +30,7 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
-## Opening the wallet window (`launch.py`, D118)
+## Opening the wallet window (`launch.py`, D128)
 
 When no wallet answers on the agent socket, the server opens one in its own terminal window, so the user never has to start `wallet --agent` first. `wallet_context` starts this in the background (the window opens while the agent writes the script); `submit_script` waits for it on the plan's thread before handing the plan over.
 
@@ -114,7 +114,7 @@ claude mcp add ef-wallet -- docker exec -i -u wallet ef-wallet /repo/policy-engi
 
 Then ask the agent, for example, "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request asks in the wallet whether to allow this agent (its name, the connecting process and its key's fingerprint; `y` allows it until the wallet closes). The wallet then shows `[from your agent <name> · <fingerprint>] …`, asks its usual check if a value isn't in your words, and the engine's approval card asks for the keystore password. The agent hears `sent`, `denied`, `cancelled`, `busy` or `error`. `/agent` in the wallet lists, revokes or pauses agents.
 
-**The demo's trust boundary is the container, not the wallet.** The agent's MCP server is started with `docker exec -u wallet`, so the agent's host side can run anything in the container as the user that also runs the engine and holds the demo keystore. That is fine for a demo with synthetic keys and test ETH on anvil, and it is not how a real install runs: there the engine is its own OS user (policy engine D72) and the MCP server runs as the user, outside the engine's reach. The image includes PyTorch (`--extra cpu`) so typed messages with documents, pages or pastes get their injection check.
+**The demo's trust boundary is the container, not the wallet.** The agent's MCP server is started with `docker exec -u wallet`, so the agent's host side can run anything in the container as the user that also runs the engine and holds the demo keystore. That is fine for a demo with synthetic keys and test ETH on anvil, and it is not how a real install runs: there the engine is its own OS user (policy engine D72) and the MCP server runs as the user, outside the engine's reach. The image includes onnxruntime and the classifiers' code so typed messages with documents, pages or pastes get their injection check (no PyTorch, D120).
 
 On Linux without Docker: `PIPELINE_AGENT_SOCKET=... policy-engine/scripts/demo.sh`, and the MCP command `uv run --directory <repo> python -I -m pipeline.mcp` with the same `PIPELINE_AGENT_SOCKET`.
 

@@ -40,11 +40,11 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 
 | Problem | What happened | Possible fix |
 |---|---|---|
-| "Tor · chain traffic" on without Tor | Every payment failed at preflight: `Tor isn't reachable at 127.0.0.1:9050` | Addressed in Garuda (policy-engine D209, as Linux D203): Regular, Enhanced (Tor) and Maximum levels; Garuda ships Tor and runs it as `_garudator`, and writes `torOff` for Regular. Compiles and passes `go test`; the bundle's layout was checked (16.0.3); not yet tried in a real install, and a release manifest needs the Tor entries |
-| Agent requests need models picked | `submit_script` answered "the wallet's pipeline isn't running: pick models in the wallet's Preferences first", although an agent's script never calls the P-LLM or the Q-LLM | Fixed (policy-engine D211), not yet tried with an agent on a Mac |
-| A preflight failure reaches the agent as `denied` | The engine answered `preflight_failed`; the agent was told `denied` | Fixed (policy-engine D211), not yet tried with an agent on a Mac |
-| Re-adding a wallet after an engine data reset | `writing /var/db/policy-engine/.foundry/keystores/savings: File exists` | Fixed (policy-engine D211), not yet tried with an agent on a Mac |
-| No macOS steps for resetting the engine's data | SETUP.md level 3 has Linux paths only | Fixed (policy-engine D211), not yet tried with an agent on a Mac |
+| "Tor · chain traffic" on without Tor | Every payment failed at preflight: `Tor isn't reachable at 127.0.0.1:9050` | Addressed in Garuda (policy-engine D221): Regular, Enhanced (Tor) and Maximum levels; Garuda ships Tor and runs it as `_garudator`, and writes `torOff` for Regular. Compiles and passes `go test`; the bundle's layout was checked (16.0.3); not yet tried in a real install, and a release manifest needs the Tor entries |
+| Agent requests need models picked | `submit_script` answered "the wallet's pipeline isn't running: pick models in the wallet's Preferences first", although an agent's script never calls the P-LLM or the Q-LLM | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
+| A preflight failure reaches the agent as `denied` | The engine answered `preflight_failed`; the agent was told `denied` | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
+| Re-adding a wallet after an engine data reset | `writing /var/db/policy-engine/.foundry/keystores/savings: File exists` | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
+| No macOS steps for resetting the engine's data | SETUP.md level 3 has Linux paths only | Fixed (policy-engine D223), not yet tried with an agent on a Mac |
 
 ## 5. Agent setup is manual
 

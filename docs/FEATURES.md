@@ -10,6 +10,16 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | **Branch** | Built on a branch, not merged yet |
 | **Planned** | Agreed, not built |
 
+## Terminal wallet
+
+| Feature | Status | Where | Notes |
+|---|---|---|---|
+| Garuda Home and Chat | Live | `wallet/src/{main,home,look}.rs` | Charcoal surfaces, a shared installer wordmark that transitions into Chat, and a full-height transaction card beside the conversation (D210) |
+| Preferences and privacy levels | Live | F6, `/prefs` | Guided Local and Remote setup, a payment card, and Regular, Enhanced or Maximum privacy (D210) |
+| Assistant reads | Live | Preferences, `/allow reads`, `/deny reads` | On by default. Off blocks assistant reads while the wallet can still show history and Home stats (D210) |
+| Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D210) |
+| Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D211) |
+
 ## Payments
 
 | Feature | Status | Where | Notes |
@@ -52,7 +62,11 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `directory` `payee_rename` | |
-| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
+| Wallet-wide limits | Live | `directory` `wallet_set_cap`; typed `set wallet <name> weekly limit …`; `daemon/pay.rs` `add_wallet_week` | Per payment and weekly, in ETH, USDC and USDT together, over everything the wallet sends to anyone, one-off addresses included; a request's earlier payments and live mandates count; raising or removing needs the policy password (D205) |
+| Rule for unsaved payees | Live | `preferences` `unsaved_payees`; typed `unsaved payees allow\|password\|block`; Preferences card; extension Settings | `allow` (default), `password`, or `block` (saved payees only, no override); towards allow needs the policy password (D206) |
+| Cool-off for new payees | Live | `preferences` `payee_cooloff_hours`; typed `payee cooloff <hours>`; Preferences card; extension Settings | Off by default; paying a payee saved more recently needs the policy password (D207) |
+| Policy decisions recorded and explained | Live | `policy_decisions` (schema v12), `query tx`, `query policy`, `/policy`, the card's "Checked by policy" line | Named Cedar rules (`@id`); the password prompt lists which rules a payment hit (D204) |
+| Proofs about the policy | Live (CI) | `policy-engine/verify`, CI job `policy-proofs` | Cedar's symbolic compiler and cvc5: no rule errors; nothing over a cap or limit without the password; `block` is final; never looser than before (D208) |
 
 ## Tags
 
@@ -83,7 +97,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
 
-Browser Settings shows the saved batching mode, recurring method, Chain Tor and Model Tor. The engine owns the first three preferences. The native host saves Model Tor for remote model calls.
+**Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
@@ -107,8 +121,8 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Chrome side panel and approval window | Live | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs`, `bridge/src/camel.rs`; [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md) | A second front end. Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the same `pipeline.serve` child as the wallet, in the same Landlock sandbox (`wallet/src/helper.rs`; Extension D162), with its own Planner and Extractor settings (`wallet-extension/models.json`). Menu buttons send fixed-template `submit` intents; a raw `admin` from the page is refused. Several saved chats with pinning, rename, search and date groups (Extension D152); a step-by-step working indicator from the real stages of a request; light and dark themes. Attach-a-document button (up to 8 files, 600 KB): the pipeline checks and reads the files, and the request the reply maps them to carries them (Extension D151, D162). Record choices use the approval window. The panel tracks pasted text and supports document safety settings, local model fallback, transaction inspection and history export. |
-| Extension zkAPI and direct controls | Branch | zkAPI and Settings tabs; `bridge/src/zk.rs` | zkAPI uses a separate inference route and quote-based policy-password approval. For first funding, keep the authorized setup terminal open so its management API remains available (D170). The panel also exposes partial recurring deposit withdrawal and session-flag clearing (D171–D172). Connected inference and reserved withdrawal recovery passed on Anvil. |
-| Private unpacked Chrome build | Branch | [User guide](policy-engine/EXTENSION-RELEASE.md), `scripts/package-extension.sh --unpacked` (D196) | Chrome loads the extension folder using its manifest key. The companion registers the matching ID on Ubuntu and Windows with Ubuntu WSL. Document and web reading require the pinned classifier. |
+| Extension zkAPI and direct controls | Live | Privacy and Settings tabs; `bridge/src/zk.rs` | zkAPI uses a separate inference route and quote-based policy-password approval. For first funding, keep the authorized setup terminal open so its management API remains available (D170). The panel also exposes partial recurring deposit withdrawal and session-flag clearing (D171–D172). Connected inference and reserved withdrawal recovery passed on Anvil. |
+| Private unpacked Chrome build | Live | [User guide](policy-engine/EXTENSION-RELEASE.md), `scripts/package-extension.sh --unpacked` (D196) | Chrome loads the extension folder using its manifest key. The companion registers the matching ID on Ubuntu and Windows with Ubuntu WSL. Document and web reading require the pinned classifier. |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
 | Pipeline-reads gate | Live | `settings` `allow_reads` / `deny_reads`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
@@ -118,8 +132,8 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Wallet, engine and `wallet-host` on macOS | Branch | `MVP-Garuda-Installer-MAC` (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
-| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
+| Wallet, engine and `wallet-host` on macOS | Live | PR #115 (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
+| Garuda for macOS (detection, installation map, install, system setup) | Live | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
 
 ## Observability
 
@@ -139,7 +153,7 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D81) | Sandboxed by Landlock (D110); no CLI of its own |
 | Local or remote P-LLM (Planner) and Q-LLM (Extractor) | Live | Preferences card, `models.json` and `<provider>.key`; pipeline D58, D136 | groq, openai, openrouter, ollama or a custom OpenAI-compatible URL; no fallback from the wallet; badge on the status line |
 | Getting started list on Home and guided onboarding | Live | `wallet/src/home.rs`, `onboard.rs` (D112, D136) | Models first; fixed questions, natural-language answers; indexers not yet (pipeline I45) |
-| Document safety levels (easy / medium / hard) and injection checks on attached documents | Live | `pipeline/readers/`, `pipeline/injection/doc_model.py`, pipeline D36-D40, D117; the wallet's `attach` and `safety` | Needs the document model (`uv run python -m pipeline.injection.download`, with a Hugging Face token: the repository is private, D108) and Tesseract installed. A payment-change notice is treated as an injection (D117). Clean documents interrupted on medium 6.0% (v3.3: 8.3%); attacked documents caught 91.1% (v3.3: 99.6%; pipeline INADEQUACIES 50) |
+| Document filtering (Regular / Enhanced / Maximum) | Live | `pipeline/readers/`, `pipeline/injection/doc_model.py`, pipeline D36-D40, D117. The TUI has `/filter` and a Preferences selector (D220). The extension has a Settings selector. | Needs the document model (`uv run python -m pipeline.injection.download` with a Hugging Face token for the private repository, D108) and Tesseract. A payment-change notice is treated as an injection (D117). Enhanced interrupts 6.0% of clean documents (v3.3: 8.3%) and catches 91.1% of attacked documents (v3.3: 99.6%, pipeline INADEQUACIES 50). |
 | Document provenance in meta (405, 601, 604, 605) | Live (stored) / Planned (card) | `pipeline/gate/release.py`; pipeline D40, policy-engine D108 | The pipeline sends them and the engine stores them; showing them on the card is I41 ([handoff](HANDOFF-DOCUMENT-PROVENANCE.md)) |
 | Web pages named in a message | Live | `pipeline/readers/web/` (`$webN`, WEB.md); pipeline D47, D48, D106, D107 | HTTPS only; checked like a document (hidden text, injection scan) before any model reads it, with the web model, not the document classifier (clean pages interrupted on medium 1.4%, was 30.4%). Needs Playwright's Chromium and the web model (`uv run python -m pipeline.injection.web_download`, with a Hugging Face token: the repository is private, D108) |
 | Pasted text kept apart from typed text | Live | bracketed paste in the wallet → `paste` segment; `pipeline/readers/paste/` (PASTE.md) | Pasted text is data, never the user's instruction, and is checked like a document, with the web model (pipeline D106) |

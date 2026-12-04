@@ -38,7 +38,7 @@ const (
 	hostName     = "com.ef.wallet"
 	network      = "sepolia"
 
-	// Tor (D209): the Tor Project's expert bundle, unpacked into torDir by the tor component, run
+	// Tor (D221): the Tor Project's expert bundle, unpacked into torDir by the tor component, run
 	// by Garuda's own LaunchDaemon as a hidden account, as the distribution's tor.service is on
 	// Linux (D203).
 	torUser  = "_garudator"
@@ -65,15 +65,21 @@ type setupStep struct {
 
 // setupSteps run after the components, in this order. The policy password and starting the
 // daemon come after the UI, in finish, because the password is typed in the terminal.
-var setupSteps = []setupStep{
-	{"Create the _policyengine account and the pe-clients group (dscl)", (*Installer).users},
-	{"Install the policy engine, cast and its launch daemon", (*Installer).engine},
-	{"Set up Tor's account and launch daemon", (*Installer).tor},
-	{"Install wallet and wallet-host setgid pe-clients", (*Installer).wallet},
-	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
-	{"Register the extension's native host", (*Installer).nativeHost},
-	{"Save the privacy mode", (*Installer).privacy},
-	{"Save the model settings", (*Installer).models},
+func setupSteps(privacy string) []setupStep {
+	steps := []setupStep{
+		{"Create the _policyengine account and the pe-clients group (dscl)", (*Installer).users},
+		{"Install the policy engine, cast and its launch daemon", (*Installer).engine},
+	}
+	if privacy != "regular" {
+		steps = append(steps, setupStep{"Set up Tor's account and launch daemon", (*Installer).tor})
+	}
+	return append(steps,
+		setupStep{"Install wallet and wallet-host setgid pe-clients", (*Installer).wallet},
+		setupStep{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
+		setupStep{"Register the extension's native host", (*Installer).nativeHost},
+		setupStep{"Save the privacy mode", (*Installer).privacy},
+		setupStep{"Save the model settings", (*Installer).models},
+	)
 }
 
 func (in *Installer) users() error {
@@ -560,7 +566,7 @@ func modelSettings(p Plan) []byte {
 
 // finish runs after the UI, in the terminal: the policy password (only the engine sets it, never
 // over its socket: BUG-12), the level's Tor setting, then Tor and the engine's launch daemon
-// (D203 on Linux, D209 here).
+// (D221).
 func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 	store, _ := os.ReadFile(storePath)
 	if !strings.Contains(string(store), `"passwordHash"`) {
@@ -585,20 +591,21 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 			// second one couldn't bind it and launchd would restart it forever.
 			fmt.Fprintln(stdout, "A Tor is already listening on "+torAddr+": the wallet uses it, and Garuda's Tor stays off.")
 		} else {
-			if err := run("launchctl", "bootstrap", "system", torPlist); err != nil {
-				return err
-			}
-			if err := run("launchctl", "enable", "system/"+torLabel); err != nil {
+			if err := startLaunchDaemon(torLabel, torPlist, run); err != nil {
 				return err
 			}
 		}
 	} else {
 		_ = run("launchctl", "disable", "system/"+torLabel) // Regular: nothing uses it
 	}
-	if err := run("launchctl", "bootstrap", "system", plistPath); err != nil {
+	return startLaunchDaemon(daemonLabel, plistPath, run)
+}
+
+func startLaunchDaemon(label, plist string, launch func(string, ...string) error) error {
+	if err := launch("launchctl", "enable", "system/"+label); err != nil {
 		return err
 	}
-	return run("launchctl", "enable", "system/"+daemonLabel)
+	return launch("launchctl", "bootstrap", "system", plist)
 }
 
 // torListening: something accepts connections on addr.

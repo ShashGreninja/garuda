@@ -102,7 +102,7 @@ func (in *Installer) fetch(c Component) (string, error) {
 		return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
 	}
 	// The manifest's name, not the final URL's: GitHub redirects a release file to storage
-	// whose last path part is a random ID, which would lose ".tar.gz" or ".dmg" (D197, D211).
+	// whose last path part is a random ID, which would lose ".tar.gz" or ".dmg" (D197, D223).
 	u, err := url.Parse(c.URL)
 	if err != nil {
 		return "", err

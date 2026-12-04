@@ -42,6 +42,7 @@ pub fn build(
     now: u64,
 ) -> ResolvedTx {
     let (tx_cap, weekly_cap) = saved.map_or((None, None), |p| p.caps(asset));
+    let (wallet_tx, wallet_weekly) = data.wallet_caps_of(payer.address).caps(asset);
     ResolvedTx {
         payer_name: payer.name.clone(),
         payer_address: payer.address,
@@ -58,6 +59,21 @@ pub fn build(
             .week_total_of(payee_address, chain_id, asset, now)
             .saturating_add(amount_wei),
         cap_breaches: vec![],
+        policy: crate::types::PolicyInputs {
+            wallet_tx_cap_wei: wallet_tx,
+            wallet_weekly_cap_wei: wallet_weekly,
+            // This wallet's week so far and this payment; `pay::run` adds the request's earlier
+            // payments and what the wallet's mandates can still collect (D205).
+            wallet_week_total_wei: data
+                .wallet_week_total(payer.address, chain_id, asset, now)
+                .saturating_add(amount_wei),
+            unsaved_rule: data.unsaved_rule(),
+            payee_added_at: saved
+                .and_then(|p| data.payee_added.get(&crate::store::key(p.address)).copied()),
+            cooloff_secs: data.payee_cooloff_secs.unwrap_or(0),
+            now,
+        },
+        overrides: vec![],
     }
 }
 
@@ -120,6 +136,7 @@ mod tests {
         let mut d = data();
         let a = Address::repeat_byte(0xa);
         d.ledger.push(LedgerEntry {
+            payer: None,
             id: 1,
             chain_id: 7,
             payee: a,

@@ -418,6 +418,14 @@ pub fn create(
         )
     })?;
     let file = mandate::from_recurring(&req).map_err(|e| stop("bad_request", format!("{e:#}")))?;
+    super::agent_password(
+        c,
+        re,
+        &mut store,
+        "set up recurring payments",
+        Vec::new(),
+        None,
+    )?;
     let today = mandate::today();
     if let Some(m) = file.mandates.iter().find(|m| m.start < today) {
         return Err(stop(
@@ -463,7 +471,14 @@ pub fn create(
             .week_total_wei
             .saturating_add(history.reserved(net.chain_id, tx.payee_address, now)?)
             .saturating_add(tx.amount_wei.saturating_mul(worst - U256::from(1)));
+        // The wallet's week counts this mandate's worst week too (D205).
+        tx.policy.wallet_week_total_wei = tx
+            .policy
+            .wallet_week_total_wei
+            .saturating_add(tx.amount_wei.saturating_mul(worst - U256::from(1)));
     }
+    let mandates = history.reserved_by_payer(net.chain_id, payer.address, now)?;
+    pay::add_wallet_week(&mut txs, mandates);
     // No summary: a schedule's fee and balance are read after this (D117).
     pay::override_caps(c, re, &mut store, &mut txs, None)?;
 
@@ -510,7 +525,7 @@ pub fn create(
             tx_cap_eth: t.tx_cap_wei.map(fmt_eth),
             weekly_cap_eth: t.weekly_cap_wei.map(fmt_eth),
             week_total_eth: fmt_eth(t.week_total_wei),
-            over_cap: !t.cap_breaches.is_empty(),
+            over_cap: t.overridden(),
             // Recurring cycles aren't tagged yet (D91): the request's tags must be null.
             tag: String::new(),
             tag_source: "none".into(),
@@ -522,7 +537,7 @@ pub fn create(
     let record = json!({
         "approver": c.peer,
         "request": sha256,
-        "overridden": txs.iter().map(|t| !t.cap_breaches.is_empty()).collect::<Vec<_>>(),
+        "overridden": txs.iter().map(|t| t.overridden()).collect::<Vec<_>>(),
     });
     if req.method == RecurringMethod::BatchPayer {
         return autopay::create(
@@ -657,6 +672,7 @@ pub fn create(
                 .into(),
         );
     }
+    notes.push(crate::policy::card_line());
     let mut card = card(net, &payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(lifetime);
     card.payments = payments;
@@ -909,6 +925,14 @@ pub fn change(
     op: Op,
     refs: &[String],
 ) -> Outcome {
+    super::agent_password(
+        c,
+        re,
+        store,
+        "change recurring payments",
+        refs.to_vec(),
+        None,
+    )?;
     let net = &ctx.net;
     let payer = store.data.payer(payer_name).cloned().ok_or_else(|| {
         stop(
@@ -1409,7 +1433,7 @@ fn apply(
         let payee: Address = m.payee_address.parse()?;
         let added = store.add_cycle(
             net.chain_id,
-            payee,
+            (payer_hex.parse().ok(), payee),
             amount,
             due_day as u64 * SECS_PER_DAY,
             &l.tx_hash,

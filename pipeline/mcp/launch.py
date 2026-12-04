@@ -1,5 +1,5 @@
 """Opens the user's wallet in its own terminal window when an agent needs it and none is listening
-(pipeline D118).
+(pipeline D128).
 
 The wallet is never this process's child: the OS opens a terminal (Terminal.app on macOS, the
 desktop's terminal on Linux) and the terminal runs one fixed script, `<wallet> --agent

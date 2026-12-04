@@ -339,8 +339,60 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
     Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
 }
 
+/// The first Landlock ABI with network rules (Linux 6.7): setgid mode needs it, since without it
+/// the pipeline could connect anywhere (D203).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const MIN_REQUIRED_ABI: i64 = 4;
+
+/// How much of the ruleset the kernel enforced (Landlock's `RulesetStatus`, without the crate,
+/// so this decision is built and tested on every platform).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enforced {
+    Fully,
+    Partially,
+    Not,
+}
+
+/// Whether the sandbox is good enough to run the pipeline (D203): `Ok(None)` to go on, `Ok(Some)`
+/// to go on with a warning, `Err` to refuse. `require` (setgid mode) refuses a kernel without
+/// network rules or without Landlock; dev mode warns about both.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn sandbox_verdict(abi: i64, enforced: Enforced, require: bool) -> Result<Option<String>> {
+    if enforced == Enforced::Not {
+        if require {
+            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
+        }
+        return Ok(Some(
+            "warning: no Landlock on this kernel; the pipeline runs without its sandbox".into(),
+        ));
+    }
+    if abi < MIN_REQUIRED_ABI {
+        if require {
+            bail!(
+                "Landlock ABI {abi} has no network rules (ABI {MIN_REQUIRED_ABI}, Linux 6.7, is the first); \
+                 setgid mode refuses to run with a partial sandbox"
+            );
+        }
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} has no network rules; the pipeline may connect to any port"
+        )));
+    }
+    if enforced == Enforced::Partially && !require {
+        return Ok(Some(format!(
+            "warning: Landlock ABI {abi} enforces only part of the sandbox's rules"
+        )));
+    }
+    Ok(None)
+}
+
 #[cfg(target_os = "linux")]
 fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
+    let kernel = landlock_abi();
+    // Refused before anything is restricted, so the error reaches the pipeline log as is.
+    if require && kernel < MIN_REQUIRED_ABI {
+        sandbox_verdict(kernel, Enforced::Partially, true)?;
+    }
     let abi = ABI::V9;
     let status = Ruleset::default()
         .handle_access(AccessFs::from_all(abi))?
@@ -355,11 +407,13 @@ fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Res
                 .map(|p| Ok::<_, landlock::RulesetError>(NetPort::new(*p, AccessNet::ConnectTcp))),
         )?
         .restrict_self()?;
-    if status.ruleset == RulesetStatus::NotEnforced {
-        if require {
-            bail!("Landlock is not enforced on this kernel; setgid mode refuses to run without it");
-        }
-        eprintln!("warning: no Landlock on this kernel; the pipeline runs without its sandbox");
+    let enforced = match status.ruleset {
+        RulesetStatus::FullyEnforced => Enforced::Fully,
+        RulesetStatus::PartiallyEnforced => Enforced::Partially,
+        RulesetStatus::NotEnforced => Enforced::Not,
+    };
+    if let Some(warning) = sandbox_verdict(kernel, enforced, require)? {
+        eprintln!("{warning}");
     }
     Ok(())
 }
@@ -1065,6 +1119,41 @@ impl Drop for Ollama {
 
 #[cfg(test)]
 mod tests {
+
+    // regression: D203 DR-SBX-2
+    #[test]
+    fn setgid_mode_refuses_a_landlock_without_network_rules() {
+        use super::{Enforced, sandbox_verdict};
+        // setgid: ABI 1-3 enforce files but not connections, so they are refused.
+        for abi in 1..4 {
+            let e = sandbox_verdict(abi, Enforced::Partially, true).unwrap_err();
+            assert!(e.to_string().contains("no network rules"), "{e}");
+        }
+        assert!(sandbox_verdict(0, Enforced::Not, true).is_err());
+        // ABI 4 and later run; a partial ruleset there misses only newer rights.
+        assert_eq!(sandbox_verdict(4, Enforced::Partially, true).unwrap(), None);
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, true).unwrap(), None);
+        // Dev mode runs on every kernel, and says what is missing.
+        assert!(
+            sandbox_verdict(3, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("no network rules")
+        );
+        assert!(
+            sandbox_verdict(0, Enforced::Not, false)
+                .unwrap()
+                .unwrap()
+                .contains("no Landlock")
+        );
+        assert!(
+            sandbox_verdict(6, Enforced::Partially, false)
+                .unwrap()
+                .unwrap()
+                .contains("only part")
+        );
+        assert_eq!(sandbox_verdict(9, Enforced::Fully, false).unwrap(), None);
+    }
     use super::*;
 
     // regression: policy-engine D194

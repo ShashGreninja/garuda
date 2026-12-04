@@ -56,13 +56,13 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
-const OLLAMA: &str = "http://127.0.0.1:11434";
+pub const OLLAMA: &str = "http://127.0.0.1:11434";
 
 /// Garuda's Ollama (policy-engine D194): its own binary and models, on its own port, so it
 /// never meets an Ollama the user runs on 11434. The front ends start it while they run.
 #[cfg(not(target_os = "macos"))]
 pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/bin/ollama";
-/// Garuda for macOS installs Ollama.app; its command-line binary is inside the bundle (D210).
+/// Garuda for macOS installs Ollama.app; its command-line binary is inside the bundle (D222).
 #[cfg(target_os = "macos")]
 pub const GARUDA_OLLAMA_BIN: &str = "/opt/garuda/ollama/Ollama.app/Contents/Resources/ollama";
 pub const GARUDA_OLLAMA_MODELS: &str = "/opt/garuda/ollama/models";
@@ -184,24 +184,34 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 /// Written atomically: a `0600` temp file in a `0700` dir, renamed over.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().context("no directory")?;
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
         .with_context(|| format!("creating {}", dir.display()))?;
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .with_context(|| format!("writing {}", tmp.display()))?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let base = path.file_name().context("no file name")?.to_string_lossy();
+    let tmp = dir.join(format!(".{base}.{}.{stamp}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .with_context(|| format!("writing {}", tmp.display()))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 impl Models {
@@ -300,21 +310,6 @@ impl Models {
         }
         c
     }
-
-    /// The status line: each role's provider and model, and whether it goes remote.
-    pub fn badge(&self) -> Vec<(String, bool)> {
-        let show = |n: &str, r: &Role| (format!("{n}: {} {}", r.provider, r.model), r.is_remote());
-        let mut out = vec![show(ROLE_NAMES[0], &self.planner)];
-        if let Some(e) = &self.extractor {
-            out.push(show(ROLE_NAMES[1], e));
-        }
-        if self.tor
-            && (self.planner.is_remote() || self.extractor.as_ref().is_some_and(Role::is_remote))
-        {
-            out.push(("via Tor".into(), false));
-        }
-        out
-    }
 }
 
 /// An MVP04 `models.json` (D111), read leniently: each role's primary model becomes its
@@ -360,7 +355,7 @@ fn from_mvp(v: &Value, dir: &Path) -> Option<Models> {
 }
 
 /// Letters, digits, `_`, `-` and `.`: what API keys are made of.
-fn key_ok(key: &str) -> bool {
+pub fn key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 512
         && (key.chars()).all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))

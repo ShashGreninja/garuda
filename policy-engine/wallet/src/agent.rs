@@ -652,7 +652,7 @@ pub(crate) fn outcome(results: &[Value]) -> &'static str {
     {
         "cancelled"
     } else if codes.iter().all(|c| FAILURES.contains(c)) {
-        "error" // nothing decided against it: the engine or the chain failed (D211)
+        "error" // nothing decided against it: the engine or the chain failed (D223)
     } else {
         "denied"
     }
@@ -661,7 +661,7 @@ pub(crate) fn outcome(results: &[Value]) -> &'static str {
 /// Engine codes for a request that stopped before anything was sent and before anyone said no.
 /// They are `error`, which the MCP server treats as safe to retry; the user's and the policy's
 /// refusals stay `denied`. Codes that can follow a partial send (`not_sent`, `unknown_outcome`,
-/// `disconnected`, `expired`, `engine_error`) stay out (D211).
+/// `disconnected`, `expired`, `engine_error`) stay out (D223).
 const FAILURES: &[&str] = &[
     "preflight_failed",
     "keystore_mismatch",
@@ -974,7 +974,7 @@ mod tests {
         assert_eq!(c[0], json!({"intent": "pay", "code": "overcap"}));
     }
 
-    // regression: policy-engine D211
+    // regression: policy-engine D223
     #[test]
     fn a_failed_preflight_is_an_error_not_a_denial() {
         assert_eq!(

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -225,6 +226,13 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 			m.screen, m.cursor = scMap, 0
 		case "enter":
 			m.plan.Privacy = levels[m.cursor]
+			if m.plan.Privacy != "regular" && !slices.ContainsFunc(m.selected(), func(c Component) bool {
+				return filepath.Clean(c.Dest) == torDir
+			}) {
+				m.err = fmt.Errorf("this manifest has no Tor bundle for %s. Select Regular or use a manifest that includes Tor", m.sys.Arch)
+				m.screen = scDone
+				return m, nil
+			}
 			m.screen = scInstall
 			m.steps = m.installSteps()
 			for _, s := range m.steps {
@@ -284,9 +292,7 @@ func (m model) rows() []mapRow {
 	}
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
-			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }},
-		mapRow{label: "PyTorch build", opts: p.Torches,
-			get: func(p Plan) string { return p.Torch }, set: func(p *Plan, v string) { p.Torch = v }})
+			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
 	office := []string{"present"}
 	if p.Office != "present" {
 		office = []string{"install", "skip"}
@@ -453,7 +459,7 @@ func (m model) viewModel() string {
 	return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("any key back")
 }
 
-// levels are the privacy levels, in the order of their cards (policy-engine D203, D209).
+// levels are the privacy levels, in the order of their cards (policy-engine D221).
 var levels = []string{"regular", "enhanced", "maximum"}
 
 func (m model) viewPrivacy() string {
@@ -593,7 +599,7 @@ func (m model) installSteps() []step {
 		}
 		out = append(out, st)
 	}
-	for _, s := range setupSteps {
+	for _, s := range setupSteps(m.plan.Privacy) {
 		st := step{label: s.label}
 		if in := m.inst; in != nil {
 			st.run = func() error { return s.run(in) }

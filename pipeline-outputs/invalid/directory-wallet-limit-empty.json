@@ -1,0 +1,7 @@
+{
+  "intent": "directory",
+  "requested_at": 1794571200,
+  "changes": [
+    { "change": "wallet_set_cap", "name": "savings" }
+  ]
+}

@@ -13,6 +13,22 @@ import (
 	"testing"
 )
 
+// regression: PR #124
+func TestLaunchDaemonEnablesBeforeBootstrap(t *testing.T) {
+	var calls [][]string
+	err := startLaunchDaemon(torLabel, torPlist, func(command string, args ...string) error {
+		calls = append(calls, append([]string{command}, args...))
+		return nil
+	})
+	want := [][]string{
+		{"launchctl", "enable", "system/" + torLabel},
+		{"launchctl", "bootstrap", "system", torPlist},
+	}
+	if err != nil || !reflect.DeepEqual(calls, want) {
+		t.Fatalf("start Tor ran %v, want %v, err %v", calls, want, err)
+	}
+}
+
 // regression: I60
 func TestEnsureDirMakesMissingParentsReachable(t *testing.T) {
 	base := t.TempDir()

@@ -257,7 +257,7 @@ func TestPutReplacesAFileWithANewOne(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D211 (Linux D197)
+// regression: policy-engine D223 (Linux D197)
 // GitHub sends a release file through a redirect to storage named by a random ID.
 func TestComponentKeepsTheManifestsFileName(t *testing.T) {
 	body := tarGz(t, entry{name: "python/bin/python3.14", body: "macho", mode: 0o755})

@@ -288,6 +288,20 @@ fn configure_fallback(config: &mut Value, model: &str) {
     }
 }
 
+// A managed Ollama used only as fallback can warm up without holding the remote primary.
+// The pipeline reports an unavailable local backend if it actually tries the fallback.
+fn prepare_ollama(
+    config: &Value,
+    wait: bool,
+    start: impl FnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let primary_is_local = ["pllm", "qllm"]
+        .iter()
+        .any(|role| config[role]["primary"]["backend"] == "local");
+    let result = start(wait && primary_is_local);
+    if primary_is_local { result } else { Ok(()) }
+}
+
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
     let ready = s.camel.ready.clone().context("waiting for engine hello")?;
     let dir = model_dir();
@@ -314,7 +328,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         None
     };
     // Starting now, without waiting: it is usually up by the first turn.
-    s.camel.ollama.ensure(&config, false)?;
+    prepare_ollama(&config, false, |wait| s.camel.ollama.ensure(&config, wait))?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -446,9 +460,14 @@ fn queue_turn(
             .send(json!({"type":"attach","id":id,"path":path,"name":name}))?;
         peer.attaching.insert(id, attachment);
     }
-    // Up before the turn, so the first model call finds it (a cold start waits here).
-    let config = s.camel.peer.as_ref().map(|p| p.config.clone()).unwrap_or_default();
-    s.camel.ollama.ensure(&config, true)?;
+    // Only a local primary waits for a cold start before the turn.
+    let config = &s
+        .camel
+        .peer
+        .as_ref()
+        .context("missing pipeline peer")?
+        .config;
+    prepare_ollama(config, true, |wait| s.camel.ollama.ensure(config, wait))?;
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -939,6 +958,29 @@ pub(super) fn engine_done(s: &mut Shared, message: &Value) {
 #[cfg(test)]
 mod model_settings_tests {
     use super::*;
+
+    // regression: PR #124
+    #[test]
+    fn failed_ollama_start_does_not_block_a_remote_primary() {
+        let mut config = json!({
+            "pllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+            "qllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
+        });
+        for wait in [false, true] {
+            prepare_ollama(&config, wait, |wait| {
+                assert!(!wait);
+                bail!("Ollama is unavailable");
+            })
+            .unwrap();
+        }
+        config["qllm"]["primary"]["backend"] = json!("local");
+        let err = prepare_ollama(&config, true, |wait| {
+            assert!(wait);
+            bail!("Ollama is unavailable");
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Ollama is unavailable");
+    }
 
     // regression: policy engine D182
     #[test]

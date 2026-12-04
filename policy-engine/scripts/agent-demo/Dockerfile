@@ -25,13 +25,13 @@ ENV CARGO_HOME=/home/wallet/.cargo \
     UV_PYTHON=3.14 \
     PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
 
-# Dependencies first, so a code change doesn't refetch them. `--extra cpu` brings PyTorch for the
-# prompt-injection classifier, which checks attached documents, web pages and pastes in typed messages.
+# Dependencies first, so a code change doesn't refetch them. No PyTorch: the injection classifiers
+# run on onnxruntime (pipeline D120).
 COPY --chown=wallet pyproject.toml uv.lock README.md .python-version /repo/
 WORKDIR /repo
-RUN uv sync --frozen --no-install-project --extra cpu
+RUN uv sync --frozen --no-install-project
 COPY --chown=wallet . /repo
-RUN uv sync --frozen --extra cpu \
+RUN uv sync --frozen \
     && (cd policy-engine/contracts && forge inspect MockUSDC deployedBytecode >/dev/null) \
     && cd policy-engine && cargo build --release -p policy-engine -p wallet
 

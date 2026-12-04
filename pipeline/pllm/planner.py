@@ -59,6 +59,18 @@ class PllmOutput(BaseModel):
         return self
 
 
+def payment_support(assets: list[str]) -> str:
+    """What a payment or payment request can be in on this network, from the engine's `query
+    context` assets (pipeline D121): code-written, so a chat reply can't contradict the engine."""
+    known = [a for a in assets if isinstance(a, str)] or ["ETH"]
+    return f"Payments and payment requests here support {', '.join(known)}."
+
+
+def capabilities(assets: list[str]) -> str:
+    return ("rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
+            f"{payment_support(assets)} A supported rate does not imply that an asset can be paid or sent.")
+
+
 @dataclass
 class PlannerContext:
     """Everything the P-LLM may know besides the conversation. Names only."""
@@ -80,9 +92,7 @@ class PlannerContext:
     def block(self, now: datetime | None = None) -> str:
         now = now or datetime.now(timezone.utc)
         lines = ["CONTEXT"]
-        lines.append("WALLET CAPABILITIES: rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
-                     "Payments and payment requests support ETH only; USDC and USDT payments are unsupported. "
-                     "A supported rate does not imply that an asset can be paid or sent.")
+        lines.append(f"WALLET CAPABILITIES: {capabilities(self.assets)}")
         if self.engine_note:
             lines.append(f"note: {self.engine_note}")
         lines.append(f"network: {self.network or 'unknown'}" + (f" (provider {self.rpc})" if self.rpc else ""))

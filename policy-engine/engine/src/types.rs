@@ -92,6 +92,10 @@ pub enum Declared {
         speedup_limit: Option<String>,
         /// Tor for chain traffic, RPC and indexer (D154); off needs the policy password.
         tor: Option<bool>,
+        /// `allow`, `password` or `block` (D206); towards `allow` needs the policy password.
+        unsaved_payees: Option<String>,
+        /// 0 (off) to 168 (D207); shorter needs the policy password.
+        payee_cooloff_hours: Option<u64>,
     },
     /// A `directory` request holding a change kind that is declared but not live.
     DirectoryChange { change: &'static str },
@@ -239,6 +243,17 @@ pub enum DirectoryChange {
     },
     PayeeRemove {
         name: String,
+    },
+    /// A wallet's own limits (D205), `name` a saved wallet; the same `None` / `Some(None)` /
+    /// `Some(Some(x))` as `PayeeSetCap`.
+    WalletSetCap {
+        name: String,
+        tx_cap_wei: Option<Option<U256>>,
+        weekly_cap_wei: Option<Option<U256>>,
+        usdc_tx_cap: Option<Option<U256>>,
+        usdc_weekly_cap: Option<Option<U256>>,
+        usdt_tx_cap: Option<Option<U256>>,
+        usdt_weekly_cap: Option<Option<U256>>,
     },
     TagAdd {
         name: String,
@@ -471,6 +486,69 @@ pub struct ResolvedTx {
     pub week_total_wei: U256,
     /// Non-empty only when the user overrode a cap with the policy password.
     pub cap_breaches: Vec<CapBreach>,
+    /// What the rules beyond the payee's caps read (D204-D207): the wallet's limits, the rule
+    /// for unsaved payees, the cool-off. Its default is the behaviour before them.
+    pub policy: PolicyInputs,
+    /// The rules (Cedar `@id`s) the user overrode with the policy password for this payment:
+    /// a cap, a wallet limit, the unsaved-payee rule or the cool-off (D204). Recorded as
+    /// `overridden` in the ledger and history.
+    pub overrides: Vec<String>,
+}
+
+impl ResolvedTx {
+    /// The user typed the policy password to let this payment past a rule.
+    pub fn overridden(&self) -> bool {
+        !self.overrides.is_empty() || !self.cap_breaches.is_empty()
+    }
+}
+
+/// The user's rule for addresses that aren't saved payees (D206).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnsavedRule {
+    /// Paid like any other, with the card's warning (the behaviour before D206).
+    #[default]
+    Allow,
+    /// Each payment to one needs the policy password.
+    Password,
+    /// Never paid: saved payees only.
+    Block,
+}
+
+impl UnsavedRule {
+    pub const ALL: [UnsavedRule; 3] = [
+        UnsavedRule::Allow,
+        UnsavedRule::Password,
+        UnsavedRule::Block,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UnsavedRule::Allow => "allow",
+            UnsavedRule::Password => "password",
+            UnsavedRule::Block => "block",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<UnsavedRule> {
+        Self::ALL.into_iter().find(|r| r.name() == s)
+    }
+}
+
+/// Inputs to the policy beyond the payee and its caps (D205-D207), in the payment's asset.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PolicyInputs {
+    pub wallet_tx_cap_wei: Option<U256>,
+    pub wallet_weekly_cap_wei: Option<U256>,
+    /// Rolling 7 days from this wallet on this chain in this asset, to anyone, including this
+    /// payment and the request's payments before it, and what its live mandates can collect.
+    pub wallet_week_total_wei: U256,
+    pub unsaved_rule: UnsavedRule,
+    /// When the payee was saved (unix seconds); `None` for one saved before D207 or unsaved.
+    pub payee_added_at: Option<u64>,
+    /// The cool-off for new payees in seconds; 0 is off.
+    pub cooloff_secs: u64,
+    /// The time the decision is made at, for the cool-off.
+    pub now: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -478,6 +556,9 @@ pub struct ResolvedTx {
 pub enum CapKind {
     PerTx,
     Weekly,
+    /// The wallet's own limits (D205).
+    WalletPerTx,
+    WalletWeekly,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

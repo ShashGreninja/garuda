@@ -73,6 +73,20 @@
       "default": null,
       "title": "Meta"
     },
+    "payee_cooloff_hours": {
+      "anyOf": [
+        {
+          "maximum": 168,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Payee Cooloff Hours"
+    },
     "recurring_method": {
       "anyOf": [
         {
@@ -111,6 +125,23 @@
       ],
       "default": null,
       "title": "Speedup Limit"
+    },
+    "unsaved_payees": {
+      "anyOf": [
+        {
+          "enum": [
+            "allow",
+            "password",
+            "block"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Unsaved Payees"
     },
     "watchdog": {
       "anyOf": [
