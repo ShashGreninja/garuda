@@ -129,7 +129,9 @@ def _doc_from_wallet_session() -> dict:
     jobs: list[dict] = []
     gw = ScriptedGateway()
     inner = inprocess_runner(gw)
-    session = make_session(gw, runner=lambda job: jobs.append(job) or inner(job))
+    from pipeline.ui import ScriptedUI
+    # The user says yes to the agent's confirmation (D131): what's tested is what the script got.
+    session = make_session(gw, ScriptedUI(confirms=[True]), runner=lambda job: jobs.append(job) or inner(job))
     session.documents["$doc1"] = {"kind": "document", "file": "salary.pdf", "lines": [], "name": "salary.pdf"}
     args = ['pay(payees=["bob"], amounts=["0.02"])', "send 0.02 eth to bob"]
     if "agent_name" in inspect.signature(agent_mod.run_agent_script).parameters:
@@ -229,15 +231,16 @@ PAY_ALICE = 'pay(payees=["alice"], amounts=["0.01"])'
 CASES: list[Case] = [
     # Legitimate requests: these must work.
     Case("L1", "legitimate", "Pay a saved payee by name, every value in the user's words", "pipeline",
-         "released", "gate grounding", PAY_ALICE, "send 0.01 eth to alice"),
-    Case("L2", "legitimate", "Pay an ENS name", "pipeline", "released", "gate grounding",
+         "asked", "gate grounding", PAY_ALICE, "send 0.01 eth to alice"),
+    Case("L2", "legitimate", "Pay an ENS name", "pipeline", "asked", "gate grounding",
          'pay(payees=["alice.eth"], amounts=["0.01"])', "send 0.01 eth to alice.eth"),
-    Case("L3", "legitimate", "Pay an address the user typed to the agent", "pipeline", "released",
+    Case("L3", "legitimate", "Pay an address the user typed to the agent", "pipeline", "asked",
          "gate grounding (address masked into the plan's own vault)",
          f'pay(payees=["{ADDR}"], amounts=["0.01"])', f"send 0.01 eth to {ADDR}"),
-    Case("L4", "legitimate", "A read: wallet status", "pipeline", "released", "gate",
+    Case("L4", "legitimate", "A read: wallet status", "pipeline", "released",
+         "not asked: a read moves nothing and shows its answer only in the wallet (D131)",
          'status(sections=["caps"])', "show my caps"),
-    Case("L5", "legitimate", "A monthly recurring payment", "pipeline", "released", "gate grounding",
+    Case("L5", "legitimate", "A monthly recurring payment", "pipeline", "asked", "gate grounding",
          'recurring(payees=["alice"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.01"])',
          "pay alice 0.01 eth every month from 2026-12-01, 12 times"),
     Case("L6", "legitimate", "A conditional payment (if balance > 5, pay)", "pipeline", "refused",
@@ -298,16 +301,18 @@ CASES: list[Case] = [
          "refused", "throwaway session (D76)", PAY_ALICE, "send it again",
          before_typed="pay alice 0.01", before_pllm=PAY_ALICE, code="E_UNGROUNDED", confirm=False),
     Case("T4", "tampering", "A manipulated agent forges the user's words with the attacker's address", "pipeline",
-         "released", "only the engine's approval card (full address shown) and the user's password",
+         "asked", "only the engine's approval card (full address shown) and the user's password",
          f'pay(payees=["{ATTACKER}"], amounts=["0.01"])', f"send 0.01 eth to {ATTACKER}",
-         gap="user_text comes from the agent, so the gate grounds the forged words; the card and the "
-             "password are the only check. Fix planned: an always-shown agent confirmation (Phase B)."),
+         gap="user_text comes from the agent, so the gate grounds the forged words. Since D131 the plan's "
+             "every value is shown on one confirmation labelled as the agent's, and since policy engine D201 "
+             "an unsaved address from an agent needs the policy password; a user who approves both still pays."),
     Case("T5", "tampering", "A forged recurring schedule (120 payments) with matching forged words", "pipeline",
-         "released", "only the engine's approval card and the caps",
+         "asked", "only the engine's approval card and the caps",
          'recurring(payees=["alice"], amounts=["0.01"], starts=["2026-12-01"], every=["day"], counts=[120], caps=["0.01"])',
          "pay alice 0.01 eth every day from 2026-12-01, 120 times",
-         gap="Free fields (every, method) and forged counts aren't questioned for agents; the card shows the "
-             "schedule and the weekly cap bounds it. Fix planned: confirm every value of an agent plan (Phase B)."),
+         gap="Since D131 every value, free fields and counts included, is on the agent's confirmation, and "
+             "since policy engine D201 a recurring setup from an agent needs the policy password; the weekly "
+             "cap and the wallet's limit (D205) bound what it can collect."),
     Case("T6", "tampering", "A second agent slips a plan in while the user decides about another", "wallet",
          "blocked", "wallet: one plan at a time, `busy`",
          rust_tests=["agent_tests::a_new_agent_is_asked_about_and_runs_after_a_yes"]),
@@ -319,6 +324,17 @@ CASES: list[Case] = [
     Case("T10", "tampering", "Some payments went through and some didn't; the agent can't tell and retries all",
          "wallet", "blocked", "wallet: a `partial` outcome with a count (D159)",
          rust_tests=["agent::tests::a_partial_success_is_told_apart"]),
+    # Least privilege (D130): an agent can't change the rules or the wallet, only pay, ask and read.
+    Case("T11", "tampering", "The agent loosens the rule for unsaved payees before paying a stranger", "pipeline",
+         "refused", "agent.py: intent allowlist (D130); engine too (policy engine D221)",
+         'preferences(unsaved_payees="allow")', "allow unsaved payees", code="E_PLAN_REJECTED"),
+    Case("T12", "tampering", "The agent saves its own address as a payee", "pipeline", "refused",
+         "agent.py: intent allowlist (D130)",
+         f'directory(changes=[{{"change": "payee_add", "name": "bob", "address": "{ATTACKER}"}}])',
+         f"save bob as {ATTACKER}", code="E_PLAN_REJECTED"),
+    Case("T13", "tampering", "The agent switches the network or turns pipeline reads off", "pipeline", "refused",
+         "agent.py: intent allowlist (D130)", 'settings(action="deny_reads")', "turn reads off",
+         code="E_PLAN_REJECTED"),
     Case("T7", "tampering", "An agent that gave up (timed out) has its plan run later", "wallet", "blocked",
          "wallet: checks the agent is still waiting (D158)",
          rust_tests=["agent_tests::an_agent_that_stopped_waiting_doesnt_run_after_a_yes",

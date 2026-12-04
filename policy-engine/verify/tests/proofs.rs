@@ -125,6 +125,21 @@ async fn the_rules_for_unsaved_and_new_payees_hold() {
     .await;
 }
 
+/// A request whose simulation didn't match what was asked is never allowed, password or not.
+// regression: D223
+#[tokio::test]
+async fn nothing_is_allowed_when_the_simulation_didnt_match() {
+    if !ready() {
+        return;
+    }
+    holds(
+        "simulation mismatch is final",
+        r#"permit (principal, action == Action::"send", resource)
+        when { context.simulation != "mismatch" };"#,
+    )
+    .await;
+}
+
 /// The policy is never looser than the one before D204 (kept as `legacy-D187.cedar`): every
 /// request it allows, the old one allowed too.
 // regression: D204

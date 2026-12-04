@@ -81,6 +81,10 @@ class GateInput:
     model: str
     sources: dict[str, str] = field(default_factory=dict)   # $webN -> the address as the user typed it (meta 105)
     request_labels: list[str] = field(default_factory=list)  # `query context` requests ("alice #3: ...")
+    # Set for an external agent's plan (D131): one confirmation, headed by this, listing every
+    # value of every request, free fields included, with the gate's own lines. A plan of reads
+    # only moves nothing and shows its answer only in the wallet, so it isn't asked.
+    confirm_all: str | None = None
 
 
 @dataclass
@@ -90,6 +94,7 @@ class Released:
     attachments: dict[int, list[str]] = field(default_factory=dict)  # top-level index -> ["$doc1", ...]
 
 
+_INTENT_KIND = {name: spec.kind for name, spec in INTENTS.items()}
 _NOT_ETH = {"usdc", "usdt", "usd"}
 _UNIT_NAME = {"usdc": "USDC", "usdt": "USDT", "usd": "dollars"}
 
@@ -288,7 +293,14 @@ class Gate:
         _ground_assets(plains, g.user_texts, g.prompt)
         _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
-        if confirm_lines:
+        acts = any(_INTENT_KIND.get(p["intent"]) != "read" for p in plains)
+        if g.confirm_all is not None and (acts or confirm_lines):
+            lines = [line for p in plains for line in plan_lines(p)]
+            if confirm_lines:
+                lines += ["", "and these were not typed by you:", *confirm_lines]
+            if not self.ui.confirm(g.confirm_all, lines):
+                raise PipelineError("E_CANCELLED")
+        elif confirm_lines:
             ok = self.ui.confirm("Please check these values before they go to the policy engine:", confirm_lines)
             if not ok:
                 raise PipelineError("E_CANCELLED")
@@ -591,6 +603,24 @@ def _cap_denomination(field: str):
     if field.startswith(("usdc_", "usdt_")) and field.endswith("_cap"):
         return field[:4].upper()
     return None
+
+
+def plan_lines(plain: dict) -> list[str]:
+    """One request as the lines an agent's confirmation shows (D131): the intent, then every field
+    and value, lists by item; code-written apart from the values themselves."""
+    def show(v) -> str:
+        if isinstance(v, list):
+            return ", ".join(show(x) for x in v)
+        if isinstance(v, dict):
+            return "{" + ", ".join(f"{k}: {show(x)}" for k, x in v.items()) + "}"
+        return "none" if v is None else str(v)
+
+    out = [f"{plain.get('intent', '?')}:"]
+    for k, v in plain.items():
+        if k in ("intent", "requested_at", "meta") or v is None or v == []:
+            continue
+        out.append(f"  {k} = {show(v)}")
+    return out
 
 
 def _settings_alone(reqs: list[dict]) -> None:
