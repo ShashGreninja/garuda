@@ -14,6 +14,8 @@ pub mod conn;
 pub mod decisions;
 pub mod graphql;
 pub mod indexer;
+pub mod ledger;
+pub mod moveout;
 pub mod net;
 pub mod pay;
 pub mod recurring;
@@ -1718,6 +1720,7 @@ pub(crate) fn add_payer(
         ));
     }
     let mut address = None;
+    let mut bytes = bytes;
     for wrong_tries in 0..PASSWORD_TRIES {
         let prompt = Prompt::KeystorePassword {
             wallet: name.clone(),
@@ -1730,6 +1733,12 @@ pub(crate) fn add_payer(
         match sign::unlock(&bytes, &secret).map_err(|e| stop("bad_request", format!("{e:#}")))? {
             Some(key) => {
                 address = Some(sign::address_of(&key));
+                // The engine's copy is kept at the standard scrypt cost from the start (D225);
+                // the user's own file is left as it is.
+                if sign::is_weak(&bytes) {
+                    bytes = sign::strengthen(&key, &secret)
+                        .map_err(|e| stop("bad_request", format!("{e:#}")))?;
+                }
                 break;
             }
             None => continue,
@@ -1762,6 +1771,8 @@ pub(crate) fn add_payer(
         name: name.clone(),
         address,
         account: name,
+        locked: false,
+        ledger: None,
     };
     store.data.payers.push(payer.clone());
     store.data.validate()?;
@@ -1823,6 +1834,8 @@ mod duplicate_tests {
             name: "savings".into(),
             address: Address::repeat_byte(9),
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         });
         set_aside_orphan(&store, &path, "savings").unwrap();
         assert_eq!(
@@ -1858,6 +1871,8 @@ mod duplicate_tests {
             name: "savings".into(),
             address: Address::repeat_byte(9),
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         });
         set_aside_orphan(&store, &alias, "other-name").unwrap();
         assert_eq!(std::fs::read(&alias).unwrap(), b"wallet data");

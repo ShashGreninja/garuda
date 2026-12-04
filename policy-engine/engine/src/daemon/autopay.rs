@@ -227,6 +227,8 @@ fn password(store_path: &Path) -> anyhow::Result<Zeroizing<String>> {
         let pw = alloy_primitives::hex::encode(&*sign::random(32)?);
         write_private(&path, pw.as_bytes())?;
     }
+    // The executor keys' password: as private as the keys it opens (D225).
+    sign::check_private(&path)?;
     Ok(Zeroizing::new(
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?,
     ))
@@ -571,7 +573,17 @@ pub fn create(
 /// Runs every wallet's due cycles with its executor key. Called by reconcile; a failure for
 /// one wallet is reported and never stops the others or the reconcile.
 pub fn tick(net: &Network, store_path: &Path, history: &mut storage::Writer) -> anyhow::Result<()> {
+    // A locked wallet's scheduled payments don't run (D226).
+    let locked: Vec<Address> = store::load(store_path)?
+        .payers
+        .iter()
+        .filter(|p| p.locked)
+        .map(|p| p.address)
+        .collect();
     for (wallet, contract) in contracts(&history.meta_like(&format!("rp:{}:", net.chain_id))?)? {
+        if locked.contains(&wallet) {
+            continue;
+        }
         if let Err(e) = run_wallet(net, store_path, history, wallet, contract) {
             eprintln!("recurring runs of {wallet:#x}: {e:#}");
         }

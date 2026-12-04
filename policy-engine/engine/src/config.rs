@@ -408,6 +408,8 @@ mod tests {
             name: "savings".into(),
             address: Address::repeat_byte(9),
             account: "savings".into(),
+            locked: false,
+            ledger: None,
         });
         let set = |v: Option<U256>| DirectoryChange::WalletSetCap {
             name: "savings".into(),
