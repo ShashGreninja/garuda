@@ -346,6 +346,9 @@ impl App {
             .expect("session initialized")
             .0
             .join("zkapi-proxy.sock");
+        #[cfg(target_os = "macos")]
+        let client_socket = crate::server_manager::RuntimePaths::resolve()?.client_socket;
+        #[cfg(not(target_os = "macos"))]
         let client_socket = crate::zkapi_proxy::client_socket_path();
         let api_key = crate::zkapi_proxy::configured_client_api_key(&client_socket);
         self.zkapi_proxy = Some(crate::zkapi_proxy::Server::bind(

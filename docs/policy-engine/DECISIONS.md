@@ -1385,3 +1385,29 @@ Four problems the first `/garuda pay` on a Mac turned up (`docs/MAC-AGENT-OPEN-W
 - **Re-adding a wallet after a reset:** the engine wrote `keystores/<name>` with `create_new`, so after a reset of its data (SETUP.md level 3) adding the same name failed with `File exists`. A copy that no saved wallet uses is now renamed to `<name>.orphan-<unix time>` first and kept; a copy a saved wallet uses is never touched (`set_aside_orphan`). SETUP.md level 3 says so and has the macOS steps (`launchctl bootout`, `/var/db/policy-engine`, Garuda again).
 - **Download names (Linux D197):** Garuda for macOS took a download's file name from the final URL after redirects; GitHub release files redirect to storage named by a random ID, which loses `.tar.gz` or `.dmg` and so how to unpack it. The name now comes from the manifest's URL.
 - **Tests:** `a_failed_preflight_is_an_error_not_a_denial`, `an_agent_plan_needs_no_picked_models_but_typed_words_do`, `an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept`, `TestComponentKeepsTheManifestsFileName`. The fake-pipeline tests now pick local models first, as typed words need. None of this was tried with a real agent on a Mac yet.
+
+### D212. Match macOS zkAPI profile and socket paths (`MVP_harness_integration_mac`) (2026-12-04)
+
+- The client manager and the wallet proxy use the same profile resolution on macOS. It honors explicit overrides, defaults to `~/Library/Application Support/zkapi-clientd` like the Go client, and still finds profiles under `~/.config` when there is no native profile.
+- On macOS, the front ends create the private pipeline session directory under `/private/tmp`. The proxy stays inside that directory and its path fits the macOS Unix socket limit even when `TMPDIR` is long. On Linux, the session still uses the system temp directory and zkAPI keeps its existing profile resolution.
+
+### D213. Offer Maximum privacy on Apple Silicon (`MVP_harness_integration_mac`) (2026-12-04)
+
+- Garuda offers Maximum when it detects Apple Silicon and Seatbelt and the manifest declares `zkapi-arm64`. The component installs the pinned client, companion, and proof files under `/opt/garuda/zkapi`, using the standard SHA-256 download check. The wallet and native host can find the installed programs when launched with a restricted `PATH`.
+- Once Tor connects, the installer offers the pinned client's Sepolia setup in the user's terminal and runs it as the install owner. New profiles use Garuda's Tor SOCKS address. The installer preserves existing profiles and enables zkAPI for a saved Sepolia profile reporting SOCKS5 transport. Funding can continue from the wallet's zkAPI panel (F7).
+- Seatbelt allows outbound Unix connections to the two front ends' proxy socket names in their private session directory. Unix listeners in other sessions remain inaccessible. Linux keeps its existing sandbox and component lookup.
+- `installer-mac/package-zkapi-arm64.sh` builds the archive from the pinned `zkapi-source` checkout. The demo manifest contains a template entry. Distribution still requires hosted, signed release artifacts and a live Sepolia inference check.
+
+### D214. Enable macOS services before bootstrapping (`MVP_harness_integration_mac`) (2026-12-04)
+
+Launchd retains disabled jobs across installs. Switching from Regular to Enhanced or Maximum must enable Tor before bootstrapping it. Starting the engine uses the same order so a previous disabled state cannot block startup.
+
+After booting out a managed Tor job, the installer waits briefly for its old listener to close before checking whether a separate process owns the SOCKS port.
+
+The Apple Silicon 16.0.3 Expert Bundle matches the Tor Project's published SHA-256, but macOS rejected its embedded `tor` executable signature on the test machine. When the installer needs to start bundled Tor, it checks the signature before stopping existing services and reports a failing bundle in the terminal.
+
+### D215. Register the Chrome native host outside the protected browser profile (`MVP_harness_integration_mac`) (2026-12-04)
+
+Garuda always writes a root-owned Chrome native messaging manifest at `/Library/Google/Chrome/NativeMessagingHosts/com.ef.wallet.json`, even if the user has only opened Chromium or macOS protects their Chrome profile. The manifest still allows only the configured extension ID. The installed `wallet-host` ACL limits execution to the install owner. Garuda refreshes existing user-level browser registrations when accessible, since a user-level manifest can take precedence, and includes the system manifest in the uninstall record.
+
+The completion screen treats Chrome's successful system registration separately from browser profile writes. Release manifests with `extension_unpacked: true` show Chrome's Load unpacked workflow.

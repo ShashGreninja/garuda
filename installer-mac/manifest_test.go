@@ -32,6 +32,7 @@ func TestManifestRejects(t *testing.T) {
 		"repeated id":          `{"demo":true,"components":[{"id":"x","model":"m"},{"id":"x","model":"n"}]}`,
 		"a file going nowhere": `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"` + sha + `"}]}`,
 		"a relative dest":      `{"demo":true,"components":[{"id":"x","url":"https://a","sha256":"` + sha + `","dest":"opt/x"}]}`,
+		"ungated zkAPI":        `{"demo":true,"components":[{"id":"zkapi-arm64","url":"https://a","sha256":"` + sha + `","dest":"/opt/garuda/zkapi"}]}`,
 		"real, no extension":   `{"components":[{"id":"x","model":"m"}]}`,
 		"real, bad extension":  `{"extension_id":"ABC","components":[{"id":"x","model":"m"}]}`,
 		"not json":             `{`,

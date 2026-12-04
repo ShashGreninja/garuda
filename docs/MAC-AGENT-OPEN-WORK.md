@@ -22,6 +22,8 @@ Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, m
 
 Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go`). `go vet ./...` and `go test ./...` pass in `installer-mac` (Go 1.27.4). Still to do: a re-run of the install on a Mac without the workarounds (`/usr/local/var` absent, no Full Disk Access, an existing `/opt/ef-pipeline`).
 
+The local install registered Chromium but had no Chrome manifest. Garuda now registers Chrome in its system-wide native messaging directory even when the Chrome profile is inaccessible (D215). A fresh Chrome side panel connection is still to be tested.
+
 ## 2. The installer is not releasable yet
 
 - **No real manifest.** The built-in one is a demo (placeholder URLs, zeroed hashes). The test used `installer-mac/local-release/manifest.local.json`, which points at `127.0.0.1` and is machine-specific.
@@ -34,7 +36,8 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 ## 3. Missing compared with the Linux installer (`MVP-garuda-installer`)
 
 - Picking, making or importing the owner's `cast` keystore during the install and registering it with `wallet add-wallet` (f61be45d, D200). On the Mac the owner does it by hand on the wallet's first run.
-- zkAPI (Maximum privacy): the Mac offers Regular and Enhanced only; the zkAPI client ships for Linux x86_64.
+- zkAPI (Maximum privacy) is available on Apple Silicon with Seatbelt and an ARM64 bundle in the manifest (D213). The installer packages both programs and the proof files and offers Sepolia setup over Tor. The bundle and installer tests pass locally. A fresh system install and a real Sepolia inference request are still open.
+  The local install verified and unpacked the zkAPI bundle. Service testing exposed the launchd enable order and a rejected signature in the bundled Tor 16.0.3 executable (D214). The local manifest now uses a native Tor 0.4.9.17 build from checksum-verified source.
 
 ## 4. First-run problems the test hit
 

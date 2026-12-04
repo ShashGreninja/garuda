@@ -58,10 +58,8 @@ func TestRecommendSystemPieces(t *testing.T) {
 	if p.Office != "present" || p.Browser != "present" {
 		t.Fatalf("got %+v", p)
 	}
-	// zkAPI's client has no macOS build: no Maximum, said in a note; Enhanced (Tor) is the
-	// default, as on Linux (D203).
-	if p.ZKAPI || p.Privacy != "enhanced" || !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "zkAPI") }) {
-		t.Fatalf("macOS must default to Enhanced and say Maximum isn't offered: %+v", p)
+	if p.Privacy != "enhanced" {
+		t.Fatalf("macOS must default to Enhanced: %+v", p)
 	}
 	old := mac(16, false, false)
 	old.Major = 13

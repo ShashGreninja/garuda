@@ -53,6 +53,7 @@ pub struct GoClientBackend {
     bearer_token: Option<String>,
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn client_socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os("ZKAPI_CLIENTD_SOCKET") {
         return PathBuf::from(path);

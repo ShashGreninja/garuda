@@ -119,7 +119,7 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Wallet, engine and `wallet-host` on macOS | Branch | `MVP-Garuda-Installer-MAC` (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
-| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
+| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195, D209, D213) | Regular and Enhanced privacy. Maximum is available on Apple Silicon with Seatbelt and a zkAPI bundle in the manifest. |
 
 ## Observability
 

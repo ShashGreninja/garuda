@@ -58,7 +58,8 @@ func main() {
 		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
 		return
 	}
-	privacy, err := runUI(man, *demo)
+	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
+	privacy, err := runUI(man, *demo, owner)
 	if err != nil {
 		fail(err)
 	}
@@ -67,10 +68,28 @@ func main() {
 			fail(err)
 		}
 		// A network that blocks Tor leaves the wallet unable to reach the chain: say so (D203).
-		if privacy != "regular" && !waitTor(torAddr, 2*time.Minute, os.Stdout) {
+		torReady := privacy != "regular" && waitTor(torAddr, 2*time.Minute, os.Stdout)
+		if privacy != "regular" && !torReady {
 			fmt.Println("\nTor can't connect from this network: it may block Tor. Until it can, the wallet can't\n" +
 				"reach the chain or remote models. Try another network, or run garuda again and pick Regular\n" +
 				"(or turn Tor off in the wallet's Preferences, F6).")
+		}
+		if privacy == "maximum" {
+			configured := false
+			if torReady && confirm("\nSet up zkAPI on Sepolia now? [y/N] ") {
+				if err := configureZKAPI(owner, os.Stdin, os.Stdout); err != nil {
+					fmt.Fprintln(os.Stdout, "zkAPI setup is incomplete.", err)
+				} else {
+					configured = true
+				}
+			}
+			if !torReady {
+				fmt.Fprintln(os.Stdout, "zkAPI setup requires a working Tor connection.")
+			}
+			if !configured {
+				fmt.Fprintln(os.Stdout, "To finish setup later, rerun Garuda with Maximum selected.")
+			}
+			fmt.Fprintln(os.Stdout, "Manage zkAPI funding in the wallet's zkAPI panel (F7).")
 		}
 		fmt.Println("Done. Open a new terminal and run: wallet")
 	}
@@ -110,7 +129,7 @@ func uninstallPlan(demo bool) string {
 	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
 	b.WriteString(sText.Render("Removes:") + "\n")
 	for _, s := range []string{
-		InstallRoot + " (Ollama, its models, Tesseract, Tor)",
+		InstallRoot + " (Ollama, its models, Tesseract, Tor, zkAPI programs and proof files)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
 		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
 		"the policy engine's launch daemon (" + plistPath + ")",

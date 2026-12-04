@@ -75,10 +75,10 @@ func TestFlowToDone(t *testing.T) {
 	if levels[m.cursor] != "enhanced" {
 		t.Fatalf("the privacy screen opens on %s, want the plan's Enhanced", levels[m.cursor])
 	}
-	if m = press(m, "right"); levels[m.cursor] != "enhanced" {
-		t.Fatal("the cursor reached Maximum, which needs zkAPI")
+	if m = press(m, "right"); levels[m.cursor] != "maximum" {
+		t.Fatal("the Apple Silicon demo bundle should make Maximum selectable")
 	}
-	m = press(m, "left", "enter")
+	m = press(m, "left", "left", "enter")
 	if m.screen != scInstall || m.plan.Privacy != "regular" {
 		t.Fatalf("screen %d privacy %s", m.screen, m.plan.Privacy)
 	}
@@ -99,6 +99,58 @@ func TestFlowToDone(t *testing.T) {
 		t.Fatal("the simulated install never finished")
 	}
 	t.Log("\n" + m.View())
+}
+
+func TestMaximumIncludesZKAPIOnlyOnEligibleMacs(t *testing.T) {
+	arm := mac(16, false, false)
+	m := press(started(t, arm), "enter", "right", "enter")
+	if m.plan.Privacy != "maximum" || !ids(m.selected())[zkapiComponentID] {
+		t.Fatal("Maximum on Apple Silicon should install the zkAPI bundle")
+	}
+	m = press(started(t, arm), "enter", "enter")
+	if m.plan.Privacy != "enhanced" || ids(m.selected())[zkapiComponentID] {
+		t.Fatal("Enhanced should not install the zkAPI bundle")
+	}
+	m = press(started(t, mac(16, true, true)), "enter", "right")
+	if levels[m.cursor] != "enhanced" {
+		t.Fatal("Intel should not offer Maximum")
+	}
+	manifest, err := LoadManifest(demoManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm.Seatbelt = false
+	if manifest.offersZKAPI(arm) {
+		t.Fatal("Maximum requires Seatbelt")
+	}
+	if (Manifest{}).offersZKAPI(mac(16, false, false)) {
+		t.Fatal("Maximum requires a bundle in the manifest")
+	}
+}
+
+// regression: policy-engine D215
+func TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers(t *testing.T) {
+	m := model{
+		manifest: Manifest{ExtensionUnpacked: true},
+		inst: &Installer{
+			hosts: []string{chromeHostPath},
+			skippedHosts: []string{
+				"/profile/Google/Chrome/NativeMessagingHosts",
+				"/profile/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+			},
+		},
+	}
+	view := m.viewDone()
+	for _, want := range []string{"chrome://extensions", "Developer mode", "Load unpacked", "profile registration for Brave"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q from completion screen", want)
+		}
+	}
+	for _, stale := range []string{"Chrome Web Store", "Full Disk Access", "registration for Chrome"} {
+		if strings.Contains(view, stale) {
+			t.Errorf("completion screen still shows %q", stale)
+		}
+	}
 }
 
 func TestSandboxMissingAsksFirst(t *testing.T) {

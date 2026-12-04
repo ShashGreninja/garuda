@@ -38,6 +38,39 @@ pub struct RuntimePaths {
     pub wallet_socket: PathBuf,
 }
 
+#[cfg(target_os = "macos")]
+fn default_macos_config_dir(home: &Path) -> io::Result<PathBuf> {
+    let native = home.join("Library/Application Support");
+    for base in [&native, &home.join(".config")] {
+        for name in ["zkapi-clientd", "oa-chat"] {
+            let dir = base.join(name);
+            match fs::symlink_metadata(&dir) {
+                Ok(_) => return Ok(dir),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(native.join("zkapi-clientd"))
+}
+
+fn config_dir_in(base: &Path) -> io::Result<PathBuf> {
+    let current = base.join("zkapi-clientd");
+    let legacy = base.join("oa-chat");
+    let exists = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    };
+    let current_exists = exists(&current)?;
+    let legacy_exists = exists(&legacy)?;
+    Ok(if current_exists || !legacy_exists {
+        current
+    } else {
+        legacy
+    })
+}
+
 impl RuntimePaths {
     pub fn resolve() -> io::Result<Self> {
         let config_dir = if let Some(path) =
@@ -46,29 +79,19 @@ impl RuntimePaths {
             PathBuf::from(path)
         } else if let Some(path) = env::var_os("OA_CHAT_CONFIG_DIR").filter(|v| !v.is_empty()) {
             PathBuf::from(path)
+        } else if let Some(base) = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+        {
+            config_dir_in(&base)?
         } else {
-            let base = env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            let home = env::var_os("HOME")
                 .ok_or_else(|| io::Error::other("HOME or XDG_CONFIG_HOME is required for zkAPI"))?;
-            let current = base.join("zkapi-clientd");
-            let legacy = base.join("oa-chat");
-            let current_exists = match fs::symlink_metadata(&current) {
-                Ok(_) => true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                Err(error) => return Err(error),
-            };
-            let legacy_exists = match fs::symlink_metadata(&legacy) {
-                Ok(_) => true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                Err(error) => return Err(error),
-            };
-            if current_exists || !legacy_exists {
-                current
-            } else {
-                legacy
-            }
+            #[cfg(target_os = "macos")]
+            let profile = default_macos_config_dir(Path::new(&home))?;
+            #[cfg(not(target_os = "macos"))]
+            let profile = config_dir_in(&Path::new(&home).join(".config"))?;
+            profile
         };
         let config_dir = if config_dir.is_absolute() {
             config_dir
@@ -98,8 +121,12 @@ impl RuntimePaths {
     }
 
     pub fn prepare(&self) -> io::Result<()> {
-        if self.client_socket.as_os_str().as_encoded_bytes().len() >= 108
-            || self.wallet_socket.as_os_str().as_encoded_bytes().len() >= 108
+        #[cfg(target_os = "macos")]
+        let path_capacity = 104;
+        #[cfg(not(target_os = "macos"))]
+        let path_capacity = 108;
+        if self.client_socket.as_os_str().as_encoded_bytes().len() >= path_capacity
+            || self.wallet_socket.as_os_str().as_encoded_bytes().len() >= path_capacity
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1093,13 +1120,10 @@ fn resolve_command(value: &str, default_name: &str) -> io::Result<PathBuf> {
             ))
         };
     }
-    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect())
-        .unwrap_or_default();
-    if let Some(home) = env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".local/bin"));
-    }
-    dirs.into_iter()
+    let path = env::var_os("PATH");
+    let home = env::var_os("HOME");
+    component_search_dirs(path.as_deref(), home.as_deref().map(Path::new))
+        .into_iter()
         .map(|dir| dir.join(value))
         .find(|path| executable(path))
         .and_then(|path| fs::canonicalize(path).ok())
@@ -1122,13 +1146,10 @@ fn find_binary(override_name: &str, name: &str) -> io::Result<PathBuf> {
             format!("{override_name} does not name an executable"),
         ));
     }
-    let mut dirs: Vec<PathBuf> = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect())
-        .unwrap_or_default();
-    if let Some(home) = env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".local/bin"));
-    }
-    dirs.into_iter()
+    let path = env::var_os("PATH");
+    let home = env::var_os("HOME");
+    component_search_dirs(path.as_deref(), home.as_deref().map(Path::new))
+        .into_iter()
         .map(|dir| dir.join(name))
         .find(|path| executable(path))
         .and_then(|path| fs::canonicalize(path).ok())
@@ -1139,15 +1160,20 @@ fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-fn component_status_in(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> ComponentStatus {
-    let mut search = path
-        .map(env::split_paths)
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+fn component_search_dirs(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    // GUI-launched native hosts may lack the installer's directory on PATH.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    dirs.push(PathBuf::from("/opt/garuda/zkapi/bin"));
+    dirs.extend(path.map(env::split_paths).into_iter().flatten());
     if let Some(home) = home {
-        search.push(home.join(".local/bin"));
+        dirs.push(home.join(".local/bin"));
     }
+    dirs
+}
+
+fn component_status_in(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> ComponentStatus {
+    let search = component_search_dirs(path, home);
     let client = search
         .iter()
         .map(|dir| dir.join("zkapi-clientd"))
@@ -1408,6 +1434,25 @@ mod tests {
     fn client_version_must_match_the_pinned_release() {
         assert!(client_version_compatible("zkapi-clientd 0.1.6\n"));
         assert!(!client_version_compatible("zkapi-clientd dev\n"));
+    }
+
+    #[cfg(target_os = "macos")]
+    // regression: policy-engine D212
+    #[test]
+    fn macos_uses_native_zkapi_profiles_and_keeps_existing_dot_config_profiles() {
+        let home = env::temp_dir().join(format!("zkapi-profile-home-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let native = home.join("Library/Application Support/zkapi-clientd");
+        let legacy = home.join(".config/zkapi-clientd");
+        let old_native = home.join("Library/Application Support/oa-chat");
+        assert_eq!(default_macos_config_dir(&home).unwrap(), native);
+        fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(default_macos_config_dir(&home).unwrap(), legacy);
+        fs::create_dir_all(&old_native).unwrap();
+        assert_eq!(default_macos_config_dir(&home).unwrap(), old_native);
+        fs::create_dir(&native).unwrap();
+        assert_eq!(default_macos_config_dir(&home).unwrap(), native);
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

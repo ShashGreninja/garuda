@@ -75,6 +75,11 @@ func (in *Installer) Component(c Component) error {
 			return fmt.Errorf("%s: %w", c.ID, err)
 		}
 	}
+	if c.ID == zkapiComponentID {
+		if err := checkZKAPIBundle(c.Dest); err != nil {
+			return fmt.Errorf("%s: %w", c.ID, err)
+		}
+	}
 	if len(c.Run) > 0 {
 		argv := make([]string, len(c.Run))
 		for i, a := range c.Run {

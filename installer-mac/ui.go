@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -147,6 +146,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case detectedMsg:
 		m.sys, m.detected = System(msg), true
 		m.plan = Recommend(m.sys)
+		m.plan.ZKAPI = m.manifest.offersZKAPI(m.sys)
 		m.rec = m.plan
 		return m.afterSplash(), nil
 	case splashDoneMsg:
@@ -224,6 +224,9 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		case "esc", "backspace":
 			m.screen, m.cursor = scMap, 0
 		case "enter":
+			if levels[m.cursor] == "maximum" && !m.plan.ZKAPI {
+				return m, nil
+			}
 			m.plan.Privacy = levels[m.cursor]
 			m.screen = scInstall
 			m.steps = m.installSteps()
@@ -466,7 +469,7 @@ func (m model) viewPrivacy() string {
 			sText.Render("Tor, and model requests go through zkAPI, paid from a prepaid deposit with zero-knowledge proofs, so they aren't tied to an account."),
 	}
 	if !m.plan.ZKAPI {
-		texts[2] = sMuted.Render("Maximum\n\nzkAPI has no macOS build yet.")
+		texts[2] = sMuted.Render("Maximum\n\nRequires Apple Silicon, Seatbelt, and a zkAPI bundle in this release.")
 	}
 	h := 0
 	for _, t := range texts {
@@ -549,11 +552,23 @@ func (m model) viewDone() string {
 	b.WriteString(sAccent.Render("› ") + sText.Render("Open a new terminal and run ") + sAccent.Render("wallet") +
 		sText.Render(". Its first run sets your") + "\n")
 	b.WriteString(sText.Render("  keystore, the network and the remote model's API key.") + "\n")
-	b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
+	if m.plan.Privacy == "maximum" {
+		b.WriteString(sText.Render("  zkAPI setup follows in this terminal once Tor connects.") + "\n")
+	}
+	if m.manifest.ExtensionUnpacked {
+		b.WriteString(sAccent.Render("› ") + sText.Render("In Chrome, open chrome://extensions and turn on Developer mode.") + "\n")
+		b.WriteString(sText.Render("  Click Load unpacked and select the Garuda extension folder.") + "\n")
+	} else {
+		b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
+	}
 	if m.inst != nil && len(m.inst.skippedHosts) > 0 {
-		b.WriteString(sWarn.Render("! macOS blocked the extension's setup for "+strings.Join(hostBrowsers(m.inst.skippedHosts), ", ")+".") + "\n")
-		b.WriteString(sText.Render("  Give your terminal Full Disk Access (System Settings › Privacy") + "\n")
-		b.WriteString(sText.Render("  & Security) and run garuda again to use the extension.") + "\n")
+		skipped := hostBrowsers(m.inst.skippedHosts)
+		if slices.Contains(m.inst.hosts, chromeHostPath) {
+			skipped = slices.DeleteFunc(skipped, func(browser string) bool { return browser == "Chrome" })
+		}
+		if len(skipped) > 0 {
+			b.WriteString(sWarn.Render("! macOS blocked profile registration for "+strings.Join(skipped, ", ")+".") + "\n")
+		}
 	}
 	b.WriteString(sAccent.Render("› ") + sText.Render("To remove Garuda: ") + sAccent.Render("garuda uninstall") +
 		sText.Render(" (your wallet data is kept).") + "\n")
@@ -660,8 +675,7 @@ func (m model) advance() (tea.Model, tea.Cmd) {
 
 // runUI runs the flow. privacy is the level a real install picked once it has done every step,
 // and empty otherwise.
-func runUI(man Manifest, demo bool) (privacy string, err error) {
-	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
+func runUI(man Manifest, demo bool, owner string) (privacy string, err error) {
 	m := newModel(man, demo, owner)
 	if !demo {
 		m.inst = &Installer{Manifest: man, Owner: owner, Arch: runtime.GOARCH}
