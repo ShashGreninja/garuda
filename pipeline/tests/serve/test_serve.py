@@ -144,7 +144,7 @@ def test_attach_then_pay_the_document(tmp_path, monkeypatch):
     assert r["reply"]["payees"] == [GOOD] and r["reply"]["amounts"] == ["0.5"]
 
 
-@pytest.mark.regression("pipeline D127")
+@pytest.mark.regression("pipeline D134")
 def test_clear_forgets_model_memory_and_keeps_an_attachment(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     path = tmp_path / "invoice.txt"
@@ -171,7 +171,7 @@ def test_clear_forgets_model_memory_and_keeps_an_attachment(tmp_path, monkeypatc
     assert w.of("ok", re="reset") == [{"type": "ok", "re": "reset"}]
 
 
-@pytest.mark.regression("pipeline D127")
+@pytest.mark.regression("pipeline D134")
 def test_detach_forgets_document_handles_without_reusing_them(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     path = tmp_path / "invoice.txt"

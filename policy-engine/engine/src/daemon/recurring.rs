@@ -340,6 +340,7 @@ pub(super) fn card(
         files: Vec::new(),
         notes,
         tokens: Vec::new(),
+        simulation: Vec::new(),
         speed: None,
     }
 }

@@ -590,60 +590,82 @@ function cycleTheme() {
 let refreshPrivacyPanel = () => {};
 
 function openPrivacy(body) {
-    const modes = ["Regular", "Enhanced", "Maximum"];
-    const slider = el("input", "privacy-slider");
-    slider.type = "range";
-    slider.min = 0;
-    slider.max = 2;
-    slider.step = 1;
-    slider.setAttribute("aria-label", "Privacy mode");
-    const labels = el("div", "privacy-labels");
-    labels.setAttribute("aria-hidden", "true");
-    labels.append(...modes.map(mode => el("span", "", mode)));
+    const refresh = renderPrivacyControls(body);
+    refreshPrivacyPanel = () => {
+        if (page === "Privacy") refresh();
+    };
+    refresh();
+}
+
+function renderPrivacyControls(body, { onboarding = false, onState = () => {} } = {}) {
+    const modes = ["regular", "enhanced", "maximum"];
+    const descriptions = [
+        "Chain traffic and remote model requests use direct connections.",
+        "Tor routes chain traffic and requests to remote model providers.",
+        "Tor routes chain traffic, and AI inference uses zkAPI. This requires a configured zkAPI client.",
+    ];
+    const details = el("div", "privacy-descriptions");
+    details.id = onboarding ? "setup-privacy-descriptions" : "privacy-descriptions";
+    details.append(...descriptions.map((text, index) => {
+        const item = el("p", "note");
+        item.append(el("strong", "", LEVEL_LABELS[index]), document.createTextNode(" " + text));
+        return item;
+    }));
+    const { slider, labels } = levelSlider("Privacy mode", details.id, 0);
     const controls = el("div", "actions-box");
     const status = el("div", "note");
     status.setAttribute("role", "status");
-    const message = el("span");
-    const apply = smallBtn("Apply Regular", () => change(slider.value));
-    status.append(message, apply);
-    controls.append(slider, labels, status);
+    const active = el("div", "note");
+    active.setAttribute("aria-live", "polite");
+    const apply = smallBtn("Apply Regular", () => {
+        if (!apply.disabled) link?.postMessage({ t: "privacy_set", mode: modes[Number(slider.value)] });
+    });
+    controls.append(el("p", "note", "Privacy controls how your wallet connects."),
+        slider, labels, details, active, status, apply);
     const zk = el("div", "privacy-zk");
     body.append(controls, zk);
-    const change = value => {
-        link?.postMessage({ t: "privacy_set", mode: modes[Number(value)].toLowerCase() });
-    };
-    slider.oninput = () => slider.setAttribute("aria-valuetext", modes[Number(slider.value)]);
-    slider.onchange = () => change(slider.value);
-    refreshPrivacyPanel = () => {
-        if (!body.contains(controls)) return;
+    const manage = setupButton("Manage zkAPI", () => openSetupPanel("Privacy", manage));
+    let preview = null;
+    let requestedFrom = null;
+    const refresh = () => {
+        if (state.ready && panelProtocol >= 3 && link && link !== requestedFrom) {
+            requestedFrom = link;
+            link.postMessage({ t: "privacy_get" });
+        }
         const p = state.privacy || {};
-        const mode = p.target || p.pending || p.mode || "regular";
-        const index = modes.findIndex(label => label.toLowerCase() === mode);
+        if (p.mode === preview && !p.blocked) preview = null;
+        const selection = p.target || preview || p.pending || p.mode || "regular";
+        const index = modes.indexOf(selection);
         const legacyEngine = !!state.ready && typeof state.ready.tor !== "boolean";
         slider.value = index;
-        slider.setAttribute("aria-valuetext", modes[index]);
-        slider.disabled = panelProtocol < 3 || !state.ready || legacyEngine || !!p.changing || chatBusy();
-        const applied = !p.blocked && (p.mode === mode
-            || (mode === "regular" && p.chain === false && p.model === false && !extensionPrefs.zkapi));
-        apply.hidden = slider.disabled || applied;
-        apply.textContent = (p.pending || p.mode) ? `Retry ${modes[index]}` : "Apply Regular";
-        message.textContent = panelProtocol < 3 ? "Reload the extension to change privacy modes."
+        slider.setAttribute("aria-valuetext", LEVEL_LABELS[index]);
+        slider.disabled = !!p.changing;
+        apply.disabled = !link || !(panelProtocol >= 3) || !state.ready || legacyEngine || !!p.changing || chatBusy();
+        apply.hidden = p.mode === selection && !p.blocked;
+        apply.textContent = `Apply ${LEVEL_LABELS[index]}`;
+        active.textContent = p.mode && !p.blocked
+            ? `${LEVEL_LABELS[modes.indexOf(p.mode)]} is active.`
+            : p.blocked ? "" : "Your current routing is active.";
+        status.textContent = panelProtocol === null ? "Connecting to the extension…"
+            : panelProtocol < 3 ? "Reload the extension to change privacy modes."
             : !state.ready ? "Connect to the wallet to change privacy mode."
             : legacyEngine ? "Wallet connected. Update the wallet companion to use privacy modes."
             : p.changing ? "Applying privacy mode. Check the approval window if prompted."
             : chatBusy() ? "Finish the open request before changing privacy mode."
-            : p.error || (applied ? (mode === "enhanced" ? "Tor is used for chain traffic and remote models." : "")
-                : p.pending || p.mode ? "Privacy settings need to be reapplied before chat can resume."
-                : "Regular hasn’t been applied. Your current routing is still active.");
-        status.hidden = !message.textContent && apply.hidden;
-        if (applied && mode === "maximum") {
-            if (!zk.childElementCount) zk.append(...zkapiControls());
+            : p.error || (p.blocked ? "Apply a privacy mode again before chat can resume." : "");
+        status.hidden = !status.textContent;
+        if (p.mode === "maximum" && !p.blocked) {
+            if (!zk.childElementCount) zk.append(...(onboarding ? [manage] : zkapiControls()));
         } else if (zk.childElementCount) {
             zk.replaceChildren();
         }
+        onState(preview !== null);
     };
-    refreshPrivacyPanel();
-    if (panelProtocol >= 3) link?.postMessage({ t: "privacy_get" });
+    slider.oninput = slider.onchange = () => {
+        preview = modes[Number(slider.value)];
+        refresh();
+    };
+    return refresh;
 }
 
 function zkapiControls() {
@@ -716,14 +738,6 @@ function openSettings(body, showHelp) {
         try { await savePrefs(); toastMsg("Fallback saved for the next pipeline session."); }
         catch { extensionPrefs.fallbackModel = previous; toastMsg("Could not save fallback model."); }
     }));
-    const safety = setupSelect("Document safety", [["easy","Easy"],["medium","Medium"],["hard","Hard"]], extensionPrefs.safety || "medium");
-    safety.select.onchange = async () => {
-        const previous = extensionPrefs.safety || "medium";
-        extensionPrefs.safety = safety.select.value;
-        try { await savePrefs(); }
-        catch { extensionPrefs.safety = safety.select.value = previous; toastMsg("Could not save document safety."); }
-    };
-    const safetySection = disclosure("Safety", safety.wrap, el("div", "note", "Changing level starts a new pipeline session on your next message. Reattach documents you want to use."), flag);
 
     const data = el("div");
     data.append(el("div", "line", "Conversations are saved in this browser profile only. They hold what you saw in the chat, never passwords or file contents."));
@@ -738,8 +752,9 @@ function openSettings(body, showHelp) {
     data.append(act);
 
     const help = disclosure("Help", helpPage());
-    body.append(modelSettings, localFallback, disclosure("Onboarding", setupButton("Run setup again", restartSetup)),
-        safetySection, disclosure("Conversations", data), help);
+    body.append(modelSettings, filteringControls("settings-filtering"), localFallback,
+        disclosure("Wallet security", flag), disclosure("Onboarding", setupButton("Run setup again", restartSetup)),
+        disclosure("Conversations", data), help);
     if (showHelp) {
         help.open = true;
         help.firstChild.focus();

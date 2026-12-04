@@ -441,6 +441,10 @@ fn daemon_end_to_end() {
         matches!(c.recv(), FromEngine::Ready { password_set: false, ref payers, .. } if payers.is_empty())
     );
 
+    assert!(done(c.query(Query::Caps)).0);
+    let off = c.settings("deny_reads");
+    assert!(done(c.answer(&off, Answer::Yes)).0);
+
     // No client can choose the first policy password, or do what needs one before it is
     // set: the first to ask would own it (BUG-12). It is set outside the socket.
     for action in ["change_password", "allow_reads"] {
@@ -1462,6 +1466,16 @@ fn agent_origin(c: &mut Client) {
     assert!(matches!(prompt(&p), Prompt::Approve { .. }), "{p:?}");
     assert_eq!(done(c.answer(&p, Answer::Cancel)).1, "declined");
 
+    // D221: what changes the rules or the wallet is refused for an agent, by the engine itself.
+    for barred in [
+        json!({"intent": "preferences", "unsaved_payees": "allow"}),
+        json!({"intent": "settings", "action": "deny_reads"}),
+        json!({"intent": "directory", "changes": [{"change": "tag_add", "name": "agentstag"}]}),
+    ] {
+        let (ok, code, data) = done(c.submit(agent(barred.clone())));
+        assert!(!ok && code == "refused", "{barred}: {code} {data}");
+    }
+
     // An agent paying a saved payee: labelled, straight to the card.
     let p = c.submit(agent(pay("0.001")));
     assert_eq!(
@@ -1837,12 +1851,32 @@ fn batching_edges(c: &mut Client, url: &str, payer: Address) {
     let (ok, code_, msg) = done(c.submit(pay_to(&[carol, dave], &[&much, &much])));
     assert!(!ok && code_ == "preflight_failed", "{code_} {msg}");
 
-    // The node refuses the first transaction (the wallet was emptied while the card was
-    // open): it is not paid, and the second, whose nonce would sit behind the gap, is not
-    // sent. Both stop counting, and the nonce is reused by the next payment.
+    // The wallet is emptied while the card is open: the second simulation, after the
+    // password and before signing, sees it, and nothing is signed or sent (D223).
     let funds = balance(url, &payer.to_string());
     let p = c.submit(pay_to(&[carol, dave], &["0.001", "0.001"]));
     rpc(&["anvil_setBalance", &payer.to_string(), "0x1"]);
+    let (ok, code_, data) = approve(c, &p);
+    assert!(!ok && code_.starts_with("simulation_"), "{code_} {data}");
+    assert!(data.get("txs").is_none(), "nothing signed: {data}");
+    rpc(&[
+        "anvil_setBalance",
+        &payer.to_string(),
+        &format!("0x{funds:x}"),
+    ]);
+
+    // The node refuses the first transaction (the wallet's nonce moved on while the card was
+    // open, which a simulation doesn't check): it is not paid, and the second, whose nonce
+    // would sit behind the gap, is not sent. Both stop counting.
+    let p = c.submit(pay_to(&[carol, dave], &["0.001", "0.001"]));
+    let nonce: u64 = cast(&["nonce", &payer.to_string(), "--rpc-url", url])
+        .parse()
+        .unwrap();
+    rpc(&[
+        "anvil_setNonce",
+        &payer.to_string(),
+        &format!("0x{:x}", nonce + 1),
+    ]);
     let (ok, code_, data) = approve(c, &p);
     assert!(!ok && code_ == "not_sent", "{code_} {data}");
     assert_eq!(data["txs"][0]["status"], "failed");

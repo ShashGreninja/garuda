@@ -55,9 +55,10 @@ func TestRecommendSystemPieces(t *testing.T) {
 	if p.Office != "present" || p.Browser != "present" {
 		t.Fatalf("got %+v", p)
 	}
-	// zkAPI's client has no macOS build: regular privacy only, said in a note.
-	if p.ZKAPI || p.Privacy != "regular" || !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "zkAPI") }) {
-		t.Fatalf("macOS must offer regular privacy only, with a note: %+v", p)
+	// zkAPI's client has no macOS build: no Maximum, said in a note; Enhanced (Tor) is the
+	// default, as on Linux (D203).
+	if p.ZKAPI || p.Privacy != "enhanced" || !slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "zkAPI") }) {
+		t.Fatalf("macOS must default to Enhanced and say Maximum isn't offered: %+v", p)
 	}
 	old := mac(16, false, false)
 	old.Major = 13
@@ -107,5 +108,13 @@ func TestModelSettings(t *testing.T) {
 	}
 	if pl, ex := read(Plan{QLLM: "remote", PLLM: "local"}); pl != (role{"ollama", plannerLocal}) || ex == nil || ex.Provider != "openrouter" {
 		t.Errorf("a remote extractor beside a local planner: %+v %+v", pl, ex)
+	}
+	// Model calls go through Tor at every level but Regular (D203).
+	for level, want := range map[string]bool{"regular": false, "enhanced": true, "maximum": true} {
+		var v struct{ Tor bool }
+		json.Unmarshal(modelSettings(Plan{QLLM: "remote", PLLM: "remote", Privacy: level}), &v)
+		if v.Tor != want {
+			t.Errorf("%s: models.json tor = %v", level, v.Tor)
+		}
 	}
 }

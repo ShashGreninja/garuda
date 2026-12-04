@@ -82,6 +82,8 @@
     "ef_pipeline_ingest_rejections_total": {"kind": "counter", "labels": ["code"]},
     "ef_pipeline_interpreter_total": {"kind": "counter", "labels": ["outcome"]},
     "ef_pipeline_gate_total": {"kind": "counter", "labels": ["outcome"]},
-    "ef_pipeline_reader_verdicts_total": {"kind": "counter", "labels": ["source", "band"]}
+    "ef_pipeline_reader_verdicts_total": {"kind": "counter", "labels": ["source", "band"]},
+    "ef_pipeline_memory_scrubbed_total": {"kind": "counter", "labels": ["code"]},
+    "ef_pipeline_documents_attached_total": {"kind": "counter", "labels": ["backend"]}
   }
 }

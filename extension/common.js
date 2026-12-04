@@ -135,6 +135,8 @@ const CODE_WORDS = {
     stale: "That request was too old to run. Ask again.",
     policy_denied: "Your policy doesn't allow this, so nothing was sent.",
     preflight_failed: "The wallet couldn't prepare this payment. Nothing was sent.",
+    simulation_failed: "Simulated on the network first, this payment would fail. Nothing was signed.",
+    simulation_changed: "What this payment would do changed after the card was shown. Nothing was signed; try again.",
     keystore_mismatch: "That keystore doesn't match the wallet. Nothing was sent.",
     signing_failed: "Signing failed. Nothing was sent.",
     not_sent: "Some or all payments were not sent.",
@@ -155,7 +157,7 @@ function codeWords(m) {
     let text = CODE_WORDS[m.code] || "The wallet refused this. Nothing was sent.";
     if (m.code === "bad_rpc" && /connection refused/i.test(m.message)
         && /http:\/\/(?:127\.0\.0\.1|localhost):8545(?:\/|\s|$)/.test(m.message)) {
-        return "The local RPC on port 8545 is offline. Start Anvil for local testing or choose a provider for your testnet.";
+        return "The local Anvil network is unavailable. Close and reopen the wallet and try again. If it stays offline, update or reinstall the wallet companion. You can still select a public testnet.";
     }
     if (m.code === "unsupported" && m.data?.intent === "rate") return "Exchange rate unavailable.";
     if (m.code === "unsupported" && m.data && m.data.intent) text = `"${m.data.intent}" isn't built yet.`;

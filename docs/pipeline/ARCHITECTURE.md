@@ -17,7 +17,7 @@ Rate asset symbols are grounded in user messages. The gate also checks named USD
 
 The planner receives a code-written summary of rate and payment asset support. When wallet result notes match the released requests in order, the pipeline pairs rate symbols with coarse outcome codes for follow-ups; quote values and engine messages stay out of model context (D76).
 
-The terminal wallet sends `clear` to drop the graph's conversation memory, earlier grounding text, result notes, and inline sources. Explicit attachments survive that command. `detach` removes their handles, and new attachments get fresh handles (D127).
+The terminal wallet sends `clear` to drop the graph's conversation memory, earlier grounding text, result notes, and inline sources. Explicit attachments survive that command. `detach` removes their handles, and new attachments get fresh handles (D134).
 
 ## Docs in this folder
 
@@ -36,7 +36,7 @@ Guide for adding an intent or tool: `.agents/skills/adding-a-utility/SKILL.md`.
 | Task | Command |
 |---|---|
 | Whole system on anvil | `policy-engine/scripts/demo.sh` (daemon, `wallet` TUI, this pipeline as its child; [new/RUN-E2E.md](new/RUN-E2E.md)) |
-| Chat | the `wallet` TUI, or the browser extension through `wallet-host` ([../policy-engine/EXTENSION-CAMEL.md](../policy-engine/EXTENSION-CAMEL.md), D81); both start `python -I -m pipeline.serve` ([../PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55). `/attach <file>` and `/safety <level>` are wallet commands; the extension has an attach button |
+| Chat | the `wallet` TUI, or the browser extension through `wallet-host` ([../policy-engine/EXTENSION-CAMEL.md](../policy-engine/EXTENSION-CAMEL.md), D81). Both start `python -I -m pipeline.serve` ([../PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55). The TUI has `/attach <file>` and `/filter <mode>`. The extension has an attach button and a Document filtering selector. |
 | Offline tests | `uv run pytest` (scripted models, fake wallet relay, the real daemon if built); test types, tags and every suite: [../TESTING.md](../TESTING.md) |
 | Live tests | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live` (Ollama if running, else OpenRouter with the key in `pipeline/.env`) |
 | Regenerate intent schemas | `uv run python -m pipeline.catalog.export` |
@@ -64,7 +64,7 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/gate/` | the release gate |
 | `pipeline/core/telemetry.py` | spans and metrics as `OT` lines on stderr, relayed by the front end (D114, [../OBSERVABILITY.md](../OBSERVABILITY.md)); off unless `EF_OTEL=1` |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
-| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (direct provider in normal mode; role-tagged UDS in zkAPI mode), errors, progress, schemas, security, `nodump.py` |
+| `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (local roles use Ollama, and remote roles use the role-tagged wallet socket in Maximum privacy, D127), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
 | `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
 
@@ -95,7 +95,7 @@ attach <file> ─► ocr/extract.py read_document ─► injection/doc_model.py 
 
 - Runs in its own short process (`python -m pipeline.readers.document`) when the file is attached, before any model sees anything. The interpreter later gets only the prepared readable lines.
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
-- Safety level easy / medium (default) / hard: the wallet's `/safety <level>` command (PIPELINE-STDIO `safety`), `config.safety`, or `PIPELINE_INJECTION_LEVEL` in tests.
+- The front ends map Regular, Enhanced and Maximum to the pipeline's safety levels `easy`, `medium` (default) and `hard`. The child reads `config.safety` or a PIPELINE-STDIO `safety` message. Tests can set `PIPELINE_INJECTION_LEVEL`.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
 - Code copied from branch `f010102_ocr_injection` and adapted (D36). The document model (D117: v3.3's encoder fine-tuned with the web model's recipe, INJECTION and PAYMENT_CHANGE outputs with a chunk head and a per-line head each, int8 ONNX; a line either output marks is flagged as an injection line) replaced v3.3 (`goohhhhhhh/649`); it uses `web_model.py`'s line arithmetic and is downloaded once with `uv run python -m pipeline.injection.download` (three files with SHA-256 pins) into the git-ignored `pipeline/injection/models/injection_classifier/` (or `$INJECTION_MODEL_DIR`); the repository is private, so it needs a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or typed when asked (D108, `injection/hf_token.py`). System tools: tesseract 5.x, LibreOffice.
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).

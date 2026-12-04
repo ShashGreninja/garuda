@@ -1366,6 +1366,13 @@ Regular, Enhanced, and Maximum replace the separate Tor and inference controls. 
 
 Setup groups wallet and network before reviewing models and privacy. The existing Settings and Privacy panels handle changes and return to setup when closed. Payment defaults uses the same tab strip as Recurring, Payees, and Requests. Approval opens at 420 by 640 pixels where the display allows it. The popup sits on the browser-content side of the panel and scrolls long cards.
 
+### D202. Ship Anvil with the Ubuntu extension companion (`extension`) (2026-12-04)
+
+The companion bundles Foundry 1.9.0 and starts a persistent Anvil node through systemd. The node listens only at the pinned loopback URL and starts without unlocked accounts. Keeping its lifecycle in the installer lets the existing network picker and engine chain-ID checks work without adding any browser or pipeline controls for launching processes. Anvil startup failure does not prevent the companion from starting the engine for public testnets.
+
+### D203. Configure Filtering and preview Privacy during browser setup (`extension`) (2026-12-04)
+
+Setup puts the model forms and Filtering on the second screen and Privacy on the third, superseding the setup flow in D200. Settings shows Filtering below the forms and keeps password and session flag operations under Wallet security. Filtering labels map to the existing safety levels and thresholds. Privacy previews routing before an explicit Apply, so reading about a mode cannot trigger a routing change or approval.
 ### D201. An agent's request is labelled on every prompt, and its risky requests need the policy password (`MVP_audit_fixes`) (2026-12-03)
 - **The bug (audit H1, pipeline INADEQUACIES 41):** an agent writes both the script and the "user's words" the gate grounds it in, so an injection the agent read can release `pay 0x<attacker> 0.3`; the card didn't say an agent asked, and the keystore password was the only step.
 - **Choice:** the wallet stamps meta 102 `agent` and 101 `mcp:<name>:<key fingerprint>` itself for a plan from its agent socket, overwriting the pipeline child's. `daemon::submit` turns them into `Conn::origin` (`origin_of`: a malformed 101 still marks the request as an agent's), which every `prompt` of that request carries as `origin` (engine-proto, ENGINE-SOCKET.md). The wallet draws "⚠ Requested by your agent claude-code (key 1a2b3c4d), not typed in this wallet" on the prompt and in the chat; the extension's approval window draws it too. `daemon::agent_password` asks the policy password, with the origin in its reason, before an agent's payment to an address that isn't a saved payee (before the cap check, with the card as its summary), a recurring setup (`recurring::create`), a mandate change (`recurring::change`) and a deposit move (`autopay::manage`).
@@ -1424,9 +1431,84 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 - **Left:** `cast` still reads (balance, nonce, gas, receipts) and publishes, from PATH; a fake one can lie about those or not broadcast, but not change what is signed (INADEQUACIES 7).
 - **Tests:** `engine/tests/fake_cast.rs` (regression `F-SIGN-1`: a fake `cast` first on PATH that prints a mainnet transfer to another address; it fails on the code before this change), and in `cast.rs` the bytes for a transfer, a call with calldata, a contract creation and zero values compared with real `cast mktx --raw-unsigned` (skipped without Foundry unless `TEST_REQUIRE_TOOLS=1`), a golden transfer, and the tip check.
 
-### D210. Validate and document the terminal wallet commands (`MVP-tux-commands`) (2026-12-04)
+### D210. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
+- Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
+- Regular connects directly. Enhanced uses Tor for chain traffic and remote inference. Maximum uses Tor for chain traffic and the zkAPI client's loopback SOCKS5 relay for remote inference. Maximum stays selected while setup is pending. Its remote model calls fail when the protected route is unavailable. Local roles still use Ollama. The installer supplies the wallet's model settings, engine Tor flag, and zkAPI mode file.
+- The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
+- Payment displays use exact Sending totals, compact balances and fees, and exact values on hover. The approval card shows the network and full recipient address. Cap utilization is based on the engine's resolved amounts. A weekly breach takes precedence in the warning. The existing policy and keystore password checks still run in the engine.
+
+### D211. Align card text and lay out mouse controls with their hit areas (`MVP-TUI-TUX`) (2026-12-04)
+
+- Continuation lines use the original value column for labeled fields and the text column for lists. Long unbroken values can span several rows. Each visible part of a shortened value retains its exact-value hover.
+- Cards pack whole action buttons onto rows and calculate click targets from the same layout. The mouse wheel scrolls long card bodies while the action buttons stay visible. Buttons use brackets and a distinct background, with hover feedback and keyboard access.
+- The approval card puts the exact Sending amount first and keeps the password field beside Approve and Decline. Payment and tag selection have their own buttons. Pipeline questions and Preferences expose their choices as buttons, with an explicit Apply or Configure action for staged preferences.
+
+### D212. Use solid button surfaces in the wallet (`MVP-TUI-TUX`) (2026-12-04)
+
+- Buttons use a filled background and horizontal padding. The fill spans every row of a wrapped button and the full mouse hit area. Hover and keyboard focus distinguish the active controls.
+
+### D213. Keep wallet navigation fixed in the header (`MVP-TUI-TUX`) (2026-12-04)
+
+- Home, Chat and Preferences are anchored to the right edge. The header reserves space for the history arrows at widths that show them. Wallet, network and status text use the remaining space on the left.
+
+### D214. Show the zkAPI shortcut in Maximum privacy (`MVP-TUI-TUX`) (2026-12-04)
+
+- The footer shows the zkAPI button while Maximum privacy is selected, including when setup is pending. Regular and Enhanced omit the button.
+
+### D215. Give the transaction panel room below navigation (`MVP-TUI-TUX`) (2026-12-04)
+
+- The side panel starts one row below the navigation and keeps its lower edge next to the composer. Its body text starts one row below the tab border. The title drops its status note when the available width would cut it off.
+
+### D216. Improve the payments table in Chat (`MVP-TUI-TUX`) (2026-12-04)
+
+- The table shows complete UTC dates for both SQL and ISO timestamps, with month and day at narrower widths. Amounts and fees align to the right. The fee column puts its unit in the heading.
+- Wider layouts leave space between columns and limit the width used for names. Alternating backgrounds and status colours help track rows. Hover reveals the original timestamp, clipped text, exact amounts and fees, and full identifiers.
+
+### D217. Animate the return to Home and space Preferences actions (`MVP-TUI-TUX`) (2026-12-04)
+
+- The Garuda wordmark slides both ways between Home and Chat, including when using the navigation history. On short terminals it returns as the compact Garuda label.
+- The Preferences actions have a blank row above them, including when the settings scroll. The footer also leaves a blank row above the bottom border when there is room.
+
+### D218. Keep wallet effects on panel borders and button fills (`MVP-TUI-TUX`) (2026-12-04)
+
+- TachyonFX fades neutral card outlines in over 160 ms and eases in button hover fills over 100 ms. Warning borders appear immediately and controls respond during the fades. Monochrome mode uses an immediate hover underline.
+
+### D219. Make wallet motion easier to see (`MVP-TUI-TUX`) (2026-12-04)
+
+- Edits to the Ask field start a sky-blue trace around its border. The trace continues as the user types and fades after a pause. Dialog fields and password prompts use their own focus styles.
+- Neutral card outlines fade from sky blue over 320 ms. Buttons ease to a blue hover fill over 180 ms and retain their text colour.
+
+### D220. Show document filtering beside the composer (`MVP-TUI-TUX`) (2026-12-04)
+
+- The TUI puts Document filtering directly below Privacy mode in Preferences. The Filtering button below Ask sits beside Keyboard shortcuts and shows the active mode. Clicking it or typing `/filter` opens the setting. Adding `regular`, `enhanced` or `maximum` applies a mode and saves it in the wallet's private config.
+- Both front ends label the existing `easy`, `medium` and `hard` levels Regular, Enhanced and Maximum. Enhanced is the default. The TUI sends the existing `safety` message to a running child, and passes the saved value when it starts a new child.
+
+### D221. The engine refuses an agent's request outside its allowlist (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** pipeline D130 is in the pipeline, which runs LLM output and is untrusted. The engine must hold the same line on its own.
+- **Choice:** `daemon/mod.rs` `AGENT_INTENTS` (the same eight). In `submit`, a request whose origin is an external agent and whose intent is not on the list is recorded as `refused` and answered "<intent> isn't available to an external agent; change it in the wallet instead". Typed requests are unchanged.
+- **Tests:** `engine/tests/daemon.rs` `agent_origin`: agent `preferences`, `settings` and `directory` are refused.
+
+### D222. An allowed agent may send at most ten plans in ten minutes (`MVP_audit_fixes01`) (2026-12-03)
+- **Why:** D180 asks the user once per agent per session, and pipeline D131 asks once per plan. An agent that was talked into a loop could still bury the user in questions until one is answered yes by habit.
+- **Choice:** `wallet/src/agent.rs` keeps each paired agent's run times; `verdict` returns `Limited` once it has run `RATE_PLANS` (10) plans within `RATE_WINDOW` (10 minutes). The wallet turns the plan away unasked with "this agent sent too many requests in the last ten minutes; try again later" and logs it in `/agent log`. Each agent has its own budget; the window slides.
+- **Tests:** `agent.rs` `an_allowed_agent_cant_flood_the_user_with_plans`.
+
+### D223. A payment's transactions are simulated on the node before the card and again before signing (`MVP_transaction_simulation`) (2026-12-04)
+- **Why (the PS's intent and signing and attack resistance criteria; MetaMask's and Rabby's pre-sign previews; Blockaid on simulation evasion; the WalletProbe paper; Stacks post-conditions):** before this, the engine checked a payment by balances and `eth_estimateGas`, which catches a revert but not what the transaction actually moves. The card showed what was asked, not what the chain would do. Wallets that do show it send the transaction to a simulation company first (Blockaid, Tenderly, Alchemy): an intermediary this wallet doesn't use.
+- **Choice:** `daemon/simulate.rs`. After the unsigned transactions are built, the engine sends exactly those calls, in order and in one block, to the network's own node with `eth_simulateV1` (the standard JSON-RPC method, execution-apis), `traceTransfers` on, through `cast::rpc`: Tor, URL scrubbing and telemetry as for every call. From the transfer logs it sums what each address gains or loses per asset (ETH from the method's `0xeee…` emitter, USDC and USDT by their pinned addresses, any other token by its address) and compares that with the request: the payer pays each payee the amount on the card, and nothing else moves; any approval is a difference. Money passing through the engine's own contracts (a batch) nets out.
+  - The result goes to Cedar as a new context field, `simulation` (`pending`, `matched`, `mismatch`, `unavailable`). A new named forbid, `simulation-mismatch`, denies `mismatch`, is in `NEVER_OVERRIDDEN` and is recorded like every decision. `policy-engine/verify` proves no request is allowed when it is `mismatch`.
+  - A call that would fail stops with `simulation_failed`, naming the transaction and the node's reason.
+  - The card gets `simulation[]`: engine-written lines from the node's answer ("Simulated just now on sepolia (block N); gas aside, only this moves:", then one line per address and asset). The wallet draws them under "Simulated", the extension in a "Simulated before signing" section.
+  - After the keystore password and before signing, the same calls are simulated again. Anything but the movements the card showed (a payee that gained code, a token that changed, a call that now fails) stops with `simulation_changed`, and nothing is signed.
+- **Rejected: a local `anvil` fork when the node can't simulate.** `anvil` takes the node's URL only as `--fork-url` on its command line, where another user of the machine can read an API key in it, and it would not follow the Tor preference. A node without `eth_simulateV1` gives `unavailable`: the card says it wasn't simulated and the other checks still decide. Every contract the payment flow calls is a pinned token or the engine's own, so this loses the least.
+- **Scope:** `pay` (ETH, USDC, USDT, batched). Recurring setups, mandates, deposits and speed-ups still check with `eth_estimateGas` (with state overrides for an EIP-7702 delegation): ISSUES I58.
+- **Tests:** `simulate.rs` units (matching, money elsewhere, a different amount, an approval, money through a contract, a failing call, an unsupported node); `engine/tests/simulate.rs` on anvil with planted code (a "USDT" that pays a thief is a mismatch, a reverting call, a payee that gains code between the two simulations); `policy.rs` `a_simulation_that_doesnt_match_is_denied_even_with_the_password`; `verify` `nothing_is_allowed_when_the_simulation_didnt_match`; the USDT, daemon and wallet end-to-end tests now run every payment through it; `extension/tests/approve.test.js`.
+
+### D224. Validate and document the terminal wallet commands (`MVP-tux-commands`) (2026-12-04)
 
 - **Routing:** `/balance` submits the wallet-only status read directly. D138 still rejects explicit `/status <sections>`, the old weekly-cap command, and the other retired forms. Help topics, autocomplete and usage errors draw from the same list of command examples.
 - **Validation:** the wallet checks each funding and withdrawal argument before sending an intent. The documented bare `/withdraw` still selects all and requires approval. Invalid or ambiguous history, export and activity filters return usage guidance. The export grammar keeps format words separate from filter values.
 - **Display:** payment requests use the daemon's amount and asset, with the legacy ETH amount as a fallback. Bare `/panel` toggles the side panel. Debug changes only for the documented forms. Command hints include the leading slash.
-- **Session controls:** `/clear` clears the visible chat and the pipeline's conversation memory, as specified in D125. `/detach` and Ctrl+D remove attachment handles from the wallet and the pipeline. Engine records remain available. Both operations use the local messages in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md) and pipeline D127.
+- **Session controls:** `/clear` clears the visible chat and the pipeline's conversation memory, as specified in pipeline D134. `/detach` and Ctrl+D remove attachment handles from the wallet and the pipeline. Engine records remain available. Both operations use the local messages in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md) and pipeline D134.

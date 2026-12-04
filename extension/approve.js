@@ -155,6 +155,12 @@ function renderApprove(p) {
         for (const f of c.files || []) how.body.append(el("div", "line mono", `File: ${f}`));
         main.append(how.wrap);
     }
+    // What the transactions did when the engine simulated them on the node (D223): engine lines only.
+    if ((c.simulation || []).length) {
+        const sim = engineCard("Simulated before signing");
+        for (const s of c.simulation) sim.body.append(el("div", "line", s));
+        main.append(sim.wrap);
+    }
     main.append(row("Total", `${c.total_eth} ETH + gas up to ${c.max_fee_eth} ETH`));
 
     const pw = passwordField(`Keystore password for ${c.payer_name}`);

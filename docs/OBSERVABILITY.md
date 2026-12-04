@@ -88,6 +88,8 @@ All are cumulative and sent every 10 seconds; histograms are in seconds. The col
 | `ef_pipeline_ingest_rejections_total` | `code` | Messages stopped at ingest (secret scan, length) |
 | `ef_pipeline_interpreter_total`, `ef_pipeline_gate_total` | `outcome` | Interpreter and gate results |
 | `ef_pipeline_reader_verdicts_total` | `source`, `band` | Safety bands for documents, web pages and pastes |
+| `ef_pipeline_memory_scrubbed_total` | `code` | Memory lines replaced because they held document text (pipeline D128) |
+| `ef_pipeline_documents_attached_total` | `backend` | Files attached, by whether a remote model may read them (`remote`) or only a local one (`local`) (pipeline D132) |
 | `ef_telemetry_relay_rejected_total` | `reason` | Pipeline `OT` lines the front end refused |
 
 ## Dashboards and alerts

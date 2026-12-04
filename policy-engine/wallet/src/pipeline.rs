@@ -413,13 +413,17 @@ pub const TOPICS: &[Topic] = &[
         "attachments and document checks",
         &[
             (
-                "/attach ~/invoice.pdf",
-                "check and attach a file once the document classifier is installed (Ctrl+O)",
+                "/attach [--private] ~/invoice.pdf",
+                "check and attach a file (Ctrl+O); --private keeps it on this machine",
             ),
             ("/detach", "drop all attachments (Ctrl+D)"),
             (
+                "/filter [regular|enhanced|maximum]",
+                "view or change filtering for files, pasted text and web pages",
+            ),
+            (
                 "/safety easy|medium|hard",
-                "set the checks for files attached next",
+                "set document filtering using the level names",
             ),
         ],
     ),
@@ -1586,7 +1590,7 @@ mod tests {
     }
 
     /// Every help example backed by the parser reaches an action or renders its help.
-    // regression: policy engine D210
+    // regression: policy-engine D224
     #[test]
     fn every_help_example_runs() {
         let mut checked = 0;
@@ -1599,6 +1603,7 @@ mod tests {
                         | "/use"
                         | "/attach"
                         | "/detach"
+                        | "/filter"
                         | "/safety"
                         | "/prefs"
                         | "/preferences"
@@ -1986,7 +1991,7 @@ mod tests {
         );
     }
 
-    // regression: policy engine D210
+    // regression: policy-engine D224
     #[test]
     fn filters_keep_names_separate_from_dates_counts_and_formats() {
         use LogFormat::{Csv, Json, Rows};

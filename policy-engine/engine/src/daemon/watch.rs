@@ -521,6 +521,7 @@ fn replace(
             }
             _ => Vec::new(),
         },
+        simulation: Vec::new(),
         speed: None,
     };
     let signed = approve_and_sign(c, (re, &ctx.store_path), payer, card, &[unsigned])?;

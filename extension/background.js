@@ -625,7 +625,7 @@ function onView(role, m, source) {
             if (m.safety !== undefined) msg.safety = m.safety;
             if (typeof m.fallback_model === "string") msg.fallback_model = m.fallback_model;
             if (typeof m.wallet === "string" && m.wallet.length <= 32) msg.wallet = m.wallet;
-            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content }));
+            if (files.length) msg.attachments = files.map((f) => ({ filename: f.filename, content: f.content, private: f.private === true }));
             if (!toHost(msg)) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;

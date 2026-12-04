@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ef-wallet": {
+      "command": "/opt/ef-pipeline/venv/bin/python",
+      "args": ["-I", "-m", "pipeline.mcp"],
+      "cwd": "/opt/ef-pipeline/app"
+    }
+  }
+}

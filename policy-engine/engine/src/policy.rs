@@ -77,15 +77,46 @@ impl Verdict {
 }
 
 /// Rules the policy password can't get past (the policy doesn't check `passwordVerified`).
-pub const NEVER_OVERRIDDEN: [&str; 2] = ["unknown-asset", "unsaved-blocked"];
+pub const NEVER_OVERRIDDEN: [&str; 3] = ["unknown-asset", "unsaved-blocked", "simulation-mismatch"];
+
+/// Where a request's simulation stands, for the policy's `simulation` context (D223).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Simulation {
+    /// Not simulated yet: before the transactions are built.
+    Pending,
+    Matched,
+    Mismatch,
+    /// The node can't simulate; the card says so.
+    Unavailable,
+}
+
+impl Simulation {
+    pub fn name(self) -> &'static str {
+        match self {
+            Simulation::Pending => "pending",
+            Simulation::Matched => "matched",
+            Simulation::Mismatch => "mismatch",
+            Simulation::Unavailable => "unavailable",
+        }
+    }
+}
 
 pub fn allows(tx: &ResolvedTx, password_verified: bool) -> Result<bool> {
     evaluate(tx, password_verified).map(|v| v.allowed)
 }
 
 pub fn evaluate(tx: &ResolvedTx, password_verified: bool) -> Result<Verdict> {
+    evaluate_simulated(tx, password_verified, Simulation::Pending)
+}
+
+/// [`evaluate`] once the request has been simulated (D223).
+pub fn evaluate_simulated(
+    tx: &ResolvedTx,
+    password_verified: bool,
+    simulation: Simulation,
+) -> Result<Verdict> {
     let mut span = telemetry::Span::start("engine.cedar");
-    let r = decide(POLICY, tx, password_verified);
+    let r = decide(POLICY, tx, password_verified, simulation);
     // An evaluation error is a denial (fail closed); it is counted apart so it shows.
     let decision = match &r {
         Ok(v) if v.allowed => "allow",
@@ -130,7 +161,12 @@ fn long(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
 
-fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<Verdict> {
+fn decide(
+    policy_src: &str,
+    tx: &ResolvedTx,
+    password_verified: bool,
+    simulation: Simulation,
+) -> Result<Verdict> {
     let (schema, _) = Schema::from_cedarschema_str(SCHEMA)?;
     let policies = PolicySet::from_str(policy_src).map_err(|e| anyhow!("policy: {e}"))?;
     let validation = Validator::new(schema.clone()).validate(&policies, ValidationMode::Strict);
@@ -168,6 +204,7 @@ fn decide(policy_src: &str, tx: &ResolvedTx, password_verified: bool) -> Result<
             "payeeAgeSecs": age,
             "cooloffSecs": long(p.cooloff_secs),
             "passwordVerified": password_verified,
+            "simulation": simulation.name(),
         }),
         Some((&schema, &action)),
     )?;
@@ -418,8 +455,26 @@ pub(crate) mod tests {
         // Long overflow inside the permit: Cedar would skip the policy; we must stop instead.
         let bad = r#"permit (principal, action == Action::"send", resource)
             when { context.amount + 9223372036854775807 > 0 };"#;
-        let err = decide(bad, &tx(5, 5, None, None), false).unwrap_err();
+        let err = decide(bad, &tx(5, 5, None, None), false, Simulation::Pending).unwrap_err();
         assert!(err.to_string().contains("evaluation error"), "{err}");
+    }
+
+    // regression: D223
+    #[test]
+    fn a_simulation_that_doesnt_match_is_denied_even_with_the_password() {
+        let t = tx(5, 5, None, None);
+        for s in [
+            Simulation::Pending,
+            Simulation::Matched,
+            Simulation::Unavailable,
+        ] {
+            assert!(evaluate_simulated(&t, false, s).unwrap().allowed, "{s:?}");
+        }
+        for password in [false, true] {
+            let v = evaluate_simulated(&t, password, Simulation::Mismatch).unwrap();
+            assert!(!v.allowed);
+            assert_eq!(v.final_denial(), Some("simulation-mismatch"));
+        }
     }
 
     // The cap boundary: mutation testing found caps.rs `>` could become `>=` unnoticed.

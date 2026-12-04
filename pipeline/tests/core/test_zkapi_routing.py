@@ -166,6 +166,26 @@ def test_wallet_pipeline_config_selects_zkapi_mode_and_requires_its_socket(tmp_p
         settings_from({**cfg, "inference": {"mode": "zkapi", "proxy_socket": None}})
 
 
+@pytest.mark.regression("pipeline D127")
+def test_maximum_leaves_a_local_role_on_ollama(tmp_path, monkeypatch):
+    from pipeline.core import models
+    from pipeline.serve import settings_from
+
+    cfg = {
+        "pllm": {"primary": {"backend": "remote", "endpoint": "selected", "model": "planner"}},
+        "qllm": {"primary": {"backend": "local", "model": "extractor"}},
+        "remote": {},
+        "inference": {"mode": "zkapi", "proxy_socket": str(tmp_path / "wallet.sock")},
+    }
+    settings = settings_from(cfg)
+    local, zkapi = object(), object()
+    monkeypatch.setitem(models.KINDS, "local", lambda *_: local)
+    monkeypatch.setattr(models, "_zkapi", lambda *_: zkapi)
+    make = models.default_factory(settings)
+    assert make(settings.qllm.primary, "qllm", {}, 1) is local
+    assert make(settings.pllm.primary, "pllm", {}, 1) is zkapi
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("role", ["pllm", "qllm"])
 def test_normal_mode_uses_direct_provider_api_without_wallet_socket(role, tmp_path):

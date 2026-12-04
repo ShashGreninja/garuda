@@ -235,7 +235,7 @@ impl App {
             .collect();
         let mut text = format!("All set. Try, with your own names:\n{}", lines.join("\n"));
         if !ok {
-            text += "\nUse /allow reads to let the pipeline read wallet data.";
+            text += "\nThe wallet could not load your names from the engine.";
         }
         self.say(Who::Wallet, text);
         self.onboard.step = None;
@@ -278,10 +278,8 @@ impl App {
                 self.hello();
             }
             "set up" | "setup" | "yes" if step == Step::Zkapi => {
-                match self.set_zkapi_enabled(true) {
-                    Ok(()) => self.say(Who::Note, "Opening zkAPI setup in a new terminal…"),
-                    Err(e) => self.say(Who::Error, format!("zkAPI: {e}")),
-                }
+                self.request_privacy(crate::prefs::Privacy::Maximum);
+                self.say(Who::Note, "Open F7 to finish Maximum privacy setup.");
                 self.onboard_enter(step.next());
             }
             _ if step == Step::Zkapi => self.say(Who::Note, "Type `set up` or `skip`."),
@@ -373,7 +371,7 @@ mod tests {
     fn ready(re: &str, password_set: bool, payers: &[&str]) -> FromEngine {
         serde_json::from_value(json!({"type": "ready", "re": re, "version": 1,
             "network": "anvil", "chain_id": 31337, "payers": payers,
-            "password_set": password_set, "pipeline_reads": false, "rpc": "local"}))
+            "password_set": password_set, "pipeline_reads": false, "tor": false, "rpc": "local"}))
         .unwrap()
     }
 
@@ -392,7 +390,11 @@ mod tests {
         app.models.dir = Some(dir.clone());
         app.zkapi_start(); // as at launch: the saved mode (off)
         ZK_INSTALLED.with(|z| z.set(true));
-        app.engine(ready("x", true, &["savings"]));
+        let mut installed = ready("x", true, &["savings"]);
+        if let FromEngine::Ready { tor, .. } = &mut installed {
+            *tor = true;
+        }
+        app.engine(installed);
         type_in(&mut app, "onboard");
         for _ in 0..4 {
             type_in(&mut app, "skip");
@@ -406,7 +408,15 @@ mod tests {
         assert!(logged(&app, Who::Note, "Type `set up` or `skip`."));
         type_in(&mut app, "set up");
         assert!(app.zkapi_mode.enabled(), "saved as on");
-        assert!(app.zkapi_setup_pending, "the setup terminal opens next");
+        assert!(
+            app.zk_starting,
+            "the protected route is checked in the background"
+        );
+        assert!(logged(
+            &app,
+            Who::Note,
+            "Open F7 to finish Maximum privacy setup."
+        ));
         assert_eq!(app.onboard.step, Some(Step::Finish));
         // Already on, or not installed: no step 6.
         type_in(&mut app, "onboard");
