@@ -1,7 +1,7 @@
-# Ephemery RPC & Indexer Documentation
+# Testnet RPC & Indexer Documentation
 
-> **Scope:** A self-contained Ephemery execution + consensus node (`geth` + `lighthouse`) and a network-wide PostgreSQL indexer (`indexer-daemon` JSON-RPC and `indexer-graphql` read-only GraphQL), orchestrated by [`compose.yaml`](compose.yaml).
-> Every indexed answer comes from chain data in PostgreSQL (one schema per Ephemery chain, `chain_<id>`); live state, mempool reads, and broadcasts are forwarded to Geth.
+> **Scope:** A self-contained testnet execution + consensus node (`geth` + `lighthouse`, defaulting to **Sepolia** with options for **Hoodi** and **Ephemery**) and a network-wide PostgreSQL indexer (`indexer-daemon` JSON-RPC and `indexer-graphql` read-only GraphQL), orchestrated by [`compose.yaml`](compose.yaml) (and [`compose.ephemery.yaml`](compose.ephemery.yaml)).
+> Testnets only (`sepolia`, `hoodi`, `ephemery`). Every indexed answer comes from chain data in PostgreSQL (one schema per chain, `chain_<id>`); live state, mempool reads, and broadcasts are forwarded to Geth.
 
 ---
 
@@ -32,9 +32,9 @@
      internal net  ▼                             │ http://geth:8545               │ internal net
         ┌─────────────────────┐                  ▼                                ▼
         │  indexer-db         │       ┌──────────────────────┐        ┌───────────────────────────┐
-        │  Postgres 17        │◄──────┤  geth (Ephemery EL)  │◄──────►│  lighthouse (Ephemery CL) │
-        │  schema chain_<id>  │ (read)│  pk910/ephemery-geth │  8551  │  pk910/ephemery-lighthouse│
-        │  volume indexer-pg  │       │  RPC/WS 127.0.0.1:8545│ (JWT) │  Beacon API 127.0.0.1:3500│
+        │  Postgres 17        │◄──────┤  geth (EL client)    │◄──────►│  lighthouse (CL client)   │
+        │  schema chain_<id>  │ (read)│  client-go / ephemery│  8551  │  lighthouse / ephemery    │
+        │  volume indexer-pg  │       │  RPC :8545 / WS :8546│ (JWT) │  Beacon API 127.0.0.1:3500│
         └─────────────────────┘       └──────────────────────┘        └───────────────────────────┘
 ```
 
@@ -43,18 +43,34 @@
 | Service | Image / Build | Host Ports | Role |
 |---|---|---|---|
 | `jwt-init` | `alpine:3.20` | — | One-shot container that generates a 32-byte Engine API JWT secret in the shared `jwt` volume (`/jwt/jwtsecret`) if missing |
-| `geth` | `pk910/ephemery-geth:latest` | `127.0.0.1:8545` (HTTP & WS), `30303/tcp+udp` (P2P) | Ephemery execution client (`eth`, `net`, `web3`, `txpool`) with automatic Ephemery reset handling; Engine API on `8551` |
-| `lighthouse` | `pk910/ephemery-lighthouse:latest` | `127.0.0.1:3500` (Beacon HTTP), `9000/tcp+udp` (P2P) | Ephemery consensus client connected to `http://geth:8551` via `/jwt/jwtsecret`, with automatic reset handling |
+| `geth` | `ethereum/client-go:stable` (or `pk910/ephemery-geth:latest` via `compose.ephemery.yaml`) | `127.0.0.1:8545` (HTTP), `127.0.0.1:8546` (WS), `30303/tcp+udp` (P2P) | Execution client (`eth`, `net`, `web3`, `txpool`) defaulting to `--sepolia`; Engine API on `8551` |
+| `lighthouse` | `sigp/lighthouse:latest` (or `pk910/ephemery-lighthouse:latest` via `compose.ephemery.yaml`) | `127.0.0.1:3500` (Beacon HTTP), `9000/tcp+udp` (P2P) | Consensus client connected to `http://geth:8551` via `/jwt/jwtsecret` (checkpoint sync enabled by default on Sepolia) |
 | `indexer` | `./apps/indexer` (`indexer-daemon`) | `127.0.0.1:9301` → `3000` | Ingest daemon, 30 `idx_*` JSON-RPC methods, response cache, and Geth pass-through |
 | `graphql` | `./apps/indexer` (`indexer-graphql`) | `127.0.0.1:9302` → `3000` | Read-only GraphQL API and GraphiQL explorer over PostgreSQL |
 | `indexer-db` | `postgres:17-alpine` | None (internal network `indexer-db` only) | PostgreSQL 17 storage with per-chain schemas (`chain_<chain_id>`) |
 
-### Start & Verify Locally
+### Network Options & Starting Locally
 
+**Sepolia (default):**
 ```sh
 cd rpc
-docker compose up -d --build
+# Optional: set START_BLOCK to a recent Sepolia block to avoid backfilling from genesis
+START_BLOCK=0 docker compose up -d --build
 ```
+
+**Hoodi:**
+```sh
+cd rpc
+NETWORK=hoodi CHECKPOINT_SYNC_URL=https://hoodi.beaconstate.ethstaker.cc docker compose up -d --build
+```
+
+**Ephemery (auto-resetting testnet):**
+```sh
+cd rpc
+docker compose -f compose.yaml -f compose.ephemery.yaml up -d --build
+```
+
+> **Switching networks:** When switching between `sepolia`, `hoodi`, and `ephemery`, wipe or separate the `geth-data` and `lighthouse-data` volumes (`docker compose down -v`) so client databases from one chain do not conflict with another. The indexer detects a new chain ID automatically and creates `chain_<new_id>`.
 
 Check Geth, Lighthouse, Indexer JSON-RPC, and GraphQL locally:
 
@@ -73,12 +89,12 @@ curl -s http://127.0.0.1:9302/ -H 'content-type: application/json' \
 
 ---
 
-## 2. Node Limits & Ephemery Lifecycle
+## 2. Node Limits & Network Lifecycle
 
 | Constraint | Consequence |
 |---|---|
-| **Full node (not archive)** | Blocks, transactions, receipts, and logs exist from genesis; live state (`eth_getBalance`, `eth_call`, `eth_getStorageAt`) exists only for ~128 recent blocks. `debug_trace*` and `trace_*` are not enabled, so internal contract-to-contract ETH transfers and factory-created contracts are not indexed. |
-| **Ephemery resets every 28 days** | Each reset generates a new genesis and new chain ID (`39438000 + iteration`), restarting blocks at 0. `pk910/ephemery-geth` and `pk910/ephemery-lighthouse` wipe old chain state and pull the new genesis automatically; the indexer detects the change and drops old `chain_*` schemas. |
+| **Full node (`--syncmode=snap`, not archive)** | Blocks, transactions, receipts, and logs are available; live state (`eth_getBalance`, `eth_call`, `eth_getStorageAt`) exists only for ~128 recent blocks. `debug_trace*` and `trace_*` are not enabled, so internal contract-to-contract ETH transfers and factory-created contracts are not indexed. On long-lived testnets (Sepolia, Hoodi), set `START_BLOCK` if you do not need to backfill from genesis. |
+| **Ephemery resets every 28 days** | When using `compose.ephemery.yaml`, each reset generates a new genesis and new chain ID (`39438000 + iteration`), restarting blocks at 0. `pk910/ephemery-geth` and `pk910/ephemery-lighthouse` wipe old chain state and pull the new genesis automatically; the indexer detects the change and drops old `chain_*` schemas. |
 | **Container resource budgets** | `indexer`: 1 CPU / 512 MB; `graphql`: 0.5 CPU / 256 MB; `indexer-db`: 1 CPU / 512 MB. |
 | **Non-standard events & mempool** | Only standard ERC-20/ERC-721 `Transfer(address,address,uint256)` receipt logs are decoded. Pending transactions are not stored; query the forwarded `txpool_*` methods on Geth. |
 
@@ -252,7 +268,7 @@ Paged results have the form `{"items": [...], "next_cursor": "..." | null}`.
 30. **`idx_stats()`** — `{ chain_id, addresses, blocks, transactions, token_transfers, tokens, withdrawals, db_bytes, schema_version, cache }`.
 
 ### Forwarded Geth Methods & Source Selection
-Any non-`idx_*` JSON-RPC method (`eth_*`, `net_*`, `web3_*`, `txpool_*`) forwards to Geth (`http://geth:8545`), with finalized `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByHash`, numbered `eth_getBlockByNumber`, and `eth_getBlockReceipts` served from the LRU cache on hits. WebSocket `eth_subscribe` is not forwarded by HTTP; connect directly to Geth WS (`ws://127.0.0.1:8545`).
+Any non-`idx_*` JSON-RPC method (`eth_*`, `net_*`, `web3_*`, `txpool_*`) forwards to Geth (`http://geth:8545`), with finalized `eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByHash`, numbered `eth_getBlockByNumber`, and `eth_getBlockReceipts` served from the LRU cache on hits. WebSocket `eth_subscribe` is not forwarded by HTTP; connect directly to Geth WS (`ws://127.0.0.1:8546`).
 
 | Task | Method | Source |
 |---|---|---|
@@ -322,16 +338,18 @@ def call_indexer(method: str, params: list | None = None):
 
 ## 8. Configuration & Testing
 
-### Environment Variables (`apps/indexer`)
+### Environment Variables (`compose.yaml` & `apps/indexer`)
 | Variable | Default (`Config::default`) | Compose Value | Purpose |
 |---|---|---|---|
+| `NETWORK` (Compose) | — | `sepolia` | Testnet flag for `geth` (`--sepolia`, `--hoodi`) and `lighthouse` (`--network`) |
+| `CHECKPOINT_SYNC_URL` (Compose) | — | `https://checkpoint-sync.sepolia.ethpandaops.io` | Checkpoint sync endpoint for Lighthouse |
 | `RPC_URL` | `http://127.0.0.1:8545` | `http://geth:8545` (overridable) | Geth HTTP JSON-RPC |
 | `DATABASE_URL` | `postgres://indexer@127.0.0.1:5432/indexer` | `postgres://indexer@indexer-db:5432/indexer` | Writer connection (owns `chain_<id>` schemas) |
 | `DATABASE_READ_URL` | `DATABASE_URL` | `postgres://indexer_reader@indexer-db:5432/indexer` | Read-only API pool |
 | `DB_READER_ROLE` | unset | `indexer_reader` | Role created and granted `USAGE` + `SELECT` by writer |
 | `LISTEN_ADDR` | `0.0.0.0:3000` | `0.0.0.0:3000` | HTTP bind address |
 | `CHUNK_BLOCKS` / `FETCH_CONCURRENCY` | `25` / `4` | `25` / `4` | Backfill batch size and concurrency |
-| `POLL_MS` / `CONFIRMATIONS` / `START_BLOCK` | `2000` / `0` / `0` | `2000` / `0` / `0` | Head polling, lag, start height |
+| `POLL_MS` / `CONFIRMATIONS` / `START_BLOCK` | `2000` / `0` / `0` | `2000` / `0` / `${START_BLOCK:-0}` | Head polling, lag, start height |
 | `CACHE_MAX_BYTES` / `CACHE_FINALITY` | `67108864` / `finalized` | `67108864` / `finalized` | Response cache size and finality cutoff |
 | `RESET_CHECK_EVERY` | `15` | `15` | Polls between chain ID / genesis checks |
 | `GRAPHIQL` (`indexer-graphql`) | `1` | `1` | Serve GraphiQL on `GET /` (`0` disables) |
