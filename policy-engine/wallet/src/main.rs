@@ -687,6 +687,8 @@ struct App {
     zk: zkpanel::Panel,
     /// Whether it was started once at launch; after that only a message that needs it does.
     pipe_tried: bool,
+    /// Garuda's Ollama, started while the wallet runs (policy-engine D194).
+    ollama: helper::Ollama,
     /// Why it last couldn't start.
     pipe_error: Option<String>,
     session: Option<helper::Session>,
@@ -835,6 +837,11 @@ impl App {
             pipe: None,
             epoch: 0,
             pipe_tried: false,
+            ollama: helper::Ollama::new(
+                models::GARUDA_OLLAMA_BIN,
+                models::GARUDA_OLLAMA_MODELS,
+                models::local_host(),
+            ),
             pipe_error: None,
             session: None,
             last_ready: None,
@@ -2208,6 +2215,10 @@ impl App {
             );
             return;
         }
+        // Up before the turn, so the first model call finds it (a cold start waits here).
+        if let Err(e) = self.ollama.ensure(&self.config, true) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         let id = self.id();
         self.turn = Some(text.to_string());
         self.thinking = true;
@@ -2310,12 +2321,16 @@ impl App {
 
     /// Whether the pipeline child runs, starting it if it doesn't (and can).
     fn pipe_ready(&mut self) -> bool {
+        // Not before the user has picked models that can run (Preferences, D136), even when an
+        // agent's plan already started the child (D223).
+        self.models_ready().is_ok() && self.pipe_start()
+    }
+
+    /// Starts the pipeline child without asking for picked models: an agent's script runs in
+    /// the interpreter and calls neither the planner nor the extractor (D223).
+    fn pipe_start(&mut self) -> bool {
         if self.pipe.is_some() {
             return true;
-        }
-        // Not before the user has picked models that can run (Preferences, D136).
-        if self.models_ready().is_err() {
-            return false;
         }
         let Some(launch) = &self.launch else {
             return false;
@@ -2372,6 +2387,10 @@ impl App {
             self.session = Some(helper::Session::new()?);
         }
         let log = self.session.as_ref().map(|s| s.0.join("pipeline.log"));
+        // Starting now, without waiting: it is usually up by the first turn.
+        if let Err(e) = self.ollama.ensure(&self.config, false) {
+            self.say(Who::Error, format!("{e:#}"));
+        }
         self.epoch += 1;
         let spawned = Helper::spawn(cmd, &log.unwrap_or_default(), self.epoch, self.tx.clone());
         match spawned {
@@ -3182,11 +3201,11 @@ impl App {
 
     /// A plan from an allowed agent: the pipeline, then everything as for a typed message.
     fn agent_run(&mut self, mut plan: agent::Plan) {
-        if !self.pipe_ready() {
+        if !self.pipe_start() {
             return self.agent_refuse(
                 plan,
                 "error",
-                "the wallet's pipeline isn't running: pick models in the wallet's Preferences first",
+                "the wallet's pipeline couldn't start",
                 "error (pipeline not running)",
             );
         }
@@ -7319,6 +7338,23 @@ mod tests {
     }
     use serde_json::json;
 
+    // regression: policy-engine D211
+    #[test]
+    fn an_agent_plan_needs_no_picked_models_but_typed_words_do() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx.clone(), None);
+        app.models.saved = false;
+        assert!(app.models_ready().is_err());
+        // A child an agent's plan started.
+        let log = std::env::temp_dir().join(format!("wallet-d211-{}.log", std::process::id()));
+        app.pipe = Some(Helper::spawn(std::process::Command::new("cat"), &log, 1, tx).unwrap());
+        assert!(app.pipe_start(), "an agent's plan uses the running child");
+        assert!(!app.pipe_ready(), "typed words still need picked models");
+        app.pipe = None;
+        let _ = std::fs::remove_file(log);
+    }
+
     #[test]
     fn attachments_are_read_and_bounded() {
         let dir = std::env::temp_dir().join(format!("wallet-attach-{}", std::process::id()));
@@ -9207,6 +9243,10 @@ code: rpc_failed",
         let (w, engine) = UnixStream::pair().unwrap();
         let (tx, rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
+        // Typed words need picked models (D136, D211): local ones, which need no key.
+        app.models.models.planner = models::Role::of(models::provider("ollama").unwrap());
+        app.models.models.extractor = None;
+        app.models.saved = true;
         adopt_fake(&mut app);
         (app, rx, BufReader::new(engine))
     }

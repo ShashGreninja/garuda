@@ -50,7 +50,7 @@ func TestSelect(t *testing.T) {
 	m, _ := LoadManifest(demoManifest)
 
 	arm := ids(m.Select(Recommend(mac(24, false, false)).Facts("arm64")))
-	for _, want := range []string{"core-arm64", "ollama", "qllm-9b", "libreoffice-arm64", "browser", "tesseract"} {
+	for _, want := range []string{"core-arm64", "ollama", "qllm-9b", "libreoffice-arm64", "browser", "tesseract", "tor-arm64"} {
 		if !arm[want] {
 			t.Errorf("24 GB Apple Silicon plan is missing %s", want)
 		}
@@ -67,8 +67,8 @@ func TestSelect(t *testing.T) {
 			t.Errorf("a remote Q-LLM on Intel should not have %s", not)
 		}
 	}
-	if !intel["core-amd64"] {
-		t.Error("an Intel Mac gets the Intel core")
+	if !intel["core-amd64"] || !intel["tor-amd64"] || intel["tor-arm64"] {
+		t.Error("an Intel Mac gets the Intel core and Intel Tor")
 	}
 	for _, c := range m.Components {
 		if c.ID == "libreoffice-arm64" && c.Dest != "/Applications" {

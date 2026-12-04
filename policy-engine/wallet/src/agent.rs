@@ -671,10 +671,28 @@ pub(crate) fn outcome(results: &[Value]) -> &'static str {
         .any(|c| matches!(*c, "declined" | "cancelled" | "canceled"))
     {
         "cancelled"
+    } else if codes.iter().all(|c| FAILURES.contains(c)) {
+        "error" // nothing decided against it: the engine or the chain failed (D223)
     } else {
         "denied"
     }
 }
+
+/// Engine codes for a request that stopped before anything was sent and before anyone said no.
+/// They are `error`, which the MCP server treats as safe to retry; the user's and the policy's
+/// refusals stay `denied`. Codes that can follow a partial send (`not_sent`, `unknown_outcome`,
+/// `disconnected`, `expired`, `engine_error`) stay out (D223).
+const FAILURES: &[&str] = &[
+    "preflight_failed",
+    "keystore_mismatch",
+    "signing_failed",
+    "bad_rpc",
+    "indexer_unavailable",
+    "busy",
+    "bad_request",
+    "bad_message",
+    "bad_version",
+];
 
 /// The message that goes with a `partial` outcome: how many requests went through.
 pub(crate) fn summary(results: &[Value]) -> String {
@@ -994,6 +1012,27 @@ mod tests {
         );
         let c = clean(&[json!({"intent": "Pay", "code": "over-cap!"})]);
         assert_eq!(c[0], json!({"intent": "pay", "code": "overcap"}));
+    }
+
+    // regression: policy-engine D223
+    #[test]
+    fn a_failed_preflight_is_an_error_not_a_denial() {
+        assert_eq!(
+            outcome(&[json!({"intent": "pay", "code": "preflight_failed"})]),
+            "error"
+        );
+        assert_eq!(
+            outcome(&[json!({"intent": "pay", "code": "bad_rpc"})]),
+            "error"
+        );
+        assert_eq!(
+            outcome(&[
+                json!({"intent": "pay", "code": "preflight_failed"}),
+                json!({"intent": "pay", "code": "policy_denied"}),
+            ]),
+            "denied",
+            "a real no wins over a fault"
+        );
     }
 
     #[test]

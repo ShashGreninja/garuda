@@ -30,6 +30,42 @@ agent ◄── {outcome, results: [{intent, code}]} ──┘
 
 Tool calls run on their own threads, so `ping` and other calls are answered while one waits for the user.
 
+## Opening the wallet window (`launch.py`, D128)
+
+When no wallet answers on the agent socket, the server opens one in its own terminal window, so the user never has to start `wallet --agent` first. `wallet_context` starts this in the background (the window opens while the agent writes the script); `submit_script` waits for it on the plan's thread before handing the plan over.
+
+| Step | What happens |
+|---|---|
+| Check | Connect to the socket (`inbox.socket_path()`). Something answers: nothing to do. A file left by a crashed wallet doesn't count |
+| Lock | `flock` on `<tempdir>/garuda-launch-<uid>/launch.lock` (0700 directory), then check again: one window, however many calls or MCP servers ask at once |
+| Script | `open-wallet.command` (macOS) or `open-wallet.sh` (Linux) in that directory, 0700: `exec <wallet> --agent --agent-socket <the socket this server uses>`. Nothing in it comes from the agent |
+| Window | macOS: `open -a Terminal <script>` (no Automation permission needed, unlike `osascript`). Linux: `$TERMINAL`, else the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `kitty`, `alacritty`, `foot`, `wezterm`, `xterm`; refused with no `DISPLAY` or `WAYLAND_DISPLAY`. The terminal starts in a new session with stdin, stdout and stderr on `/dev/null`, so it never touches the MCP stream |
+| Wait | Up to 15 s for the socket to answer |
+| Failure | `E_WALLET_UNAVAILABLE` with the reason and the command to run by hand (`wallet --agent`, plus `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set) |
+
+The wallet is the terminal's child, not this server's: closing the agent leaves it running, and the agent has no way to type into it. The user answers every prompt there (allowing the agent, the usual check, the approval card).
+
+| Setting (the MCP server's environment, never from the agent) | Default |
+|---|---|
+| `PIPELINE_AGENT_AUTOSTART` | on; `0` turns it off (the Docker demo, or starting the wallet by hand) |
+| `PIPELINE_WALLET_BIN` | `/usr/local/bin/wallet`, where `setup-engine-user.sh` installs it; must be an absolute path to an executable |
+| `PIPELINE_WALLET_TERMINAL` | the system's terminal; a command the script's path is appended to, e.g. `open -a iTerm` or `kitty -e` |
+
+## `/garuda` (the agent skill, D116)
+
+`agent-skill/garuda/SKILL.md` is a skill the user installs into their agent, so `/garuda pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/garuda`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
+
+Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
+
+| Agent | Folder |
+|---|---|
+| Claude Code | `~/.claude/skills/garuda/` (all projects) or `<project>/.claude/skills/garuda/` |
+| Antigravity | `~/.gemini/config/skills/garuda/` (all workspaces) or `<workspace>/.agents/skills/garuda/` |
+
+Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/garuda` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
+
+The server itself has no MCP prompts: they show in Claude Code only as `/mcp__<server>__<name>`, with each argument a separate field, which is not the one-line command wanted here.
+
 ## The server's identity (policy engine D180)
 
 The server sends the wallet two things with every plan: its agent's name, from MCP `initialize` (`clientInfo.name`, cleaned to `[a-z0-9._-]{1,32}`; `PIPELINE_AGENT_NAME` overrides it), and a random key (`secrets.token_hex(32)`) made when the process starts. The key stays in the process's memory: it is never written to disk, never in a tool result and never shown to the agent's model. The first plan from a key the wallet hasn't seen this session asks the user in the wallet; restarting the agent (a new key) or the wallet (it forgets) asks again. Meta 101 of the released requests is `mcp:<name>` (pipeline D90).
