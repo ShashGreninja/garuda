@@ -20,6 +20,7 @@ pub mod recurring;
 pub mod request;
 pub mod settings;
 pub mod sign;
+pub mod simulate;
 pub mod tags;
 pub mod tor;
 pub mod tries;

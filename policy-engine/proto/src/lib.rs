@@ -466,6 +466,11 @@ pub struct Card {
     /// which payments share a transaction, a one-time setup. Never from the pipeline.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// What the card's transactions did when simulated on the network's node just before it
+    /// (D223): engine-written lines from the node's answer, never from the pipeline. Empty
+    /// when nothing was simulated (a card that signs no payment, or a mismatch, which stops first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub simulation: Vec<String>,
     /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
     /// mined (one of `SPEEDS`, D139). The user picks it on the card; never the pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]

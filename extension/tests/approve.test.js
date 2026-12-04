@@ -61,6 +61,14 @@ test("the card shows the resolved payee, amount and warnings", () => {
     assert.match(text, /The assistant suggested: food/, "assistant text is labelled as such");
 });
 
+test("the engine's simulation is shown on its own, and only when there is one (D223)", () => {
+    const lines = ["Simulated just now on sepolia (block 42); gas aside, only this moves:", "main (this wallet): −0.5 ETH", "bob: +0.5 ETH"];
+    const shown = approval({ kind: "approve", card: { ...CARD, simulation: lines } }).main.textContent;
+    assert.match(shown, /Simulated before signing/);
+    for (const l of lines) assert.ok(shown.includes(l), l);
+    assert.doesNotMatch(approval({ kind: "approve", card: CARD }).main.textContent, /Simulated before signing/);
+});
+
 test("approve without a password sends nothing", () => {
     const c = approval({ kind: "approve", card: CARD });
     find(c.main, "button", "Approve and sign").onclick();

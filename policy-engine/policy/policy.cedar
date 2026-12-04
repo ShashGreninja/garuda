@@ -29,6 +29,12 @@ when { !resource.saved && context.unsavedRule == "password" && !context.password
 forbid (principal, action == Action::"send", resource)
 when { resource.saved && context.payeeAgeSecs < context.cooloffSecs && !context.passwordVerified };
 
+// Simulated on the node, the transactions would move something the request didn't ask for:
+// another recipient, another amount, an approval (D223). Never overridden.
+@id("simulation-mismatch")
+forbid (principal, action == Action::"send", resource)
+when { context.simulation == "mismatch" };
+
 // Each payee's own caps, per asset: going over takes the policy password.
 @id("payee-tx-cap-eth")
 forbid (principal, action == Action::"send", resource)

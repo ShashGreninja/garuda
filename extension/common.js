@@ -135,6 +135,8 @@ const CODE_WORDS = {
     stale: "That request was too old to run. Ask again.",
     policy_denied: "Your policy doesn't allow this, so nothing was sent.",
     preflight_failed: "The wallet couldn't prepare this payment. Nothing was sent.",
+    simulation_failed: "Simulated on the network first, this payment would fail. Nothing was signed.",
+    simulation_changed: "What this payment would do changed after the card was shown. Nothing was signed; try again.",
     keystore_mismatch: "That keystore doesn't match the wallet. Nothing was sent.",
     signing_failed: "Signing failed. Nothing was sent.",
     not_sent: "Some or all payments were not sent.",
