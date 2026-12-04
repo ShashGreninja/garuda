@@ -91,37 +91,51 @@ func (in *Installer) Component(c Component) error {
 }
 
 // fetch downloads c.URL into downloads, hashing as it writes, and keeps the file only if its
-// SHA-256 is the manifest's. The file keeps the URL's name, which pip needs for a wheel.
+// SHA-256 is the manifest's. The file keeps the URL's name, which pip needs for a wheel. A url
+// that is a file name is copied from the manifest's folder (an offline bundle) and checked the
+// same way; the copy is what gets unpacked and removed, never the bundle's file.
 func (in *Installer) fetch(c Component) (string, error) {
 	if err := os.MkdirAll(downloads, 0o700); err != nil {
 		return "", err
 	}
-	resp, err := http.Get(c.URL)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", c.ID, err)
+	var body io.Reader
+	base := path.Base(c.URL)
+	if remote(c.URL) {
+		resp, err := http.Get(c.URL)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", c.ID, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
+		}
+		// The manifest's name, not the final URL's: GitHub redirects a release file to storage
+		// whose last path part is a random ID, which would lose ".tar.gz" (and a wheel's name).
+		u, err := url.Parse(c.URL)
+		if err != nil {
+			return "", err
+		}
+		body, base = resp.Body, path.Base(u.Path)
+	} else {
+		f, err := os.Open(filepath.Join(in.Manifest.Dir, c.URL))
+		if err != nil {
+			return "", fmt.Errorf("%s: the bundle has no %s next to its manifest: %w", c.ID, c.URL, err)
+		}
+		defer f.Close()
+		body = f
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
-	}
-	// The manifest's name, not the final URL's: GitHub redirects a release file to storage
-	// whose last path part is a random ID, which would lose ".tar.gz" (and a wheel's name).
-	u, err := url.Parse(c.URL)
-	if err != nil {
-		return "", err
-	}
-	name := filepath.Join(downloads, path.Base(u.Path))
+	name := filepath.Join(downloads, base)
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h, counter{&in.Done}), resp.Body)
+	_, err = io.Copy(io.MultiWriter(f, h, counter{&in.Done}), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != c.SHA256 {
-		err = fmt.Errorf("%s: the download's SHA-256 is not the manifest's; nothing from it was installed", c.ID)
+		err = fmt.Errorf("%s: the file's SHA-256 is not the manifest's; nothing from it was installed", c.ID)
 	}
 	if err != nil {
 		os.Remove(name)

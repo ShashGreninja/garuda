@@ -2,7 +2,7 @@
 
 Garuda is the wallet's installer, a single Go binary that runs in the terminal. It reads the machine and proposes an installation map. You can change the map and pick a privacy level. Then Garuda installs what the manifest lists for that map.
 
-**The built-in manifest is a demo.** Its components are not settled yet, so it uses placeholder URLs and checksums. It runs only with `--demo`, which walks through the whole flow without changing anything. A real install needs a real manifest, passed with `--manifest`. Until one is published, install with [SETUP.md](../SETUP.md).
+**A real install comes from an offline bundle.** `build-bundle.sh` puts Garuda, its manifest and our files in one folder, plus a `.tar` of that folder. You can hand the `.tar` over without hosting anything (see below). The built-in manifest is a demo with placeholder URLs and checksums, so it runs only with `--demo`. Demo mode walks through the whole flow and changes nothing.
 
 ## Build and run
 
@@ -12,7 +12,8 @@ You need Go, at the version in `go.mod`.
 cd installer
 CGO_ENABLED=0 go build -o garuda .     # one static binary, runs on Debian and Fedora alike
 ./garuda --demo                         # the install flow, changing nothing
-./garuda --manifest release.json        # a real install: asks sudo, then installs
+sudo ./garuda                           # in an unpacked bundle: uses the manifest.json beside it
+./garuda --manifest release.json        # a real install from any manifest: asks sudo, then installs
 ./garuda uninstall --demo               # what an uninstall removes and what it keeps
 ./garuda uninstall                      # removes Garuda, after a yes
 ```
@@ -20,6 +21,26 @@ CGO_ENABLED=0 go build -o garuda .     # one static binary, runs on Debian and F
 A real install needs root, so Garuda re-runs itself under `sudo` first. The person who ran it becomes the wallet's owner.
 
 Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested model, `r` resets the map to the recommendation, `enter` goes on, `q` quits.
+
+## The offline bundle
+
+```sh
+uv run python -m pipeline.injection.download        # the document model (private: needs a Hugging Face token)
+uv run python -m pipeline.injection.web_download    # the web and paste model (the same)
+installer/build-bundle.sh                           # makes installer/dist/garuda-RELEASE/ and its .tar
+```
+
+The bundle holds `garuda`, `manifest.json` and our files: the policy engine, the wallet and its native host, cast, zkAPI, the pipeline and its package list, both injection models, and the headless browser. It is about 820 MB. On the other machine:
+
+```sh
+tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
+```
+
+Garuda checks every bundled file against the manifest's SHA-256, the same way it checks a download. Python, the pipeline's packages, Ollama and its models, and the distribution's packages still come from the internet during the install.
+
+To build it you need podman (or `ENGINE=docker`), Go, uv, git and Foundry's cast. The build compiles the Rust binaries in an Ubuntu 22.04 container, so the bundle runs on glibc 2.35 and newer: Ubuntu 22.04, Debian 12, Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
+
+To host the same files later, run `build-bundle.sh --base-url https://...`. The manifest then downloads each of our files from that URL, so upload the bundle's files there.
 
 ## What it reads
 
@@ -49,7 +70,7 @@ Below the last tier, extraction is not reliable enough to run locally. The user 
 
 The wallet and the extension use Garuda's own Ollama, on port 11435. They never use the one the user may already run on 11434. They start it while they run and stop it when they exit, so it holds no memory the rest of the time. The first turn after a start waits for it.
 
-NVIDIA cards use CUDA. If the driver is older than 570, Garuda asks before it falls back to CPU PyTorch. AMD cards on Ollama's ROCm list use ROCm. Any other AMD card runs the model through Vulkan and keeps PyTorch on the CPU.
+NVIDIA cards use CUDA. AMD cards on Ollama's ROCm list use ROCm, and other AMD cards run the model through Vulkan. Garuda installs no PyTorch. Both injection models run on onnxruntime.
 
 Without Landlock, Garuda warns first. The screen's first choice is to quit. Going on without the sandbox takes a deliberate choice.
 
@@ -82,11 +103,11 @@ You set the network and the remote model's API key on the wallet's first run. Wh
 
 | Kind | Fields | Install |
 |---|---|---|
-| A file | `url`, `sha256`, then `dest` or `run` (or both) | Download, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.tar.zst`, `.zip`; other files are copied), then run `run` with `{file}` and `{dest}` filled in |
+| A file | `url` (http(s), or a file name beside the manifest), `sha256`, then `dest` or `run` (or both) | Download or copy from the bundle, check the SHA-256, unpack into `dest` (`.tar.gz`, `.tgz`, `.tar.zst`, `.zip`; other files are copied), and run `run` with `{file}` and `{dest}` filled in |
 | A distribution package | `packages.deb`, `packages.rpm`; `new\|old` names alternatives | `apt-get install` or `dnf install`, using the first alternative the distribution has |
 | A model | `model` | `ollama pull` |
 
-`when` selects a component for a map, and every key must match. The keys are `torch`, `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
+`when` selects a component for a map, and every key must match. The keys are `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
 
 When the harness changes, edit the manifest. Garuda's code stays the same.
 
@@ -97,4 +118,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D206. Its known limits are in INADEQUACIES 93 to 95 and 98.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D210. Its known limits are in INADEQUACIES 94, 95 and 98.

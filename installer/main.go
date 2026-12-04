@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -20,13 +21,21 @@ func main() {
 	}
 	fs := flag.NewFlagSet("garuda", flag.ExitOnError)
 	demo := fs.Bool("demo", false, "walk through the whole install without changing anything")
-	manifestPath := fs.String("manifest", "", "read the component list from this file instead of the built-in one")
+	manifestPath := fs.String("manifest", "", "read the component list from this file (default: manifest.json next to garuda, else the built-in demo)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: garuda [--demo] [--manifest FILE]\n       garuda uninstall [--demo]")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
 
+	// An offline bundle is garuda with its manifest.json and files beside it: `sudo ./garuda`.
+	if *manifestPath == "" {
+		if exe, err := os.Executable(); err == nil {
+			if p := filepath.Join(filepath.Dir(exe), "manifest.json"); exists(p) {
+				*manifestPath = p
+			}
+		}
+	}
 	raw := demoManifest
 	if *manifestPath != "" {
 		b, err := os.ReadFile(*manifestPath)
@@ -38,6 +47,11 @@ func main() {
 	man, err := LoadManifest(raw)
 	if err != nil {
 		fail(err)
+	}
+	if *manifestPath != "" {
+		if man.Dir, err = filepath.Abs(filepath.Dir(*manifestPath)); err != nil {
+			fail(err)
+		}
 	}
 	// The built-in manifest is a demo: its components aren't fixed yet (the harness is still
 	// changing). A real install needs a real manifest.

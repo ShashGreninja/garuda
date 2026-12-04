@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // Component is one thing Garuda installs. Exactly one of URL (a file, checked against SHA256),
@@ -31,6 +32,9 @@ type Manifest struct {
 	Demo        bool        `json:"demo"`
 	ExtensionID string      `json:"extension_id"` // the Web Store's ID, allowed by the native host
 	Components  []Component `json:"components"`
+	// Dir is the manifest file's folder: a component whose url is a plain file name (an
+	// offline bundle) is read from there. Empty for the built-in manifest.
+	Dir string `json:"-"`
 }
 
 //go:embed manifest.demo.json
@@ -58,6 +62,9 @@ func LoadManifest(b []byte) (Manifest, error) {
 		if kinds != 1 {
 			return m, fmt.Errorf("manifest: %s needs exactly one of url, packages or model", c.ID)
 		}
+		if c.URL != "" && !remote(c.URL) && (!filepath.IsLocal(c.URL) || strings.Contains(c.URL, ":")) {
+			return m, fmt.Errorf("manifest: %s's url must be http(s) or a file name in the manifest's folder", c.ID)
+		}
 		if c.URL != "" && !hex64.MatchString(c.SHA256) {
 			return m, fmt.Errorf("manifest: %s has no valid sha256", c.ID)
 		}
@@ -72,6 +79,11 @@ func LoadManifest(b []byte) (Manifest, error) {
 		return m, fmt.Errorf("manifest: extension_id %q is not a Chrome extension ID", m.ExtensionID)
 	}
 	return m, nil
+}
+
+// remote says whether a component's url is downloaded; otherwise it names a file in the bundle.
+func remote(u string) bool {
+	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
 }
 
 // Select keeps the components whose `when` matches the plan's facts.

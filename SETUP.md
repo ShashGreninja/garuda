@@ -107,7 +107,7 @@ The binaries are `policy-engine/target/release/policy-engine` and `policy-engine
 uv sync --extra cpu
 ```
 
-This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-only PyTorch for the injection classifier. `setup-engine-user.sh` asks whether to use the optional CUDA build instead. The wallet runs `.venv/bin/python` from this checkout (dev mode).
+If you don't have Python 3.14, this downloads it. It then creates `.venv/` with CPU-only PyTorch, which only the model-training tests use. The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
 Two downloads are needed once for attachments and web pages:
 
@@ -172,7 +172,7 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
+The script asks whether to install optional zkAPI support (default: No). If you say yes, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. The build needs Go and Git. The script does not configure or start zkAPI. With the default, No, it skips the zkAPI checkout and build.
 
 The setup then:
 

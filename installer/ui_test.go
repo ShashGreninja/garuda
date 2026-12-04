@@ -63,7 +63,7 @@ func TestFlowToDone(t *testing.T) {
 	if m.plan.QLLM != "local" {
 		t.Fatal("r must restore the recommendation")
 	}
-	m = press(m, "down", "down", "down", "right") // LibreOffice: install -> skip
+	m = press(m, "down", "down", "right") // LibreOffice: install -> skip
 	if m.plan.Office != "skip" {
 		t.Fatalf("office = %s", m.plan.Office)
 	}
@@ -112,14 +112,17 @@ func TestLandlockMissingAsksFirst(t *testing.T) {
 	}
 }
 
-func TestOldDriverAsks(t *testing.T) {
+// regression: policy-engine D209
+// Nothing installed uses PyTorch, so an old NVIDIA driver no longer stops at a question.
+func TestOldDriverGoesStraightToTheMap(t *testing.T) {
 	m := started(t, sys(16, true, nv(12282, "535.1")))
-	if m.screen != scDriver {
-		t.Fatalf("screen %d, want the driver question", m.screen)
+	if m.screen != scMap {
+		t.Fatalf("screen %d, want the map", m.screen)
 	}
-	m = press(m, "enter")
-	if m.screen != scMap || m.plan.Torch != "cpu" {
-		t.Fatal("the first choice keeps CPU torch and opens the map")
+	for _, r := range m.rows() {
+		if strings.Contains(r.label, "PyTorch") {
+			t.Fatal("the map still offers a PyTorch build")
+		}
 	}
 }
 

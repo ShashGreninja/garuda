@@ -27,3 +27,6 @@ training/web_injection/data/
 
 security-audit/results
 security-audit/sandbox
+
+# Garuda offline bundles (installer/build-bundle.sh)
+installer/dist/

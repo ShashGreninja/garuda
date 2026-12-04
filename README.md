@@ -73,7 +73,7 @@ The script creates the `policy-engine` user, installs `policy-engine`, `wallet` 
 | `dev` | You and anything you run (your login joins `pe-clients`) | This checkout's `.venv` |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline`; run the script again after pulling pipeline changes |
 
-The pipeline's Python environment takes about 1.4 GB with the default CPU build of PyTorch, which the prompt-injection classifier needs. With the CUDA build (`--extra cuda`) it is about 6 GB.
+With the default CPU build of PyTorch, the pipeline's Python environment takes about 1.4 GB. Only the model-training code in `training/` and its tests use PyTorch. Both prompt-injection models run on onnxruntime, so the wallet doesn't need it. The CUDA build (`--extra cuda`) takes about 6 GB.
 
 ## Tests
 

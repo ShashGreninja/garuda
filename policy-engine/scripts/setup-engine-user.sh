@@ -64,15 +64,6 @@ if $PACKAGED_BROWSERS; then
     { echo "The companion is missing its packaged Chromium Headless Shell." >&2; exit 1; }
 fi
 
-read -r -p "Install CUDA-enabled PyTorch for the injection classifier? [y/N] " CUDA_ANSWER
-if [[ $CUDA_ANSWER =~ ^[Yy]$ ]]; then
-  TORCH_EXTRA=cuda
-  echo "CUDA-enabled PyTorch selected. A compatible NVIDIA driver and GPU are required for GPU inference."
-else
-  TORCH_EXTRA=cpu
-  echo "CPU-only PyTorch selected."
-fi
-
 # zkAPI: builds the client, its companion and the proof setup from the repo's zkapi-source
 # branch as the login user. Network and funding are chosen later, in the wallet's onboarding.
 read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSWER
@@ -88,7 +79,7 @@ fi
 
 if [[ $MODE != setgid ]]; then
   sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
-    "$UV" sync --project "$REPO" --extra "$TORCH_EXTRA"
+    "$UV" sync --project "$REPO" --inexact   # no PyTorch: both injection models run on onnxruntime (D209)
 fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
@@ -112,8 +103,8 @@ install_pipeline() {
   export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
   [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
   if [[ -f $REPO/uv.lock ]]; then
-    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url \
-      --extra "$TORCH_EXTRA") >"$app/requirements.lock"
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url) \
+      >"$app/requirements.lock"
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi
   "$UV" pip install --python "$py" -e "$app"

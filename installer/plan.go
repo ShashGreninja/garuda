@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 )
 
 // Thresholds in MiB, set a little under the nominal size: a "12 GB" card reports 12282 MiB, and a
@@ -13,9 +11,6 @@ const (
 	vram6GB  = 5500
 	vram32GB = 30000
 	ram16GB  = 14500
-
-	// CUDA 12.8 (the torch build Garuda installs) needs NVIDIA driver 570 or newer on Linux.
-	minCUDADriver = 570
 )
 
 // Q-LLM tiers (approved 2026-12-02). Qwen 3.5 runs with thinking off.
@@ -51,20 +46,16 @@ type Plan struct {
 	PLLM    string // "remote" or "local"
 	PLocal  bool   // the machine can run the P-LLM locally (≥32 GB VRAM)
 	Accel   string // Ollama runner: "cuda", "rocm", "vulkan" or "cpu"
-	Torch   string // "cpu", "cuda" or "rocm"
-	Torches []string
 	Office  string // "install", "skip" or "present"
 	Browser string // "install" or "present"
 	Privacy string // "regular", "enhanced" (Tor) or "maximum" (Tor and zkAPI)
 	ZKAPI   bool   // maximum privacy is available on this machine
 	GPU     *GPU   // the card the plan uses, nil for none
 	Notes   []string
-
-	DriverOld bool // NVIDIA driver too old for CUDA torch: the user decides
 }
 
 func Recommend(s System) Plan {
-	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu", Torch: "cpu", Torches: []string{"cpu"},
+	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu",
 		Office: "install", Browser: "install", Privacy: "enhanced", ZKAPI: s.Arch == "amd64"}
 	if s.Has["soffice"] {
 		p.Office = "present"
@@ -79,15 +70,10 @@ func Recommend(s System) Plan {
 		switch {
 		case g.Vendor == "nvidia":
 			p.Accel = "cuda"
-			if driverMajor(g.Driver) >= minCUDADriver {
-				p.Torch, p.Torches = "cuda", []string{"cuda", "cpu"}
-			} else {
-				p.DriverOld = true
-			}
 		case rocmTargets[g.GFX]:
-			p.Accel, p.Torch, p.Torches = "rocm", "rocm", []string{"rocm", "cpu"}
+			p.Accel = "rocm"
 		default:
-			// Not on ROCm's list: Ollama still uses the card through Vulkan, torch stays on the CPU.
+			// Not on ROCm's list: Ollama still uses the card through Vulkan.
 			p.Accel = "vulkan"
 			p.Notes = append(p.Notes, "Your AMD card isn't on ROCm's list, so the local model runs through Vulkan.")
 		}
@@ -138,18 +124,13 @@ func bestGPU(gpus []GPU) *GPU {
 	return best
 }
 
-func driverMajor(v string) int {
-	n, _ := strconv.Atoi(strings.SplitN(v, ".", 2)[0])
-	return n
-}
-
 // UseOllama: Ollama is installed only when a model runs locally.
 func (p Plan) UseOllama() bool { return p.QLLM == "local" || p.PLLM == "local" }
 
 // Facts are what manifest components select on with `when`.
 func (p Plan) Facts(family string) map[string]string {
 	f := map[string]string{
-		"torch": p.Torch, "accel": p.Accel, "office": p.Office, "browser": p.Browser, "family": family,
+		"accel": p.Accel, "office": p.Office, "browser": p.Browser, "family": family,
 		"ollama": "no", "qllm": p.QLLM, "pllm": p.PLLM,
 	}
 	if p.UseOllama() {

@@ -77,7 +77,6 @@ type screen int
 const (
 	scDetect screen = iota
 	scLandlock
-	scDriver
 	scMap
 	scModel
 	scPrivacy
@@ -170,8 +169,6 @@ func (m model) afterSplash() model {
 	switch {
 	case m.sys.Landlock == 0:
 		m.screen = scLandlock
-	case m.plan.DriverOld:
-		m.screen = scDriver
 	default:
 		m.screen = scMap
 	}
@@ -189,18 +186,6 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		m.cursor = moveCursor(m.cursor, k, 2)
 		if k == "enter" {
 			if m.cursor == 0 {
-				m.quitting = true
-				return m, tea.Quit
-			}
-			m.screen, m.cursor = scMap, 0
-			if m.plan.DriverOld {
-				m.screen = scDriver
-			}
-		}
-	case scDriver:
-		m.cursor = moveCursor(m.cursor, k, 2)
-		if k == "enter" {
-			if m.cursor == 1 {
 				m.quitting = true
 				return m, tea.Quit
 			}
@@ -300,9 +285,7 @@ func (m model) rows() []mapRow {
 	}
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
-			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }},
-		mapRow{label: "PyTorch build", opts: p.Torches,
-			get: func(p Plan) string { return p.Torch }, set: func(p *Plan, v string) { p.Torch = v }})
+			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
 	office := []string{"present"}
 	if p.Office != "present" {
 		office = []string{"install", "skip"}
@@ -334,8 +317,6 @@ func (m model) View() string {
 		body = m.viewDetect()
 	case scLandlock:
 		body = m.viewLandlock()
-	case scDriver:
-		body = m.viewDriver()
 	case scMap:
 		body = m.viewMap()
 	case scModel:
@@ -382,17 +363,6 @@ func (m model) viewLandlock() string {
 	return sPanel.BorderForeground(cWarn).Render(msg+choiceList(m.cursor,
 		"Quit, I'll update the kernel first",
 		"Continue without the sandbox: I understand the risk")) + "\n" + keys("↑/↓ choose", "enter confirm")
-}
-
-func (m model) viewDriver() string {
-	g := m.plan.GPU
-	msg := sWarn.Bold(true).Render("Your NVIDIA driver is too old for GPU PyTorch.") + "\n\n" +
-		sText.Render(fmt.Sprintf("%s runs driver %s. The CUDA 12.8 build needs %d or newer.\n"+
-			"The local model can still use the card; only the injection classifier is affected.",
-			g.Name, g.Driver, minCUDADriver)) + "\n\n"
-	return sPanel.BorderForeground(cWarn).Render(msg+choiceList(m.cursor,
-		"Use CPU PyTorch for now",
-		"Quit, I'll update the driver and run Garuda again")) + "\n" + keys("↑/↓ choose", "enter confirm")
 }
 
 func (m model) viewMap() string {

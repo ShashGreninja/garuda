@@ -3,7 +3,6 @@ package main
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 )
 
@@ -17,37 +16,33 @@ func nv(vramMB int, driver string) GPU {
 
 func TestRecommendTiers(t *testing.T) {
 	cases := []struct {
-		name                       string
-		s                          System
-		qllm, model, where, accel  string
-		torch                      string
-		driverOld, plannerPossible bool
+		name                      string
+		s                         System
+		qllm, model, where, accel string
+		plannerPossible           bool
 	}{
-		{"12 GB NVIDIA", sys(16, true, nv(12282, "575.64")), "local", "qwen3.5:9b", "gpu", "cuda", "cuda", false, false},
-		{"8 GB NVIDIA", sys(16, true, nv(8188, "580.1")), "local", "qwen3.5:4b", "gpu", "cuda", "cuda", false, false},
-		{"4 GB NVIDIA falls to the CPU tier", sys(32, true, nv(4096, "580.1")), "local", "qwen3.5:4b", "cpu", "cuda", "cuda", false, false},
-		{"CPU only, 16 GB, AVX2", sys(16, true), "local", "qwen3.5:4b", "cpu", "cpu", "cpu", false, false},
-		{"CPU only, no AVX2", sys(32, false), "remote", "qwen3.5:4b", "cpu", "cpu", "cpu", false, false},
-		{"CPU only, 8 GB", sys(8, true), "remote", "qwen3.5:4b", "cpu", "cpu", "cpu", false, false},
-		{"old NVIDIA driver", sys(16, true, nv(24564, "535.183")), "local", "qwen3.5:9b", "gpu", "cuda", "cpu", true, false},
-		{"NVIDIA without a driver doesn't count", sys(8, true, GPU{Vendor: "nvidia", VRAMMB: 0}), "remote", "qwen3.5:4b", "cpu", "cpu", "cpu", false, false},
-		{"32 GB NVIDIA can run the planner", sys(64, true, nv(32607, "580.1")), "local", "qwen3.5:9b", "gpu", "cuda", "cuda", false, true},
-		{"AMD on ROCm's list", sys(32, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 16368, GFX: "gfx1100"}), "local", "qwen3.5:9b", "gpu", "rocm", "rocm", false, false},
-		{"AMD off ROCm's list runs on Vulkan", sys(16, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 8176, GFX: "gfx1031"}), "local", "qwen3.5:4b", "gpu", "vulkan", "cpu", false, false},
-		{"AMD integrated GPU", sys(16, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 512, GFX: "gfx1103"}), "local", "qwen3.5:4b", "cpu", "vulkan", "cpu", false, false},
+		{"12 GB NVIDIA", sys(16, true, nv(12282, "575.64")), "local", "qwen3.5:9b", "gpu", "cuda", false},
+		{"8 GB NVIDIA", sys(16, true, nv(8188, "580.1")), "local", "qwen3.5:4b", "gpu", "cuda", false},
+		{"4 GB NVIDIA falls to the CPU tier", sys(32, true, nv(4096, "580.1")), "local", "qwen3.5:4b", "cpu", "cuda", false},
+		{"CPU only, 16 GB, AVX2", sys(16, true), "local", "qwen3.5:4b", "cpu", "cpu", false},
+		{"CPU only, no AVX2", sys(32, false), "remote", "qwen3.5:4b", "cpu", "cpu", false},
+		{"CPU only, 8 GB", sys(8, true), "remote", "qwen3.5:4b", "cpu", "cpu", false},
+		{"an old NVIDIA driver still gets the card for Ollama", sys(16, true, nv(24564, "535.183")), "local", "qwen3.5:9b", "gpu", "cuda", false},
+		{"NVIDIA without a driver doesn't count", sys(8, true, GPU{Vendor: "nvidia", VRAMMB: 0}), "remote", "qwen3.5:4b", "cpu", "cpu", false},
+		{"32 GB NVIDIA can run the planner", sys(64, true, nv(32607, "580.1")), "local", "qwen3.5:9b", "gpu", "cuda", true},
+		{"AMD on ROCm's list", sys(32, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 16368, GFX: "gfx1100"}), "local", "qwen3.5:9b", "gpu", "rocm", false},
+		{"AMD off ROCm's list runs on Vulkan", sys(16, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 8176, GFX: "gfx1031"}), "local", "qwen3.5:4b", "gpu", "vulkan", false},
+		{"AMD integrated GPU", sys(16, true, GPU{Vendor: "amd", Name: "AMD", VRAMMB: 512, GFX: "gfx1103"}), "local", "qwen3.5:4b", "cpu", "vulkan", false},
 	}
 	for _, c := range cases {
 		p := Recommend(c.s)
 		if p.QLLM != c.qllm || p.QModel != c.model || p.QWhere != c.where || p.Accel != c.accel ||
-			p.Torch != c.torch || p.DriverOld != c.driverOld || p.PLocal != c.plannerPossible {
-			t.Errorf("%s: got qllm=%s model=%s where=%s accel=%s torch=%s driverOld=%v plocal=%v",
-				c.name, p.QLLM, p.QModel, p.QWhere, p.Accel, p.Torch, p.DriverOld, p.PLocal)
+			p.PLocal != c.plannerPossible {
+			t.Errorf("%s: got qllm=%s model=%s where=%s accel=%s plocal=%v",
+				c.name, p.QLLM, p.QModel, p.QWhere, p.Accel, p.PLocal)
 		}
 		if p.PLLM != "remote" {
 			t.Errorf("%s: the planner must start remote, got %s", c.name, p.PLLM)
-		}
-		if !slices.Contains(p.Torches, p.Torch) {
-			t.Errorf("%s: torch %s is not among its options %v", c.name, p.Torch, p.Torches)
 		}
 	}
 }
@@ -68,7 +63,7 @@ func TestRecommendSystemPieces(t *testing.T) {
 func TestFacts(t *testing.T) {
 	p := Recommend(sys(16, true, nv(12282, "575.64")))
 	f := p.Facts("deb")
-	if f["ollama"] != "yes" || f["qmodel"] != "qwen3.5:9b" || f["torch"] != "cuda" || f["family"] != "deb" {
+	if f["ollama"] != "yes" || f["qmodel"] != "qwen3.5:9b" || f["accel"] != "cuda" || f["family"] != "deb" {
 		t.Fatalf("got %v", f)
 	}
 	p.QLLM = "remote"

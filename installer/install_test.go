@@ -190,6 +190,37 @@ func TestComponentChecksTheHash(t *testing.T) {
 	}
 }
 
+// regression: policy-engine D208
+// An offline bundle: the url is a file beside the manifest, checked like a download, and the
+// bundle's own file stays.
+func TestComponentFromTheBundle(t *testing.T) {
+	body := tarGz(t, entry{name: "model_int8.onnx", body: "onnx", mode: 0o644})
+	bundle := t.TempDir()
+	os.WriteFile(filepath.Join(bundle, "web-model.tar.gz"), body, 0o644)
+	downloads = t.TempDir()
+	sum := sha256.Sum256(body)
+	dest := filepath.Join(t.TempDir(), "web_models")
+	in := &Installer{Manifest: Manifest{Dir: bundle}}
+	c := Component{ID: "web-model", URL: "web-model.tar.gz", SHA256: hex.EncodeToString(sum[:]), Dest: dest}
+	if err := in.Component(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "model_int8.onnx")); err != nil {
+		t.Fatal("not unpacked:", err)
+	}
+	if _, err := os.Stat(filepath.Join(bundle, "web-model.tar.gz")); err != nil {
+		t.Error("the bundle's own file was removed")
+	}
+	c.SHA256, c.Dest = strings.Repeat("0", 64), filepath.Join(t.TempDir(), "bad")
+	if err := in.Component(c); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("a wrong hash: %v", err)
+	}
+	c.URL = "missing.tar.gz"
+	if err := in.Component(c); err == nil || !strings.Contains(err.Error(), "no missing.tar.gz") {
+		t.Fatalf("a missing file: %v", err)
+	}
+}
+
 // regression: policy-engine D199
 // GitHub sends a release file through a redirect to storage named by a random ID.
 func TestComponentKeepsTheManifestsFileName(t *testing.T) {

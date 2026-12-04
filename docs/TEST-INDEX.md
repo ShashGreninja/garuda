@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 465 | 14 | 2 | — | 50 | 7 | 481 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 37 | — | — | — | 2 | — | 37 |
-| **all** | 924 | 175 | 2 | — | 83 | 19 | 1101 |
+| **all** | 925 | 175 | 2 | — | 85 | 19 | 1102 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 37 | — | — | — | 2 | — |
 | [FE-AGENT](#fe-agent) | 15 | 44 | 2 | — | — | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 29 | 1 | — | — | 8 | — |
+| [IN-GARUDA](#in-garuda) | 30 | 1 | — | — | 10 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | — | — | — | — | — | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1358,25 +1358,26 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestUnpackTarZst | `installer/install_test.go:115` | unit |  | go |  |
 | TestUnpackZipAndPlainFile | `installer/install_test.go:130` | unit |  | go |  |
 | TestComponentChecksTheHash | `installer/install_test.go:154` | unit | policy-engine D192 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:195` | unit | policy-engine D199 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:216` | unit |  | go |  |
-| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:242` | unit | policy-engine D201 | go |  |
-| TestUnknownFamilyIsAnError | `installer/install_test.go:260` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:267` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:286` | unit |  | go |  |
-| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:316` | unit | policy-engine D205 | go |  |
+| TestComponentFromTheBundle | `installer/install_test.go:196` | unit | policy-engine D208 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:226` | unit | policy-engine D199 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:247` | unit |  | go |  |
+| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:273` | unit | policy-engine D201 | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:291` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:298` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:317` | unit |  | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:347` | unit | policy-engine D205 | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
-| TestSelect | `installer/manifest_test.go:49` | unit |  | go |  |
-| TestRecommendTiers | `installer/plan_test.go:18` | unit |  | go |  |
-| TestRecommendSystemPieces | `installer/plan_test.go:55` | unit |  | go |  |
-| TestFacts | `installer/plan_test.go:68` | unit |  | go |  |
-| TestModelSettings | `installer/plan_test.go:85` | unit | policy-engine D194 | go |  |
+| TestSelect | `installer/manifest_test.go:56` | unit |  | go |  |
+| TestRecommendTiers | `installer/plan_test.go:17` | unit |  | go |  |
+| TestRecommendSystemPieces | `installer/plan_test.go:50` | unit |  | go |  |
+| TestFacts | `installer/plan_test.go:63` | unit |  | go |  |
+| TestModelSettings | `installer/plan_test.go:80` | unit | policy-engine D194 | go |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
-| TestOldDriverAsks | `installer/ui_test.go:115` | unit |  | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:128` | unit | policy-engine D199 | go |  |
-| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:168` | unit | policy-engine D203 | go |  |
+| TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D209 | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:131` | unit | policy-engine D199 | go |  |
+| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:171` | unit | policy-engine D203 | go |  |
 
 ### IN-GARUDA-MAC
 
@@ -1442,13 +1443,15 @@ No tests.
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1252`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 | policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
-| policy-engine D194 | TestModelSettings (`installer/plan_test.go:85`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1080`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:481`) |
-| policy-engine D199 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:195`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:128`) |
+| policy-engine D194 | TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1080`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:481`) |
+| policy-engine D199 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
 | policy-engine D200 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1197`) |
-| policy-engine D201 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:242`) |
-| policy-engine D203 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:168`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1279`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:236`) |
+| policy-engine D201 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
+| policy-engine D203 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1279`)<br>in_zkapi_mode_only_remote_roles_are_labelled_zkapi (`policy-engine/wallet/src/setup.rs:236`) |
 | policy-engine D204 | model settings show no Tor switch of their own (`extension/tests/menu.test.js:33`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1058`) |
-| policy-engine D205 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:316`) |
+| policy-engine D205 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
+| policy-engine D208 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
+| policy-engine D209 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
 | policy-engine I57 | every_slash_shortcut_runs (`policy-engine/wallet/src/pipeline.rs:1515`) |
 | policy-engine I58 | an_unfunded_zkapi_still_gives_the_pipeline_a_proxy (`policy-engine/wallet/src/zkapi.rs:441`) |
 | set under chain preferences. | model settings show no Tor switch of their own (`extension/tests/menu.test.js:33`) |
