@@ -40,6 +40,10 @@ pub enum Row {
     Watchdog,
     /// How far a speed-up or cancel may raise the fee (D142).
     SpeedupLimit,
+    /// The rule for unsaved payees (policy engine D206).
+    UnsavedPayees,
+    /// The cool-off for new payees (policy engine D207).
+    PayeeCooloff,
     Reads,
     /// Chain traffic (RPC, indexer) through Tor, an engine setting (D185).
     TorChain,
@@ -54,12 +58,14 @@ pub enum Row {
     Url(usize),
 }
 
-pub const ROWS: [Row; 18] = [
+pub const ROWS: [Row; 20] = [
     Row::Wallet,
     Row::Batch,
     Row::Recurring,
     Row::Watchdog,
     Row::SpeedupLimit,
+    Row::UnsavedPayees,
+    Row::PayeeCooloff,
     Row::Reads,
     Row::TorChain,
     Row::TorModels,
@@ -85,6 +91,8 @@ impl Row {
             Row::Recurring => "Recurring method",
             Row::Watchdog => "Watchdog",
             Row::SpeedupLimit => "Speed-up limit",
+            Row::UnsavedPayees => "Unsaved payees",
+            Row::PayeeCooloff => "New-payee cool-off",
             Row::Reads => "Pipeline reads",
             Row::TorChain => "Tor · chain traffic",
             Row::TorModels => "Tor · model calls",
@@ -122,6 +130,8 @@ impl App {
                 list(&["on", "off"])
             }
             Row::SpeedupLimit => list(&["economy", "normal", "express"]),
+            Row::UnsavedPayees => list(&["allow", "password", "block"]),
+            Row::PayeeCooloff => list(&["0", "1", "6", "24", "48", "168"]),
             Row::Provider(r) => {
                 let names = models::PROVIDERS.iter().map(|p| p.name.to_string());
                 if r == 0 {
@@ -154,6 +164,19 @@ impl App {
             Row::Recurring => s("recurring_method"),
             Row::Watchdog => self.ready.as_ref().map_or("…".into(), |r| on(r.watchdog)),
             Row::SpeedupLimit => s("speedup_limit"),
+            Row::UnsavedPayees => s("unsaved_payees"),
+            Row::PayeeCooloff => {
+                let h = self
+                    .prefs
+                    .as_ref()
+                    .and_then(|p| p.settings["payee_cooloff_hours"].as_u64());
+                match h {
+                    Some(0) => "0".into(),
+                    Some(h) => h.to_string(),
+                    None if reads => "…".into(),
+                    None => "? (shown once reads are on)".into(),
+                }
+            }
             Row::Reads => (self.ready.as_ref()).map_or("…".into(), |r| on(r.pipeline_reads)),
             Row::TorChain => self.ready.as_ref().map_or("…".into(), |r| on(r.tor)),
             Row::TorModels => on(self.models.models.tor),
@@ -212,6 +235,8 @@ impl App {
             "recurring_method" => Row::Recurring,
             "watchdog" => Row::Watchdog,
             "speedup_limit" => Row::SpeedupLimit,
+            "unsaved_payees" => Row::UnsavedPayees,
+            "payee_cooloff_hours" => Row::PayeeCooloff,
             "reads" => Row::Reads,
             "zkapi_mode" => Row::ZkApiMode,
             "planner_provider" => Row::Provider(0),
@@ -352,6 +377,8 @@ impl App {
             Row::Recurring => return self.run_command(&format!("recurring method {v}")),
             Row::Watchdog => return self.run_command(&format!("watchdog {v}")),
             Row::SpeedupLimit => return self.run_command(&format!("speedup limit {v}")),
+            Row::UnsavedPayees => return self.run_command(&format!("unsaved payees {v}")),
+            Row::PayeeCooloff => return self.run_command(&format!("payee cooloff {v}")),
             Row::Reads => {
                 return self.run_command(if on { "allow reads" } else { "deny reads" });
             }

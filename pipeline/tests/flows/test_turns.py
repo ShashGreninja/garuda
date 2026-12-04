@@ -45,12 +45,17 @@ def test_chat_reply_sends_nothing(daemon):
     assert "saved payees: alice [rent], bob" in call["system"] and "INTENTS" in call["system"]
 
 
+@pytest.mark.regression("pipeline D121")
 def test_stablecoin_chat_cannot_claim_unsupported_features(daemon):
     g, s, graph = setup(daemon)
     g.push("pllm", chat("USDC supports transactions; use ETH as the quote for USDT rates."))
     state = run_turn(graph, s, "what is the difference between usdc and usdt")
-    assert "Payments currently support ETH only" in state["reply"]
+    # The engine's own assets, never a claim that only ETH can be paid (pipeline D121).
+    assert "Payments and payment requests here support ETH, USDT." in state["reply"]
+    assert "ETH only" not in state["reply"] and "USDC supports" not in state["reply"]
     assert "check Sepolia pool quotes for either token" in state["reply"]
+    assert "Payments and payment requests here support ETH, USDT." in g.calls[0]["system"]
+    assert "unsupported" not in g.calls[0]["system"].split("WALLET CAPABILITIES:")[1].split("\n")[0]
     g.push("pllm", chat("I checked the rate for USDC instead."))
     state = run_turn(graph, s, "I asked for USDT you gave me USDC")
     assert "USDT quote needs a USDT pool lookup on Sepolia" in state["reply"]

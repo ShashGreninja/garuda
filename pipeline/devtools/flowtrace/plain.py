@@ -12,7 +12,8 @@ MAX_DEPTH = 12
 # Keys whose value is never written. A bare `token` is allowed: the address vault's tokens are not secrets.
 SECRET_KEY = re.compile(
     r"secret|passw|passphrase|api[_-]?key|authorization|bearer|private[_-]?key|mnemonic|seed[_-]?phrase"
-    r"|(?:access|auth|id|refresh)[_-]?token|keystore_json",
+    r"|(?:access|auth|id|refresh)[_-]?token|keystore_json"
+    r"|^key$|[_-]key$",                # a bare `key` (a remote model's, an agent's), D124
     re.IGNORECASE,
 )
 REDACTED = "•••••• (redacted)"
@@ -24,6 +25,13 @@ def secret_key(k: Any) -> bool:
 
 
 def shorten(s: str) -> str:
+    """Long strings cut, and every string through the log redaction (D124): key-shaped spans
+    masked, URLs cut to scheme and host (an RPC key often sits in the path)."""
+    try:
+        from pipeline.core.security.secrets import redact_for_log
+        s = redact_for_log(s)
+    except Exception:  # noqa: BLE001 - not importable in every process: fall back to the key rules
+        pass
     if _B64.match(s):
         return s[:40] + f"… ({len(s)} chars, base64)"
     if len(s) > MAX_STR:

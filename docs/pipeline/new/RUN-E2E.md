@@ -8,7 +8,7 @@ anvil (local test chain, id 31337) → policy-engine daemon → the `wallet` TUI
 |---|---|---|
 | Rust | `cargo --version` | builds the engine and the wallet |
 | Foundry | `anvil --version`, `cast --version` | local chain and signing |
-| uv | `uv sync --extra cpu` once | installs `pipeline` and CPU-only PyTorch into `.venv`, which the wallet starts in dev mode; use `--extra cuda` for CUDA PyTorch |
+| uv | `uv sync` once | installs `pipeline` into `.venv`, which the wallet starts in dev mode (no PyTorch, D120) |
 | A model | Ollama running with `qwen2.5:7b-instruct`, or a remote OpenAI-compatible endpoint with a key | chosen in the wallet's model settings, sent to the pipeline in `hello`/`config` |
 
 ## One command

@@ -104,10 +104,10 @@ The binaries are `policy-engine/target/release/policy-engine` and `policy-engine
 ### The pipeline
 
 ```sh
-uv sync --extra cpu
+uv sync
 ```
 
-This downloads Python 3.14 if you don't have it and creates `.venv/` with CPU-only PyTorch for the injection classifier. `setup-engine-user.sh` asks whether to use the optional CUDA build instead. The wallet runs `.venv/bin/python` from this checkout (dev mode).
+This downloads Python 3.14 if you don't have it and creates `.venv/` (about 420 MB; the injection classifiers run on onnxruntime, with no PyTorch). The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
 Two downloads are needed once for attachments and web pages:
 
@@ -134,7 +134,7 @@ policy-engine/scripts/demo.sh
 
 What it does:
 
-1. Builds the binaries and runs `uv sync --extra cpu`.
+1. Builds the binaries and runs `uv sync`.
 2. Starts anvil on `127.0.0.1:8545`. Stop anything else on that port first.
 3. Makes a new keystore. You choose its password; you type it on the card to approve each payment.
 4. Asks you to choose the policy password (at least 4 characters). It guards caps and settings.
@@ -172,7 +172,7 @@ sudo policy-engine/scripts/setup-engine-user.sh --mode dev
 
 If `cast` isn't in `~/.foundry/bin`, pass its path last: `sudo policy-engine/scripts/setup-engine-user.sh --mode dev "$(command -v cast)"`.
 
-The script asks whether to install CPU-only or CUDA-enabled PyTorch for the injection classifier, then asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
+The script asks whether to install optional zkAPI support (default: No). If selected, it builds only `zkapi-clientd` from commit `32b97d19c6ceb2c2c1b5ef99a9ecac2266467255` (v0.1.6) and installs it under `~/.local/bin`. This requires Go and Git. It does not configure or start zkAPI. The default No skips the zkAPI checkout and build.
 
 The setup then:
 
@@ -237,7 +237,7 @@ It asks for the policy password, then the keystore password, and copies the keys
 | What changed | Run |
 |---|---|
 | Rust code | `(cd policy-engine && cargo build --release)`, then `sudo policy-engine/scripts/setup-engine-user.sh` |
-| Pipeline code, `dev` mode | `uv sync --extra cpu` (the wallet runs this checkout directly) |
+| Pipeline code, `dev` mode | `uv sync` (the wallet runs this checkout directly) |
 | Pipeline code, `setgid` mode | `sudo policy-engine/scripts/setup-engine-user.sh` (reinstalls `/opt/ef-pipeline`) |
 
 ## 6. First run in the wallet
@@ -274,8 +274,8 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 |---|---|---|
 | `connecting to the policy engine at /run/policy-engine/engine.sock` | The service is down, or your session doesn't have `pe-clients` yet | `systemctl status policy-engine`; `journalctl -u policy-engine -n 50`; in `dev` mode, `id -nG` must list `pe-clients` (log out and in) |
 | `Something already answers on 127.0.0.1:8545` (demo) | An old anvil is still running | `pkill anvil`, or find it with `ss -ltnp \| grep 8545` |
-| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync --extra cpu` in the checkout |
-| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync --extra cpu` worked |
+| `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync` in the checkout |
+| The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync` worked |
 | `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
 | Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
@@ -322,7 +322,7 @@ pkill anvil; pkill -f 'daemon --socket /tmp/wallet-demo'   # leftover demo proce
 rm -rf /tmp/wallet-demo.*                                     # demo folders kept with KEEP=1
 (cd policy-engine && cargo clean && cargo build --release)
 rm -rf .venv pipeline/injection/models
-uv sync --extra cpu
+uv sync
 uv run python -m pipeline.injection.download
 uv run playwright install chromium
 ```

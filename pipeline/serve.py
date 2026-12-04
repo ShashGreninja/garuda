@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import sys
-from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -149,27 +148,16 @@ def parse(line: bytes) -> dict:
 
 
 def settings_from(cfg: dict | None) -> Settings:
-    """The wallet's model settings (section 5). `Settings.from_config` comes with MVP03;
-    until then the environment's settings with the wallet's default wallet and safety level."""
-    from_config = getattr(Settings, "from_config", None)
+    """The wallet's model settings (section 5); with no `config` (tests, a standalone run), the
+    environment's dev seed (`Settings.from_env`)."""
     try:
-        if cfg is not None and from_config is not None:
-            return from_config(cfg)
-        settings = Settings.from_env()
-        if cfg:
-            payer = cfg.get("default_payer")
-            settings = replace(settings, default_payer=payer.strip().lower() if isinstance(payer, str) else None,
-                               injection_level=cfg.get("safety") or settings.injection_level)
-        return settings
+        return Settings.from_env() if cfg is None else Settings.from_config(cfg)
     except (ValueError, TypeError, KeyError, AttributeError):
         raise PipelineError("E_CONFIG", detail="the model settings aren't valid") from None
 
 
 def new_gateway(settings: Settings, ui: RelayUI) -> ModelGateway:
-    try:
-        return ModelGateway(settings, ask_fallback=ui.fallback)
-    except TypeError:                 # a gateway without fallback questions (before MVP03)
-        return ModelGateway(settings)
+    return ModelGateway(settings, ask_fallback=ui.fallback)
 
 
 def new_session(settings: Settings, ui: RelayUI, engine: RelayEngine, gateway) -> Session:

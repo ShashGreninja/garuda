@@ -30,7 +30,7 @@ async function worker() {
 
 test("network switch reports progress and the confirmed result", async () => {
     const { native, panel, messages } = await worker();
-    assert.equal(messages[0].protocol, 2);
+    assert.equal(messages[0].protocol, 3);
     panel.onMessage.emit({ t: "setup_network", id: "setup1", network: "sepolia" });
     const action = native.sent.at(-1);
     assert.equal(action.action, "network_use");

@@ -144,7 +144,7 @@ def test_attach_then_pay_the_document(tmp_path, monkeypatch):
     assert r["reply"]["payees"] == [GOOD] and r["reply"]["amounts"] == ["0.5"]
 
 
-@pytest.mark.regression("pipeline D118")
+@pytest.mark.regression("pipeline D127")
 def test_clear_forgets_model_memory_and_keeps_an_attachment(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     path = tmp_path / "invoice.txt"
@@ -171,7 +171,7 @@ def test_clear_forgets_model_memory_and_keeps_an_attachment(tmp_path, monkeypatc
     assert w.of("ok", re="reset") == [{"type": "ok", "re": "reset"}]
 
 
-@pytest.mark.regression("pipeline D118")
+@pytest.mark.regression("pipeline D127")
 def test_detach_forgets_document_handles_without_reusing_them(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     path = tmp_path / "invoice.txt"
@@ -269,7 +269,8 @@ def test_rate_note_pairs_codes_with_the_released_requests():
     messages = str(g.calls[1]["messages"])
     assert "USDC to ETH: succeeded; USDT to ETH: unsupported" in messages
     assert "WALLET CAPABILITIES" in g.calls[1]["system"]
-    assert "Payments and payment requests support ETH only" in g.calls[1]["system"]
+    # The assets the engine's context lists, never "ETH only" (pipeline D121).
+    assert "Payments and payment requests here support ETH, USDT." in g.calls[1]["system"]
 
 
 def test_unmatched_result_note_does_not_describe_a_rate():

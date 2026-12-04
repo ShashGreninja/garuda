@@ -31,9 +31,9 @@ BIN=$HERE/target/release
 if [ "${SKIP_UV_SYNC:-0}" = 1 ]; then
     : # the environment is already synced (the agent-demo container)
 elif command -v uv >/dev/null; then
-    (cd "$REPO" && uv sync --extra cpu --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
+    (cd "$REPO" && uv sync --inexact --quiet) || echo "uv sync failed: the wallet answers with its mock only." >&2
 else
-    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync --extra cpu in $REPO)." >&2
+    echo "uv not found: the wallet answers with its mock only (install uv, then run uv sync in $REPO)." >&2
 fi
 
 # OBS=1: the collector, Jaeger, Prometheus and Grafana on 127.0.0.1 (observability/), and

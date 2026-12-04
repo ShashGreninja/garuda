@@ -52,7 +52,11 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | View caps and cap left this week | Live | `status` (`caps.weekly_left_eth`), `query caps` | |
 | Change a payee's caps | Live | `directory` `payee_set_cap` | Password when loosening |
 | Rename a payee | Declared | `directory` `payee_rename` | |
-| Wallet-wide caps | Declared | `directory` `wallet_set_cap` | |
+| Wallet-wide limits | Live | `directory` `wallet_set_cap`; typed `set wallet <name> weekly limit …`; `daemon/pay.rs` `add_wallet_week` | Per payment and weekly, in ETH, USDC and USDT together, over everything the wallet sends to anyone, one-off addresses included; a request's earlier payments and live mandates count; raising or removing needs the policy password (D205) |
+| Rule for unsaved payees | Live | `preferences` `unsaved_payees`; typed `unsaved payees allow\|password\|block`; Preferences card; extension Settings | `allow` (default), `password`, or `block` (saved payees only, no override); towards allow needs the policy password (D206) |
+| Cool-off for new payees | Live | `preferences` `payee_cooloff_hours`; typed `payee cooloff <hours>`; Preferences card; extension Settings | Off by default; paying a payee saved more recently needs the policy password (D207) |
+| Policy decisions recorded and explained | Live | `policy_decisions` (schema v12), `query tx`, `query policy`, `/policy`, the card's "Checked by policy" line | Named Cedar rules (`@id`); the password prompt lists which rules a payment hit (D204) |
+| Proofs about the policy | Live (CI) | `policy-engine/verify`, CI job `policy-proofs` | Cedar's symbolic compiler and cvc5: no rule errors; nothing over a cap or limit without the password; `block` is final; never looser than before (D208) |
 
 ## Tags
 
@@ -83,7 +87,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
 
-Browser Settings shows the saved batching mode, recurring method, Chain Tor and Model Tor. The engine owns the first three preferences. The native host saves Model Tor for remote model calls.
+**Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
@@ -107,8 +111,8 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 | Daemon under its own user, socket for `pe-clients` | Live | `scripts/setup-engine-user.sh` | D72 |
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Chrome side panel and approval window | Live | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs`, `bridge/src/camel.rs`; [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md) | A second front end. Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the same `pipeline.serve` child as the wallet, in the same Landlock sandbox (`wallet/src/helper.rs`; Extension D162), with its own Planner and Extractor settings (`wallet-extension/models.json`). Menu buttons send fixed-template `submit` intents; a raw `admin` from the page is refused. Several saved chats with pinning, rename, search and date groups (Extension D152); a step-by-step working indicator from the real stages of a request; light and dark themes. Attach-a-document button (up to 8 files, 600 KB): the pipeline checks and reads the files, and the request the reply maps them to carries them (Extension D151, D162). Record choices use the approval window. The panel tracks pasted text and supports document safety settings, local model fallback, transaction inspection and history export. |
-| Extension zkAPI and direct controls | Branch | zkAPI and Settings tabs; `bridge/src/zk.rs` | zkAPI uses a separate inference route and quote-based policy-password approval. For first funding, keep the authorized setup terminal open so its management API remains available (D170). The panel also exposes partial recurring deposit withdrawal and session-flag clearing (D171–D172). Connected inference and reserved withdrawal recovery passed on Anvil. |
-| Private unpacked Chrome build | Branch | [User guide](policy-engine/EXTENSION-RELEASE.md), `scripts/package-extension.sh --unpacked` (D196) | Chrome loads the extension folder using its manifest key. The companion registers the matching ID on Ubuntu and Windows with Ubuntu WSL. Document and web reading require the pinned classifier. |
+| Extension zkAPI and direct controls | Live | Privacy and Settings tabs; `bridge/src/zk.rs` | zkAPI uses a separate inference route and quote-based policy-password approval. For first funding, keep the authorized setup terminal open so its management API remains available (D170). The panel also exposes partial recurring deposit withdrawal and session-flag clearing (D171–D172). Connected inference and reserved withdrawal recovery passed on Anvil. |
+| Private unpacked Chrome build | Live | [User guide](policy-engine/EXTENSION-RELEASE.md), `scripts/package-extension.sh --unpacked` (D196) | Chrome loads the extension folder using its manifest key. The companion registers the matching ID on Ubuntu and Windows with Ubuntu WSL. Document and web reading require the pinned classifier. |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |
 | Pipeline-reads gate | Live | `settings` `allow_reads` / `deny_reads`; typed `allow reads` / `deny reads` | `dev` mode only; `setgid` mode answers reads and `ready` reports them on (D93) |
 | Daemon pentest fixes | Live | D90 | |
@@ -118,8 +122,8 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Wallet, engine and `wallet-host` on macOS | Branch | `MVP-Garuda-Installer-MAC` (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
-| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
+| Wallet, engine and `wallet-host` on macOS | Live | PR #115 (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
+| Garuda for macOS (detection, installation map, install, system setup) | Live | `installer-mac/` (D195) | Apple Silicon tiers by unified memory (Metal), Intel on the CPU; `dscl` account, LaunchDaemon, macOS ACL; regular privacy only (no zkAPI build for macOS); demo manifest until the real one is published |
 
 ## Observability
 
@@ -133,7 +137,7 @@ Browser Settings shows the saved batching mode, recurring method, Chain Tor and 
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Slash commands | Live | `wallet/src/pipeline.rs` | `/help` and autocomplete share the command list. `/balance` reads wallet balances directly. Invalid deposit amounts and history, export, and activity filters produce usage guidance (D138, D197). Plain prompts go to the pipeline (D137). |
+| Slash commands | Live | `wallet/src/pipeline.rs` | `/help` and autocomplete share the command list. `/balance` reads wallet balances directly. Invalid deposit amounts and history, export, and activity filters produce usage guidance (D138, D210). Plain prompts go to the pipeline (D137). |
 | Several requests from one prompt | Live | `Reply::Plan`, `Reply::Sequence` | Plan items share meta 200 |
 | If/else in a prompt | Live | `if` plan items; `pipeline::Cond` (pipeline D50, D56) | The front end (the wallet, or `wallet-host` for the extension) reads a balance, cap left or SQL value; the model never sees it |
 | The real pipeline (CaMeL P-LLM and Q-LLM, OCR) | Live | `pipeline/serve.py`, the child of the `wallet` or `wallet-host` (pipeline D59, D81) | Sandboxed by Landlock (D110); no CLI of its own |

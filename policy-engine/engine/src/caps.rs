@@ -27,6 +27,23 @@ pub fn breaches(tx: &ResolvedTx) -> Vec<CapBreach> {
             attempted_wei: tx.week_total_wei,
         });
     }
+    // The wallet's own limits (D205).
+    let p = &tx.policy;
+    if let Some(cap) = p.wallet_tx_cap_wei.filter(|cap| tx.amount_wei > *cap) {
+        out.push(CapBreach {
+            kind: CapKind::WalletPerTx,
+            cap_wei: cap,
+            attempted_wei: tx.amount_wei,
+        });
+    }
+    let week = p.wallet_week_total_wei.max(tx.amount_wei);
+    if let Some(cap) = p.wallet_weekly_cap_wei.filter(|cap| week > *cap) {
+        out.push(CapBreach {
+            kind: CapKind::WalletWeekly,
+            cap_wei: cap,
+            attempted_wei: week,
+        });
+    }
     out
 }
 

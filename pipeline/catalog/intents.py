@@ -339,7 +339,13 @@ class PayeeSetCap(_CapChange):
 
 
 class WalletSetCap(_CapChange):
+    """A wallet's own limits over everything it sends, any payee (policy engine D205): the same
+    fields and rules as a payee's caps."""
     change: Literal["wallet_set_cap"]
+    usdc_tx_cap: StrictStr | None = None
+    usdc_weekly_cap: StrictStr | None = None
+    usdt_tx_cap: StrictStr | None = None
+    usdt_weekly_cap: StrictStr | None = None
 
 
 class _OneName(_Change):
@@ -594,13 +600,17 @@ class PreferencesOutput(_Envelope):
     recurring_method: Literal["7702", "batch_payer", "ask"] | None = None
     watchdog: StrictBool | None = None
     speedup_limit: Literal["economy", "normal", "express"] | None = None
+    # Policy engine D206, D207: who can be paid without a step, and how long a new payee waits.
+    unsaved_payees: Literal["allow", "password", "block"] | None = None
+    payee_cooloff_hours: StrictInt | None = Field(default=None, ge=0, le=168)
 
     @model_validator(mode="after")
     def _check(self):
         if (self.batch_mode is None and self.recurring_method is None and self.watchdog is None
-                and self.speedup_limit is None):
-            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog "
-                             "or speedup_limit")
+                and self.speedup_limit is None and self.unsaved_payees is None
+                and self.payee_cooloff_hours is None):
+            raise ValueError("preferences changes nothing: give batch_mode, recurring_method, watchdog, "
+                             "speedup_limit, unsaved_payees or payee_cooloff_hours")
         return self
 
 

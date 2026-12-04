@@ -253,6 +253,8 @@ enum Who {
 /// What a request was, so its result is shown the right way.
 enum Kind {
     Hello,
+    /// `query policy` (D204): the Cedar policy the engine enforces and its hash.
+    Policy,
     /// A `hello` whose `ready` lists the networks (`rpcs`).
     Networks,
     Sql,
@@ -375,6 +377,8 @@ enum Ev {
 struct Modal {
     id: String,
     prompt: Prompt,
+    /// Who asked, when an external agent did (D201): drawn in red on the prompt.
+    origin: Option<String>,
     input: Zeroizing<String>,
     /// `NewPassword`: the first entry, waiting for the repeat.
     first: Option<Zeroizing<String>>,
@@ -2422,6 +2426,7 @@ impl App {
                     Query::Pending => Kind::Log(None),
                     Query::Tx { .. } => Kind::Tx,
                     Query::Tags => Kind::Tags,
+                    Query::Policy => Kind::Policy,
                     Query::Mandates => Kind::Mandates,
                     Query::Context | Query::Recent { .. } => Kind::Json,
                     Query::Responses { .. } => Kind::Responses,
@@ -2515,6 +2520,20 @@ impl App {
             return;
         };
         m.entry("102").or_insert(json!("typed"));
+        // A plan from the agent socket is marked by the wallet itself, with who sent it (D201): the
+        // engine shows it on every prompt and asks for the policy password for risky requests,
+        // so it can't rest on what the pipeline child wrote.
+        if let Some(job) = &self.agent {
+            m.insert("102".into(), json!("agent"));
+            m.insert(
+                "101".into(),
+                json!(format!(
+                    "mcp:{}:{}",
+                    job.agent.name,
+                    job.agent.fingerprint()
+                )),
+            );
+        }
         if !text.is_empty() {
             // The engine refuses a value over 8 KiB; a longer prompt is cut on a char boundary.
             let mut end = text.len().min(8 * 1024);
@@ -3060,7 +3079,18 @@ impl App {
                 self.refresh();
                 self.maybe_start_onboarding();
             }
-            FromEngine::Prompt { id, re, prompt } => {
+            FromEngine::Prompt {
+                id,
+                re,
+                prompt,
+                origin,
+            } => {
+                if let Some(o) = &origin {
+                    self.say(
+                        Who::Warn,
+                        format!("⚠ Requested by {o}, not typed in this wallet. Check every line."),
+                    );
+                }
                 // `add wallet <name> <file>`: the file the user typed is the answer.
                 if let Prompt::KeystoreFile { .. } = prompt
                     && let Some(keystore) = self.keystores.remove(&re)
@@ -3111,6 +3141,7 @@ impl App {
                 self.modal = Some(Modal {
                     id,
                     prompt,
+                    origin,
                     input: Zeroizing::new(String::new()),
                     first: None,
                     files,
@@ -3289,6 +3320,11 @@ impl App {
             }
             Some(Kind::Tx) => show_tx(&data),
             Some(Kind::Tags) => vec![show_tags(&data)],
+            Some(Kind::Policy) => wallet(format!(
+                "The policy the engine enforces (D204)\nSHA-256 {}\n\n{}",
+                data["sha256"].as_str().unwrap_or("?"),
+                data["policy"].as_str().unwrap_or("")
+            )),
             Some(Kind::Mandates) => wallet(show_mandates(&data)),
             Some(Kind::Responses) => wallet(show_responses(&data)),
             Some(Kind::Status) => show_status(&data),
@@ -4287,6 +4323,12 @@ impl App {
                 ));
             }
             lines.push(Line::from(field));
+        }
+        if let Some(o) = &m.origin {
+            lines.push(Line::styled(
+                format!("⚠ Requested by {o}, not typed in this wallet"),
+                Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ));
         }
         if let Some(note) = &m.note {
             lines.push(Line::styled(note.clone(), Style::new().fg(Color::Red)));
@@ -5579,7 +5621,7 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
             ]
         })
         .collect();
-    vec![tab(
+    let mut out = vec![tab(
         "Spending caps",
         &[
             "Contact",
@@ -5590,7 +5632,34 @@ fn show_caps(data: &Value) -> Vec<(Who, String)> {
         ],
         rows,
         "No saved contacts.",
-    )]
+    )];
+    // Each wallet's own limits, over everything it sends (D205).
+    let wallets: Vec<Vec<String>> = (data["wallets"].as_array().into_iter().flatten())
+        .map(|w| {
+            vec![
+                str_cell(&w["name"]),
+                eth_cell(&w["tx_cap_eth"]),
+                eth_cell(&w["weekly_cap_eth"]),
+                eth_cell(&w["week_total_eth"]),
+                eth_cell(&w["weekly_left_eth"]),
+            ]
+        })
+        .collect();
+    if !wallets.is_empty() {
+        out.push(tab(
+            "Wallet limits (every payee, saved or not)",
+            &[
+                "Wallet",
+                "Per payment",
+                "Weekly",
+                "Sent this week",
+                "Left this week",
+            ],
+            wallets,
+            "",
+        ));
+    }
+    out
 }
 
 fn show_directory(data: &Value) -> Vec<(Who, String)> {
@@ -5786,6 +5855,16 @@ fn show_tx(data: &Value) -> Vec<(Who, String)> {
     if !errors.is_empty() {
         more += "\nThe node said:";
         for l in errors {
+            more += &format!("\n  {l}");
+        }
+    }
+    // The Cedar decisions that checked it (D204).
+    let decisions: Vec<&str> = (data["decisions"].as_array().into_iter().flatten())
+        .filter_map(|d| d["line"].as_str())
+        .collect();
+    if !decisions.is_empty() {
+        more += "\nChecked by:";
+        for l in decisions {
             more += &format!("\n  {l}");
         }
     }
@@ -6371,6 +6450,7 @@ mod tests {
         };
         app.view = panel::View::History;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id.clone(),
             prompt: Prompt::Approve {
@@ -6439,6 +6519,7 @@ mod tests {
 
         // A popup takes over the footer and locks the prompt box.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w9".into(),
             prompt: Prompt::Password {
@@ -6697,6 +6778,7 @@ mod tests {
             estimate: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Mode {
@@ -6839,6 +6921,7 @@ mod tests {
             speed: None,
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -6879,6 +6962,7 @@ mod tests {
         // A new password below Fair is refused with what's missing; Fair goes on.
         app.modal = None;
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::NewPassword,
@@ -7283,6 +7367,7 @@ code: rpc_failed",
 
         // A popup's buttons answer for their keys; Home behind it doesn't react.
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: "w2".into(),
             prompt: Prompt::Confirm {
@@ -7326,6 +7411,7 @@ code: rpc_failed",
             asset: "ETH".into(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p3".into(),
             re: "w3".into(),
             prompt: Prompt::Approve {
@@ -7457,7 +7543,7 @@ code: rpc_failed",
         assert_eq!(app.activity(), None, "quiet reads show nothing");
     }
 
-    // regression: policy engine D197
+    // regression: policy engine D210
     #[test]
     fn simple_reads_skip_the_model() {
         let (w, engine) = UnixStream::pair().unwrap();
@@ -7486,7 +7572,7 @@ code: rpc_failed",
         assert_eq!(slash_prefix("/history 5"), None);
     }
 
-    // regression: policy engine D197
+    // regression: policy engine D210
     #[test]
     fn invalid_slash_commands_change_no_state_and_show_usage() {
         use std::io::Read;
@@ -7528,7 +7614,7 @@ code: rpc_failed",
         assert!(logged(&app, Who::Wallet, "/allow reads"));
     }
 
-    // regression: policy engine D197
+    // regression: policy engine D210
     #[test]
     fn requests_display_each_asset_and_existing_eth_rows() {
         let data = json!([
@@ -7639,6 +7725,7 @@ code: rpc_failed",
             [json!("wallet"), json!("add"), json!("travel")]
         );
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -7658,6 +7745,7 @@ code: rpc_failed",
         // `add wallet <name>` alone: the user picks the file on the prompt.
         let (id, _) = submitted(&mut app, &mut engine, "/add wallet trips");
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p2".into(),
             re: id,
             prompt: Prompt::KeystoreFile {
@@ -8067,6 +8155,7 @@ code: rpc_failed",
             tokens: Vec::new(),
         };
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Approve {
@@ -8143,6 +8232,7 @@ code: rpc_failed",
         let (tx, _rx) = mpsc::channel();
         let mut app = App::new(w, tx, Some("savings".into()));
         app.engine(FromEngine::Prompt {
+            origin: None,
             id: "p1".into(),
             re: "w1".into(),
             prompt: Prompt::Password {
@@ -8232,13 +8322,14 @@ mod agent_tests {
         let ToEngine::Submit { id, request, .. } = sent(&mut engine) else {
             panic!("expected a submit")
         };
+        // The wallet writes both itself, with the agent's key fingerprint (D201).
+        assert_eq!(request["meta"]["102"], "agent", "marked as the agent's");
+        let who = request["meta"]["101"].as_str().unwrap_or_default();
+        let fp = app.agent.as_ref().map(|j| j.agent.fingerprint()).unwrap();
         assert_eq!(
-            request["meta"]["102"], "agent",
-            "the pipeline's origin is kept"
-        );
-        assert_eq!(
-            request["meta"]["101"], "mcp:claude-code",
-            "the allowed agent's name reaches the pipeline"
+            who,
+            format!("mcp:claude-code:{fp}"),
+            "the allowed agent and its key"
         );
         assert!(logged(&app, Who::You, "[from your agent claude-code · "));
         assert_eq!(request["payees"], json!(["vinay"]));

@@ -63,7 +63,7 @@ cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
 
 (
   cd "$src"
-  uv sync --locked --no-dev --extra cpu
+  uv sync --locked --no-dev
   PLAYWRIGHT_BROWSERS_PATH="$companion/browsers" uv run --no-sync playwright install chromium --only-shell
   if ! $draft || { $unpacked && [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; }; then
     if [[ -n ${EF_RELEASE_CLASSIFIER_DIR:-} ]]; then

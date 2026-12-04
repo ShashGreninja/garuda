@@ -398,6 +398,40 @@ pub fn authority(a: &Authorization) -> Result<Address> {
     signer(auth_hash(a.chain_id, a.address, a.nonce), a.y, a.r, a.s)
 }
 
+/// The fields of an unsigned type 2 (EIP-1559) transaction. `to: None` is a contract creation,
+/// whose `data` is the init code.
+pub struct Eip1559<'a> {
+    pub chain_id: u64,
+    pub nonce: u64,
+    pub tip: alloy_primitives::U256,
+    pub max_fee: alloy_primitives::U256,
+    pub gas: u64,
+    pub to: Option<Address>,
+    pub value: alloy_primitives::U256,
+    pub data: &'a [u8],
+}
+
+/// An unsigned EIP-1559 transaction with an empty access list, as `0x02 || rlp([...])`: the
+/// bytes `cast mktx --raw-unsigned` prints for the same fields, built here so that what the
+/// daemon signs is exactly what it asked for, whatever `cast` is on PATH (D209).
+pub fn unsigned_1559(t: &Eip1559<'_>) -> String {
+    let int = |v: alloy_primitives::U256| trim(&v.to_be_bytes::<32>());
+    let to = t.to.map_or_else(Vec::new, |a| a.as_slice().to_vec());
+    let mut s = RlpStream::new_list(UNSIGNED_FIELDS);
+    s.append(&t.chain_id)
+        .append(&t.nonce)
+        .append(&int(t.tip))
+        .append(&int(t.max_fee))
+        .append(&t.gas)
+        .append(&to)
+        .append(&int(t.value))
+        .append(&t.data.to_vec());
+    s.begin_list(0); // access list
+    let mut raw = vec![TYPE_2];
+    raw.extend_from_slice(&s.out());
+    format!("0x{}", alloy_primitives::hex::encode(raw))
+}
+
 /// The fields of an unsigned type 4 transaction.
 pub struct SetCode<'a> {
     pub chain_id: u64,

@@ -554,7 +554,7 @@ fn ready_to_run() -> bool {
     let why = if std::net::TcpListener::bind("127.0.0.1:8545").is_err() {
         "something already listens on 127.0.0.1:8545, where the engine expects anvil (a demo?)"
     } else if !python.exists() {
-        "no .venv (run `uv sync --extra cpu` in the repo)"
+        "no .venv (run `uv sync` in the repo)"
     } else if !helper::sandbox_available() {
         "this system has no pipeline sandbox (Landlock or Seatbelt)"
     } else {
@@ -679,7 +679,7 @@ fn typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address() {
     let model = FakeModel::start();
     let mut w = start_wallet(&chain, Some(&model));
 
-    // D197: fixed commands still go straight to the daemon with a model configured.
+    // D210: fixed commands still go straight to the daemon with a model configured.
     crate::tests::type_in(&mut w.app, "/balance");
     w.settled("the slash balance");
     assert!(crate::tests::logged(&w.app, Who::Table, "Wallets"));
