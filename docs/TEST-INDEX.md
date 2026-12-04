@@ -1216,13 +1216,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an_agents_plan_pays_on_anvil_and_every_refusal_holds | `policy-engine/wallet/src/e2e.rs:591` | e2e |  | anvil, cast |  |
 | typed_text_plans_pays_and_reads_on_anvil_and_the_model_sees_no_address | `policy-engine/wallet/src/e2e.rs:690` | e2e |  | anvil, cast |  |
 | setgid_mode_refuses_a_landlock_without_network_rules | `policy-engine/wallet/src/helper.rs:1125` | unit | D203 | injection model, python3 |  |
-| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:1161` | unit | policy-engine D194 | injection model, python3 |  |
-| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:1237` | unit |  | injection model, python3 |  |
-| config_and_ports | `policy-engine/wallet/src/helper.rs:1275` | unit |  | injection model, python3 |  |
-| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1316` | unit | pipeline I63 | injection model, python3 |  |
-| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1355` | unit |  | injection model, python3 |  |
-| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1393` | unit |  | injection model, python3 |  |
-| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1404` | unit | PR #112 | injection model, python3 |  |
+| garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner | `policy-engine/wallet/src/helper.rs:1161` | unit | PR #124, policy-engine D194 | injection model, python3 |  |
+| lines_are_parsed_strictly | `policy-engine/wallet/src/helper.rs:1255` | unit |  | injection model, python3 |  |
+| config_and_ports | `policy-engine/wallet/src/helper.rs:1293` | unit |  | injection model, python3 |  |
+| the_child_gets_both_model_folders_readable_and_named | `policy-engine/wallet/src/helper.rs:1334` | unit | pipeline I63 | injection model, python3 |  |
+| the_install_must_be_owned_and_not_writable | `policy-engine/wallet/src/helper.rs:1373` | unit |  | injection model, python3 |  |
+| the_session_dir_is_private_and_removed | `policy-engine/wallet/src/helper.rs:1411` | unit |  | injection model, python3 |  |
+| sessions_started_together_get_their_own_dirs | `policy-engine/wallet/src/helper.rs:1422` | unit | PR #112 | injection model, python3 |  |
 | a_sandboxed_child_reads_only_what_it_was_given | `policy-engine/wallet/tests/sandbox.rs:84` | integration |  |  |  |
 | a_sandboxed_child_writes_only_where_it_may | `policy-engine/wallet/tests/sandbox.rs:101` | integration |  |  |  |
 | a_sandboxed_child_connects_only_to_its_ports | `policy-engine/wallet/tests/sandbox.rs:124` | integration |  |  |  |
@@ -1548,8 +1548,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:33`) |
 | I61 | TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:60`) |
 | I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:230`) |
-| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1404`) |
-| PR #124 | TestLaunchDaemonEnablesBeforeBootstrap (`installer-mac/setup_test.go:17`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:964`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1817`) |
+| PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:490`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1422`) |
+| PR #124 | TestLaunchDaemonEnablesBeforeBootstrap (`installer-mac/setup_test.go:17`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:964`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1817`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1161`) |
 | PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1613`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
@@ -1574,7 +1574,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D94 | test_zkapi_config_rejects_tor_proxy (`pipeline/tests/core/test_models_config.py:175`)<br>test_unreachable_loopback_endpoint_does_not_name_tor (`pipeline/tests/core/test_models_config.py:255`) |
 | pipeline I48 | test_off_words_install_nothing (`pipeline/tests/devtools/test_install.py:15`)<br>test_missing_flowtrace_is_a_warning_not_a_crash (`pipeline/tests/devtools/test_install.py:21`)<br>test_dev_mode_turn_works_with_flowtrace_requested_but_missing (`pipeline/tests/devtools/test_install.py:30`) |
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
-| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1316`) |
+| pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1334`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
 | policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`) |
 | policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:90`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1161`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:462`) |

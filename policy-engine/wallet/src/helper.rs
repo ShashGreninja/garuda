@@ -1156,7 +1156,7 @@ mod tests {
     }
     use super::*;
 
-    // regression: policy-engine D194
+    // regression: policy-engine D194, PR #124
     #[test]
     fn garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner() {
         if Command::new("python3").arg("-V").output().is_err() {
@@ -1167,17 +1167,28 @@ mod tests {
             eprintln!("skipped: no python3 for the fake Ollama");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("wallet-ollama-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("www/api")).unwrap();
-        std::fs::write(dir.join("www/api/version"), "{}").unwrap();
+        let session = Session::new().unwrap();
+        let dir = &session.0;
         let fake = dir.join("ollama");
+        // Readiness probes only connect. Leave them in the listen queue so the fake
+        // can release the port as soon as the owning process exits.
         std::fs::write(
             &fake,
-            format!(
-                "#!/bin/sh\necho \"$1 $OLLAMA_MODELS $OLLAMA_NOPRUNE\" > {d}/ran\n\
-                 exec python3 -m http.server --bind 127.0.0.1 --directory {d}/www \"${{OLLAMA_HOST##*:}}\" >/dev/null 2>&1\n",
-                d = dir.display()
-            ),
+            r#"#!/bin/sh
+set -e
+printf '%s\n' "$1 $OLLAMA_MODELS $OLLAMA_NOPRUNE" > "${0%/*}/ran"
+exec python3 - "${OLLAMA_HOST##*:}" 2>"${0%/*}/stderr" <<'PY'
+import signal
+import socket
+import sys
+
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", int(sys.argv[1])))
+    listener.listen()
+    signal.pause()
+PY
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -1209,7 +1220,15 @@ mod tests {
             "another host is not ours"
         );
 
-        owner.ensure(&config("local", "normal"), true).unwrap();
+        let start = |ollama: &mut Ollama| {
+            ollama
+                .ensure(&config("local", "normal"), true)
+                .unwrap_or_else(|err| {
+                    let stderr = std::fs::read_to_string(dir.join("stderr")).unwrap_or_default();
+                    panic!("{err:#}\nFake Ollama stderr: {stderr}");
+                });
+        };
+        start(&mut owner);
         assert!(owner.up());
         let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
         assert_eq!(
@@ -1218,7 +1237,7 @@ mod tests {
         );
         // A second front end finds it running and uses it without owning it.
         other = Ollama::new(&fake, dir.join("models"), &host);
-        other.ensure(&config("local", "normal"), true).unwrap();
+        start(&mut other);
         assert!(other.child.is_none());
         drop(owner);
         let until = Instant::now() + Duration::from_secs(5);
@@ -1227,10 +1246,9 @@ mod tests {
         }
         assert!(!other.up(), "stopped with its owner");
         // ...and starts its own when it next needs one.
-        other.ensure(&config("local", "normal"), true).unwrap();
+        start(&mut other);
         assert!(other.up() && other.child.is_some());
         drop(other);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
