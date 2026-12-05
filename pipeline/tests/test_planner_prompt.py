@@ -21,7 +21,7 @@ def test_web_pages_are_no_longer_listed_as_something_to_refuse():
     assert "(mainnet, real money, other chains)" in SYSTEM
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D139")
 def test_unrelated_requests_are_taught_as_wallet_redirects():
     assert "creative work in any medium (even if the subject is this wallet)" in SYSTEM
     for message in ("teach me DP in cp dude", "hm, ok teach me knapsack problems",
@@ -44,7 +44,7 @@ def test_payment_support_comes_from_the_engines_assets():
     assert "unsupported" not in capabilities(["ETH", "USDT"])
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D139")
 def test_scope_reminder_follows_context_in_both_prompt_lengths():
     context = PlannerContext()
     full_prompt = Planner(None).system_prompt(context)

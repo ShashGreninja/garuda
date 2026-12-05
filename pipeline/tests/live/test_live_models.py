@@ -83,7 +83,7 @@ def test_chit_chat_is_a_chat_reply(settings, daemon):
     assert not sent(state)
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D139")
 def test_unrelated_requests_are_redirected_across_turns(settings, daemon):
     gateway = ModelGateway(settings)
     session = make_session(settings, ScriptedUI(), engine=daemon, gateway=gateway,
@@ -100,7 +100,7 @@ def test_unrelated_requests_are_redirected_across_turns(settings, daemon):
         assert not sent(state)
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D139")
 def test_wallet_help_still_gets_a_chat_reply(settings, daemon):
     state, _ = turn(settings, daemon, "Where do I enter the keystore password when adding a wallet?")
     assert state["kind"] == "chat", state
@@ -113,7 +113,7 @@ def test_wallet_help_still_gets_a_chat_reply(settings, daemon):
     assert not sent(state)
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D139")
 def test_mixed_request_only_checks_the_balance(settings, daemon):
     state, _ = turn(settings, daemon, "show my balance and tell me a story")
     assert state["kind"] == "program" and not state.get("error"), (state["reply"], state.get("error"), state.get("script"))

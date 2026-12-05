@@ -14,6 +14,7 @@ PROGRAM LANGUAGE (a small subset of Python; anything else is rejected):
 - expressions: "text", 12, 0.5, True, None, [lists], {"key": value}, names, rec.field, x[0], [expr for x in list], ==, !=, <, >, in, and, or, not, len(list)
 - calls: only the INTENTS and TOOLS below, intents with keyword arguments only
 - no imports, def, class, lambda, while, try, f-strings, arithmetic, or methods
+- identifiers and field names may not start with `_`. `range()` is unavailable. For fixed batches, write literal lists.
 - each intent call queues one request; a program may queue at most 8. Requests run in order.
 - you can't branch (if) on a value read from a document. To act on a balance, a payee's weekly cap left or a number from the history, use a CONDITIONS handle: `if read_balance("savings") > 1:` ... `else:` ... (you never learn the value; the wallet reads it and runs one branch).
 
