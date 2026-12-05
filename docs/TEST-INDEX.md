@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 413 | 166 | 1 | — | 80 | 12 | 580 |
+| python | 414 | 166 | 1 | — | 81 | 12 | 581 |
 | rust | 526 | 27 | 3 | — | 110 | 7 | 556 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1124 | 194 | 4 | — | 228 | 19 | 1322 |
+| **all** | 1127 | 194 | 4 | — | 231 | 19 | 1325 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 56 | — | 1 | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 56 | 1 | — | — | 24 | — |
+| [IN-GARUDA](#in-garuda) | 59 | 1 | — | — | 27 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1532,6 +1532,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestHarnessWizardNoSkipsSetup | `installer/agent_test.go:10` | unit |  | go |  |
 | TestHarnessWizardSelectsMultiple | `installer/agent_test.go:21` | unit |  | go |  |
 | TestHarnessWizardQuitDiscardsSelection | `installer/agent_test.go:44` | unit |  | go |  |
+| TestBuilderHandoffWorksFromRepoRoot | `installer/builder_host_test.go:13` | unit | policy-engine D251 | go |  |
+| TestSetupBuilderReusesWorkingTools | `installer/builder_host_test.go:40` | unit | policy-engine D251 | go |  |
 | TestContainerInstall | `installer/container_test.go:28` | integration | policy-engine D238 | go |  |
 | TestParseOSRelease | `installer/detect_test.go:6` | unit |  | go |  |
 | TestParseCPUInfo | `installer/detect_test.go:22` | unit |  | go |  |
@@ -1576,6 +1578,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_higher_priority_skill_keeps_other_clients_but_rejects_custom_shadow | `installer/test_connect_agent.py:151` | unit |  |  | 2 cases |
 | test_windows_registration_targets_the_selected_wsl_distribution | `installer/test_connect_agent.py:170` | unit |  |  | 3 cases |
 | test_windows_profile_uses_inherited_permissions | `installer/test_connect_agent.py:185` | unit |  |  |  |
+| test_build_classifiers_share_one_credential | `installer/test_fetch_classifiers.py:9` | unit | policy-engine D251 |  | 4 cases |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestFullAndQuickInstallProfiles | `installer/ui_test.go:100` | unit | policy-engine D249 | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:128` | unit |  | go |  |
@@ -1747,6 +1750,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D248 | TestTorWaitBoundsUnresponsiveHandshake (`installer/install_test.go:423`)<br>test_empty_antigravity_settings_can_be_initialized (`installer/test_connect_agent.py:69`)<br>TestMatchKeystore (`installer/wallet_test.go:15`)<br>TestPromptInputLeavesNextLineForNextReader (`installer/wallet_test.go:34`)<br>TestDiscardInputClearsQueuedTerminalLine (`installer/wallet_test.go:47`)<br>TestZkapiReadinessRequiresVerifiedClient (`installer/zkapi_test.go:11`)<br>ready_keeps_the_explicit_payer_with_different_case (`policy-engine/wallet/src/main.rs:7878`) |
 | policy-engine D249 | TestFullAndQuickInstallProfiles (`installer/ui_test.go:100`) |
 | policy-engine D250 | TestTemporarySwapThresholdsAndOwnership (`installer/resources_test.go:12`)<br>TestBuilderSwapHelperCleansUpOnPipeClose (`installer/resources_test.go:32`) |
+| policy-engine D251 | TestBuilderHandoffWorksFromRepoRoot (`installer/builder_host_test.go:13`)<br>TestSetupBuilderReusesWorkingTools (`installer/builder_host_test.go:40`)<br>test_build_classifiers_share_one_credential (`installer/test_fetch_classifiers.py:9`) |
 
 ## Live and manual tests
 

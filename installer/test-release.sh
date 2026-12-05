@@ -25,6 +25,13 @@ openssl pkeyutl -verify -pubin -rawin -inkey garuda-release.pub \
     -in "$name.sha256" -sigfile "$name.sha256.sig"
 sha256sum --strict -c "$name.sha256"
 sh "./$name" --check-bundle
+test -f install.sh
+GARUDA_PRIVATE_BUILD=true GARUDA_RELEASE_SIGNING_KEY="$tmp/key.pem" \
+    bash "$OLDPWD/package-release.sh" "$bundle" garuda-test-v0.0.0
+test ! -e install.sh
+openssl pkeyutl -verify -pubin -rawin -inkey garuda-release.pub \
+    -in "$name.sha256" -sigfile "$name.sha256.sig"
+sh "./$name" --check-bundle
 cp "$name" damaged.run
 truncate -s -512 damaged.run
 if sh ./damaged.run --check-bundle >damaged.log 2>&1; then

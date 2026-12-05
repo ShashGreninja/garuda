@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'garuda-v*'
+      - 'garuda-test-v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing garuda-v tag to build
+        description: Existing garuda-v or garuda-test-v tag to build
         required: true
         type: string
 
@@ -21,10 +22,26 @@ jobs:
   build:
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.deleted }}
     runs-on: ubuntu-24.04
-    environment: garuda-release
+    environment: ${{ startsWith(inputs.tag || github.ref_name, 'garuda-test-v') && 'garuda-test' || 'garuda-release' }}
     outputs:
       release_repo: ${{ steps.destination.outputs.repo }}
+      private: ${{ steps.policy.outputs.private }}
     steps:
+      - name: Check artifact access policy
+        id: policy
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          PRIVATE_APPROVED: ${{ vars.GARUDA_PRIVATE_ARTIFACT_APPROVED }}
+          PUBLIC_APPROVED: ${{ vars.GARUDA_REDISTRIBUTION_APPROVED }}
+        run: |
+          [[ $GARUDA_RELEASE_TAG =~ ^garuda-(test-)?v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          if [[ $GARUDA_RELEASE_TAG == garuda-test-* ]]; then
+            [[ $REPO_PRIVATE == true && $PRIVATE_APPROVED == true ]] || { echo 'Private classifier artifacts require a private repository and approved tester access.' >&2; exit 1; }
+            echo 'private=true' >> "$GITHUB_OUTPUT"
+          else
+            [[ $PUBLIC_APPROVED == true ]] || { echo 'Classifier redistribution must be approved before building a public draft.' >&2; exit 1; }
+            echo 'private=false' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ env.GARUDA_RELEASE_TAG }}
@@ -34,9 +51,8 @@ jobs:
           go-version-file: installer/go.mod
           cache-dependency-path: installer/go.sum
       - uses: astral-sh/setup-uv@v6
-      - name: Validate tag
-        run: '[[ $GARUDA_RELEASE_TAG =~ ^garuda-v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]'
       - name: Select the public release repository
+        if: steps.policy.outputs.private == 'false'
         id: destination
         env:
           CONFIGURED_REPO: ${{ vars.GARUDA_PUBLIC_RELEASE_REPOSITORY }}
@@ -52,31 +68,25 @@ jobs:
       - name: Check installer
         working-directory: installer
         run: go vet ./... && go test ./... && bash ./test-release.sh
-      - name: Fetch the public pinned classifiers
+      - name: Fetch pinned classifiers
+        env:
+          PRIVATE: ${{ steps.policy.outputs.private }}
+          HF_TOKEN: ${{ steps.policy.outputs.private == 'true' && secrets.GARUDA_HF_READ_TOKEN || '' }}
         run: |
-          uv sync --frozen
-          HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run --no-sync python -I - <<'PY'
-          from pathlib import Path
-
-          from huggingface_hub import hf_hub_download
-          from pipeline.injection import download as doc, web_download as web
-
-          for module, repo, target in (
-              (doc, doc.MODEL, Path("pipeline/injection/models/injection_classifier")),
-              (web, web.REPO, Path("pipeline/injection/models/web_classifier")),
-          ):
-              def download(name, dest, module=module, repo=repo):
-                  return Path(hf_hub_download(
-                      repo, f"{module.SUBFOLDER}/{name}", revision=module.REVISION,
-                      local_dir=dest, token=False,
-                  ))
-              module.ensure_model(target, download=download)
-          PY
+          HF_TOKEN= uv sync --frozen
+          if [[ $PRIVATE == true ]]; then
+            [[ -n $HF_TOKEN ]] || { echo 'Configure GARUDA_HF_READ_TOKEN with read access to both classifiers.' >&2; exit 1; }
+            uv run --no-sync python -I installer/fetch-classifiers.py
+          else
+            uv run --no-sync python -I installer/fetch-classifiers.py --anonymous
+          fi
       - name: Build and sign the bundle
         env:
           ENGINE: docker
           GARUDA_RELEASE_REPOSITORY: ${{ steps.destination.outputs.repo }}
           GARUDA_SIGNING_PEM: ${{ secrets.GARUDA_RELEASE_SIGNING_KEY }}
+          GARUDA_PRIVATE_BUILD: ${{ steps.policy.outputs.private }}
+          GARUDA_CLASSIFIERS_PREFETCHED: '1'
         run: |
           if [ -z "$GARUDA_SIGNING_PEM" ]; then
             echo "::error::Configure an Ed25519 signing key in the garuda-release environment"
@@ -97,7 +107,8 @@ jobs:
           sh ./garuda-linux-amd64.run --check-bundle
       - uses: actions/upload-artifact@v4
         with:
-          name: garuda-linux-amd64
+          name: ${{ steps.policy.outputs.private == 'true' && 'garuda-private-test-linux-amd64' || 'garuda-linux-amd64' }}
+          retention-days: 14
           compression-level: 0
           if-no-files-found: error
           path: |
@@ -107,6 +118,7 @@ jobs:
 
   draft-release:
     needs: build
+    if: needs.build.outputs.private == 'false'
     runs-on: ubuntu-24.04
     environment: garuda-release
     permissions:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds Garuda's offline bundle (policy-engine D235): garuda, its manifest.json and our files in
-# one folder, plus a .tar of it to hand over. The person who gets it runs `sudo ./garuda` in the
+# one folder, plus a .tar of it to hand over. The person who gets it runs `./garuda` in the
 # unpacked folder. The install can download Ollama, its models, distribution packages and the
 # optional coding clients. Python, the pipeline's packages and Foundry's cast come from their official
 # releases here, checked against the SHA-256 each publishes, and go into the bundle.
@@ -11,29 +11,26 @@
 # hosted); the files to upload are the same.
 #
 # Needs: podman (or docker: ENGINE=docker), Go, uv, git, network. The Rust
-# binaries are built in an Ubuntu 22.04 container, so they run on glibc 2.35 and newer (Ubuntu
-# 22.04+, Debian 12+, Fedora 36+). Both injection models must be downloaded first (they're
-# private; see SETUP.md):
-#   uv run python -m pipeline.injection.download && uv run python -m pipeline.injection.web_download
+# binaries are built in an Ubuntu 22.04 container with glibc 2.35.
+# Run bash installer/setup-builder.sh once. The builder fetches both classifiers together.
 # Output: installer/dist/garuda-RELEASE/ and installer/dist/garuda-RELEASE.tar. Caches go in
 # ~/.cache/garuda-bundle.
 set -euo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
-ENGINE=${ENGINE:-podman}
+cd "$R"
+source installer/builder-host.sh
+ENGINE=${ENGINE:-$(builder_choose_engine)}
 CACHE=${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle}
-export PATH=$HOME/.local/go/bin:$PATH
+go_version=$(builder_go_version "$R")
+export PATH="$HOME/.local/share/garuda/go/$go_version/bin:$HOME/.local/share/garuda/bin:$HOME/.local/go/bin:$HOME/.local/bin:$PATH"
+build_started=$SECONDS
 step() { echo "== $(date +%T) $*"; }
 for tool in "$ENGINE" go uv git curl objdump; do
   command -v "$tool" >/dev/null || { echo "Missing build tool: $tool. Install it before building, or use a prebuilt Garuda release." >&2; exit 1; }
 done
-(cd "$R/installer" && go version >/dev/null)
-engine_root=$("$ENGINE" info --format '{{.Store.GraphRoot}}' 2>/dev/null) ||
-  engine_root=$("$ENGINE" info --format '{{.DockerRootDir}}')
-for target in "$CACHE" "$R/installer" "$engine_root"; do
-  while [[ ! -d $target ]]; do target=$(dirname "$target"); done
-  free=$(df -Pm "$target" | awk 'NR == 2 {print $4}')
-  [[ $free -ge 8192 ]] || { echo "The source build needs at least 8 GiB free on $target (found $free MiB). Use a prebuilt release on a small VM." >&2; exit 1; }
-done
+engine_root=$(builder_engine_root "$ENGINE") || { builder_fail "Cannot access $ENGINE. Run bash installer/setup-builder.sh."; exit 1; }
+builder_preflight "$CACHE" "$R/installer/dist" "$engine_root"
+[[ $(GOTOOLCHAIN=local go version) == "go version go$go_version linux/amd64" ]] || { builder_fail "This builder requires Go $go_version. Run bash installer/setup-builder.sh."; exit 1; }
 low_resource=0
 ram_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
 if [[ -n $ram_kib && $ram_kib -lt 8388608 ]]; then
@@ -107,6 +104,11 @@ fi
 rm -rf "$OUT" "$W" && mkdir -p "$OUT" "$W" "$CACHE"
 
 step "both injection models, checked against the pipeline's pins"
+if [[ ${GARUDA_CLASSIFIERS_PREFETCHED:-0} != 1 ]]; then
+  HF_TOKEN= HF_TOKEN_DOCS= HF_TOKEN_WEB= uv sync --frozen
+  uv run --no-sync python -I installer/fetch-classifiers.py
+fi
+unset HF_TOKEN HF_TOKEN_DOCS HF_TOKEN_WEB
 for m in "document-model injection_classifier pipeline.injection.download" \
          "web-model web_classifier pipeline.injection.web_download"; do
   read -r file dir module <<<"$m"
@@ -225,7 +227,8 @@ step "the bundle"
 tar cf "$OUT.tar" -C "$(dirname "$OUT")" "$(basename "$OUT")"
 (cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT").tar" > "$(basename "$OUT").tar.sha256")
 du -sh "$OUT.tar" && cat "$OUT.tar.sha256"
-echo "Hand over $OUT.tar; on the other machine: tar xf garuda-$RELEASE.tar && cd garuda-$RELEASE && sudo ./garuda"
+builder_handoff "$OUT"
 if [[ -n ${GARUDA_RELEASE_SIGNING_KEY:-} ]]; then
   bash "$R/installer/package-release.sh" "$OUT" "$RELEASE"
 fi
+printf 'Source build elapsed: %ss\n' "$((SECONDS - build_started))"

@@ -744,6 +744,9 @@ func runUI(man Manifest, demo bool) (privacy string, err error) {
 	for _, timing := range fm.timings {
 		fmt.Println(timing)
 	}
+	if fm.inst != nil && len(fm.timings) != 0 {
+		fmt.Printf("Remote archive download and checksum: %s\n", time.Duration(fm.inst.downloadTime.Load()).Round(time.Millisecond))
+	}
 	if fm.err != nil {
 		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
 	}

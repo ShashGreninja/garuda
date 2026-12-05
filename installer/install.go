@@ -52,6 +52,7 @@ type Installer struct {
 	installLauncher bool
 	stageDir        string
 	staged          map[string]string
+	downloadTime    atomic.Int64
 	swap            temporarySwap
 }
 
@@ -150,6 +151,8 @@ func (in *Installer) fetchInto(c Component, directory string) (string, error) {
 	var body io.Reader
 	base := path.Base(c.URL)
 	if remote(c.URL) {
+		started := time.Now()
+		defer func() { in.downloadTime.Add(int64(time.Since(started))) }()
 		client := &http.Client{Timeout: 45 * time.Minute}
 		resp, err := client.Get(c.URL)
 		if err != nil {

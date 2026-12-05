@@ -36,11 +36,15 @@ trap 'rm -rf -- "$dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 start=$(awk '/^GARUDA_PAYLOAD$/ {print NR+1; exit}' "$0")
+verify_started=$(date +%s)
 if [ -z "$start" ] || [ "$(tail -n +"$start" "$0" | sha256sum | cut -d ' ' -f 1)" != "$payload_sha256" ]; then
     echo "Garuda bundle is incomplete or corrupt. Download the release again." >&2
     exit 1
 fi
+printf 'Verification (outer payload): %ss\n' "$(( $(date +%s) - verify_started ))"
+extract_started=$(date +%s)
 tail -n +"$start" "$0" | tar -xf - -C "$dir"
+printf 'Bundle extraction: %ss\n' "$(( $(date +%s) - extract_started ))"
 "$dir/garuda" "$@"
 exit
 GARUDA_PAYLOAD
@@ -51,6 +55,11 @@ chmod 755 "$dest/$name"
 (cd "$dest" && sha256sum "$name" >"$name.sha256")
 openssl pkeyutl -sign -rawin -inkey "$key" -in "$dest/$name.sha256" -out "$dest/$name.sha256.sig"
 openssl pkey -in "$key" -pubout -out "$dest/garuda-release.pub"
+
+if [[ ${GARUDA_PRIVATE_BUILD:-false} == true ]]; then
+  rm -f -- "$dest/install.sh"
+  exit 0
+fi
 
 {
   printf '#!/bin/sh\nbase=https://github.com/%s/releases/download/%s\n' "$repo" "$tag"
@@ -81,7 +90,9 @@ download "$name.sha256"
 download "$name.sha256.sig"
 openssl pkeyutl -verify -pubin -rawin -inkey "$dir/release.pub" \
     -in "$dir/$name.sha256" -sigfile "$dir/$name.sha256.sig"
+download_started=$(date +%s)
 download "$name"
+printf 'Release download: %ss\n' "$(( $(date +%s) - download_started ))"
 (cd "$dir" && sha256sum --strict -c "$name.sha256")
 sh "$dir/$name" "$@" </dev/tty
 BOOTSTRAP

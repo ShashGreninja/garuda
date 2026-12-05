@@ -1726,3 +1726,7 @@ Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web
 ### D250. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
 
 Garuda limits parallel work and lowers the priority of its own processes on small guests. On low-memory ext4 systems with little or no swap and enough free storage, Garuda can allocate 1 GiB of temporary swap in a root-owned directory. The source builder does this only if already running as root or sudo allows the action without a password prompt. Cleanup removes only Garuda's file after detaching it, and defers when paging it back would put the guest under memory pressure. Garuda leaves the guest's own swap and boot configuration alone.
+
+### D251. Qualify the signed artifact in a fresh desktop guest (`MVP-garuda-installer`) (2026-12-05)
+
+Private test tags produce signed Actions artifacts only after tester access is approved. Public drafts require separate redistribution approval and anonymous access to both classifier pins. Source builds use one in-memory credential session and print exact handoff paths. Qualification records the shipped file's checksum and separate install timings on a fresh, resource-constrained desktop guest.

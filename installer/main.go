@@ -111,7 +111,7 @@ func main() {
 		if man.Demo || uninstall {
 			fail(fmt.Errorf("--check-bundle requires a production bundle"))
 		}
-		if err := checkBundle(man); err != nil {
+		if err := verifyBundle(man); err != nil {
 			fail(err)
 		}
 		fmt.Println("Verified Garuda bundle", man.Release)
@@ -126,7 +126,7 @@ func main() {
 			fail(err)
 		}
 		if os.Geteuid() != 0 && !*resume {
-			if err := checkBundle(man); err != nil {
+			if err := verifyBundle(man); err != nil {
 				fail(err)
 			}
 		} else if os.Geteuid() == 0 {
@@ -208,7 +208,7 @@ func main() {
 		}
 		// Tor started in finish and bootstraps while the wallet step runs. A network that blocks
 		// Tor leaves the wallet unable to reach the chain, and zkAPI goes over Tor too: say so.
-		fmt.Printf("Wallet and pipeline checks: %s\n", time.Since(started).Round(time.Second))
+		fmt.Printf("Wallet and pipeline onboarding: %s\n", time.Since(started).Round(time.Second))
 		printModelSetup(privacy)
 		if privacy != "regular" {
 			torStarted := time.Now()
@@ -221,10 +221,13 @@ func main() {
 			fmt.Printf("Tor readiness check: %s\n", time.Since(torStarted).Round(time.Second))
 		}
 		if privacy == "maximum" {
+			zkapiStarted := time.Now()
 			if err := zkapiSetup(owner, os.Stdin, os.Stdout); err != nil {
+				fmt.Printf("zkAPI onboarding: %s\n", time.Since(zkapiStarted).Round(time.Second))
 				fmt.Printf("Wallet installed. Maximum privacy is saved. zkAPI setup is pending: %v\nRun garuda --resume or run this bundle again with --resume.\n", err)
 				return
 			}
+			fmt.Printf("zkAPI onboarding: %s\n", time.Since(zkapiStarted).Round(time.Second))
 		}
 		if err := markInstallComplete(); err != nil {
 			fail(err)
@@ -243,6 +246,12 @@ func main() {
 			fmt.Println("Done. Open a new terminal and run: wallet")
 		}
 	}
+}
+
+func verifyBundle(man Manifest) error {
+	started := time.Now()
+	defer func() { fmt.Printf("Bundle verification: %s\n", time.Since(started).Round(time.Millisecond)) }()
+	return checkBundle(man)
 }
 
 func printModelSetup(privacy string) {
