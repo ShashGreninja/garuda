@@ -51,7 +51,7 @@ Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy eng
 | `ui` | `id`, `kind: "confirm"`, `question`, `lines[]` | Shows the question and lines, asks yes/no, sends `answer` |
 | `ui` | `id`, `kind: "choose"`, `question`, `options[]` | Shows a picker, sends `answer` with the index or `null` |
 | `ui` | `id`, `kind: "fallback"`, `role`, `failed` (`{backend, model}`), `error` (short text), `fallback` (`{backend, model}`) | Asks "use the fallback once / always / never"; `always`/`never` also saves `on_fail` (`auto`/`off`) for that role in the wallet's model settings and sends a new `config` after the turn |
-| `query` | `id`, `query` (an `engine_proto::Query` object, e.g. `{"what": "context"}`) | Forwards it on `engine.sock` as `{"type": "query", "id": <own id>, "query": ...}` and sends the engine's `done` back as `done{re}`. Allowed: `context`, `schema`, `recent` (with `results: false`). Anything else is answered `refused` without reaching the engine |
+| `query` | `id`, `query` (an `engine_proto::Query` object, e.g. `{"what": "context"}`) | Forwards it on `engine.sock` as `{"type": "query", "id": <own id>, "query": ...}` and sends the engine's `done` back as `done{re}`. Both front ends allow `context`, `schema`, `recent` (with `results: false`), and the fixed history SELECT for one payment replay. Any other query is answered `refused` without reaching the engine. Replay history is read by code and shown to the user for confirmation outside model context. |
 | `reply` | `re`, `reply` (below), `attach` (optional: `{"<index>": ["$doc1"]}`, which requests of the reply carry which attached file) | Runs it as a `pipeline::Reply` through `act()`, the same path as the mock's answers, so cards, `Plan`/`If` and `Sequence` work unchanged |
 | `attached` | `re`, `handle` (`$docN`), `band` (`proceed`, `report`, `ask`, `block`) | Shows "attached as $doc1" |
 | `pong` | `re`, `ok`, `backend`, `model`, `message` | Shows the result of the test call |
@@ -95,7 +95,7 @@ Written by the wallet from the user's model settings (`wallet-host`: `~/.config/
 
 | Field | Rule |
 |---|---|
-| `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`) |
+| `backend` | `local` (Ollama at `local.host`) or `remote` (an OpenAI-compatible endpoint named by `endpoint`, a key of `remote`; in zkAPI mode `endpoint` only names the provider, `remote` is empty and the call goes through the wallet's proxy, pipeline D116) |
 | `on_fail` | `auto` (use the fallback without asking), `ask` (a `ui` `fallback` first), `off` (report the failure). A failure is: unreachable, timed out, or JSON still invalid after one repair |
 | `local.host` | Loopback only (`127.0.0.1`, `localhost`): local calls are not masked (pipeline D58) |
 | `remote.*` | `base_url` (`https://` only, except `http://127.0.0.1` / `localhost` for local OpenAI-compatible servers), `key` (may be empty), `timeout` |

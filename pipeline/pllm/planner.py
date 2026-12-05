@@ -10,9 +10,8 @@ What it sees (all trusted or masked):
 - the masked conversation (user messages and its own earlier replies; never a
   program's results, which go to the user only).
 
-It is called once per message, with one retry for invalid Python syntax. Its output is validated (JSON Schema,
-then the pydantic model below) and handed to the interpreter; it is never
-called again for that message.
+It is called once per message, with one retry when a program fails the interpreter's static checks.
+Its output is validated against JSON Schema and the Pydantic model below before interpretation.
 """
 from __future__ import annotations
 
@@ -29,8 +28,14 @@ from ..core import schemas
 from ..core.errors import PipelineError
 from ..core.paths import PIPELINE_DIR
 from ..core.security.vault import CloudMasker
+from ..interpreter.runtime import check
+from ..interpreter.values import ScriptError
+from .batch import expand_shared_payment
 
-SYSTEM = (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+SYSTEM, _, FINAL_SCOPE_CHECK = (
+    (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+    .partition("\n\nFINAL SCOPE CHECK\n")
+)
 OUTPUT_SCHEMA = "pllm/output.llm.json"
 
 
@@ -135,37 +140,36 @@ class Planner:
         self.schema = schemas.load(OUTPUT_SCHEMA)
 
     def system_prompt(self, ctx: PlannerContext) -> str:
-        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
+        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}\n\nFINAL SCOPE CHECK\n{FINAL_SCOPE_CHECK}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
-        import ast
-
         masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees])
         msgs = [*memory, HumanMessage(message)]
-        result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), msgs, self.schema, masker=masker)
-        try:
-            out = PllmOutput.model_validate(result.data)
-        except ValidationError as exc:
-            first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
-            raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
-        if out.script:
-            fixed = unescape_script(out.script)
-            if fixed != out.script:
-                out = out.model_copy(update={"script": fixed})
+        system = self.system_prompt(ctx)
+        for attempt in range(2):
+            result = self.gateway.invoke_json("pllm", system, msgs, self.schema, masker=masker)
             try:
-                ast.parse(out.script)
-            except SyntaxError:
-                # Retry syntax only, before any interpreter execution or engine result.
-                retry = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
-                    content="Your program was not valid Python syntax. Return the complete corrected JSON; preserve the user's requested assets and amounts.")]
-                result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), retry, self.schema, masker=masker)
-                try:
-                    out = PllmOutput.model_validate(result.data)
-                except ValidationError as exc:
-                    first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
-                    raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
-                if out.script:
-                    out = out.model_copy(update={"script": unescape_script(out.script)})
+                out = PllmOutput.model_validate(result.data)
+            except ValidationError as exc:
+                first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
+                raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
+            if not out.script:
+                break
+            out = out.model_copy(update={"script": unescape_script(out.script)})
+            try:
+                tree = check(out.script)
+            except ScriptError as exc:
+                detail = f"line {exc.line}: {exc.detail}" if exc.line else exc.detail
+                if attempt:
+                    raise PipelineError(exc.code, detail=detail) from None
+                msgs = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
+                    content=f"The interpreter rejected your program ({detail}). Return the complete corrected JSON. "
+                            "Preserve the user's requested recipients, assets and amounts.")]
+            else:
+                script = expand_shared_payment(out.script, tree, message)
+                if script != out.script:
+                    out = out.model_copy(update={"script": script})
+                break
         return PlannerResult(out, result.model, result.backend)
 
 

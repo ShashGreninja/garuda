@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222. Status: live (merged into `MVP`).
+Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222, D238. Garuda for Linux installs the `wallet-mcp` launcher. Status: live (merged into `MVP`).
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 
@@ -51,15 +51,16 @@ The wallet is the terminal's child, not this server's: closing the agent leaves 
 | `PIPELINE_WALLET_BIN` | `/usr/local/bin/wallet`, where `setup-engine-user.sh` installs it; must be an absolute path to an executable |
 | `PIPELINE_WALLET_TERMINAL` | the system's terminal; a command the script's path is appended to, e.g. `open -a iTerm` or `kitty -e` |
 
-## `/garuda` (the agent skill, D116)
+## Garuda skill (D116)
 
-`agent-skill/garuda/SKILL.md` is a skill the user installs into their agent, so `/garuda pay 0.01 eth to rahul` runs the whole flow: the agent calls `wallet_context`, writes the script, `check_script` (up to three fixes), `submit_script` with `user_text` set to the words after `/garuda`, and `get_result` while it is pending, then reports the outcome and codes. The skill only tells the agent which tools to call; the wallet checks the script against `user_text` and the user approves each payment on the card, as for any agent request.
+`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. Use `/garuda` in Claude Code, Antigravity, and Gemini CLI after setup. The agent calls `wallet_context`, writes the script, calls `check_script` and sends `submit_script` with the user's wallet request verbatim. It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
 
 Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 
 | Agent | Folder |
 |---|---|
 | Claude Code | `~/.claude/skills/garuda/` (all projects) or `<project>/.claude/skills/garuda/` |
+| Codex | `~/.agents/skills/garuda/` |
 | Antigravity | `~/.gemini/config/skills/garuda/` (all workspaces) or `<workspace>/.agents/skills/garuda/` |
 
 Agents that load MCP tools on demand (Antigravity: `call_mcp_tool` "not loaded in this session") can miss the tools on the first turn of a chat. The skill tells the agent to load the tool and retry before reporting the server as unreachable; an earlier version reported "not connected" at once, so the first `/garuda` of a chat failed and the second worked, which looked as if `/agent on` in the wallet had fixed it (`/agent on` only clears a pause, and agents start unpaused).
@@ -81,6 +82,12 @@ The server sends the wallet two things with every plan: its agent's name, from M
 7. Refused before the gate asks anything (`E_PLAN_REJECTED`): a script with an `if` (the branch that ran would show in the codes the agent gets back), an `insight` request (its SQL can be written to succeed or fail on the user's data) (D89), and any intent outside `AGENT_INTENTS` (`pay`, `request`, `recurring`, `mandate`, `status`, `history`, `activity`, `rate`): an agent never changes the rules, the payees or the wallet (D130). The engine refuses those again (policy engine D221).
 8. The gate: names and amounts must be in the user's words, and then one question for the whole plan, "Your agent <name> asks for this…", with every field of every request (D131). A no releases nothing.
 9. Meta 101 `mcp:<agent_name>` (the agent the user allowed in the wallet, D90), 102 `agent`, 105 the user's words. The P-LLM is never called and its memory isn't touched.
+
+## Installed by Garuda (policy engine D238)
+
+The Linux installer can register the server and install the skill for you. See [agent setup](AGENT-CONNECT.md).
+
+Garuda installs `/usr/local/bin/wallet-mcp`, which runs `/opt/ef-pipeline/venv/bin/python -I -m pipeline.mcp` (source: `policy-engine/scripts/wallet-mcp`). Start the wallet with `wallet --agent`, then register `wallet-mcp` as a stdio MCP server, for example `claude mcp add --scope user -e PIPELINE_MCP_WALLETS=savings ef-wallet -- /usr/local/bin/wallet-mcp`. Both find the socket at `$XDG_RUNTIME_DIR/ef-wallet/agent.sock`.
 
 ## Trying it (Docker on macOS or Windows; Linux runs it natively)
 

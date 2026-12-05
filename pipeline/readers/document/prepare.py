@@ -57,7 +57,7 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
     tests, run through classifier.py's chunking instead of the model."""
     if not msg.lines:
         return _blocked(name, "no readable line was found")
-    per_level = False   # documents scored here by the document model: its per-level W and line thresholds (D135)
+    per_level = False   # documents scored here by the document model: its per-level W and line thresholds (D140)
     if verdict is None:
         from ...injection.classifier import ClassifierFailed, classify_lines
 

@@ -107,7 +107,7 @@ test("errorCard is a refusal and shows the code", () => {
     assert.match(e.card.textContent, /policy_denied$/);
 });
 
-// regression: policy engine D202
+// regression: policy engine D241
 test("refused local Anvil connections explain how to recover", () => {
     const c = ui();
     const local = "checking the RPC's chain id: HTTP request to http://127.0.0.1:8545/ failed: Connection refused";

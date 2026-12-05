@@ -18,9 +18,9 @@ probability is the highest over the chunks holding it.
            PAYMENT_CHANGE probability reaches change_line_threshold
   W        a chunk reaching chunk_threshold with no line reaching the level's line threshold
            (INJECTION only, as measured)
-The line threshold depends on the safety level (D135): `level_line_threshold` in calibration.json
+The line threshold depends on the safety level (D140): `level_line_threshold` in calibration.json
 holds one per level (easy, medium, hard); `line_threshold` is used when no level is given.
-  blamed   for each W chunk, its line with the highest INJECTION probability (D135): withheld
+  blamed   for each W chunk, its line with the highest INJECTION probability (D140): withheld
            without counting in I, so W stays one finding (decide()'s per-level W term)
   M        the highest INJECTION chunk probability (m_cutoff passed to decide())
 No torch is imported: only onnxruntime and tokenizers. Fails closed with text-free messages.
@@ -47,7 +47,7 @@ LEVELS = ("easy", "medium", "hard")
 
 @dataclass
 class DocVerdict(WebVerdict):
-    blamed: set[int] = field(default_factory=set)   # top line of each W chunk: withheld, not counted (D135)
+    blamed: set[int] = field(default_factory=set)   # top line of each W chunk: withheld, not counted (D140)
 OUTPUTS = ("inj_chunk_logits", "inj_token_line_logits", "chg_chunk_logits", "chg_token_line_logits")
 
 
@@ -101,7 +101,7 @@ class DocModel:
         return float(inj_chunk[0, 1] - inj_chunk[0, 0]), inj, chg
 
     def line_threshold(self, level: str | None) -> float:
-        """The INJECTION line threshold for a safety level (D135); `line_threshold` without one."""
+        """The INJECTION line threshold for a safety level (D140); `line_threshold` without one."""
         if level is None:
             return self.cal["line_threshold"]
         if level not in LEVELS:
@@ -110,7 +110,7 @@ class DocModel:
 
     def verdict(self, texts: Sequence[str], level: str | None = None) -> DocVerdict:
         """Score one document. `texts`: one per line, as the reader extracted them. `level`: the
-        safety level whose line threshold applies (D135)."""
+        safety level whose line threshold applies (D140)."""
         cal = self.cal
         lt = self.line_threshold(level)
         if not texts:

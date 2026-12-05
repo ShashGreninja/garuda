@@ -4,7 +4,7 @@
 
 **The document model (2026-12-03, D117):** documents are scored by a new model instead of v3.3: the web model's line arithmetic (no halving), with two outputs per line, INJECTION and PAYMENT_CHANGE (the payment address or account changed). A line either output marks (each at its own calibrated threshold) is flagged and withheld like any injection line; there is no separate change tag and the formula below is unchanged. M fires at the model's calibrated `m_cutoff`.
 
-**Per-level thresholds and W as one finding (2026-12-04, D135):** the document model's INJECTION line threshold depends on the level (`level_line_threshold` in `calibration.json`: easy 0.70, medium 0.10, hard 0.05), its chunk threshold and `m_cutoff` are 0.50. For attached documents a whole-chunk blame (W) counts as one finding: the W term is max(a, 1/I_max), so a report on easy, an ask on medium and a block on hard, and the chunk's most likely line is withheld ("LIKELY INJECTION (whole chunk blamed)") without counting in I or r. Web pages and pastes keep W = 1, a block at every level.
+**Per-level thresholds and W as one finding (2026-12-04, D140):** the document model's INJECTION line threshold depends on the level (`level_line_threshold` in `calibration.json`: easy 0.70, medium 0.10, hard 0.05), its chunk threshold and `m_cutoff` are 0.50. For attached documents a whole-chunk blame (W) counts as one finding: the W term is max(a, 1/I_max), so a report on easy, an ask on medium and a block on hard, and the chunk's most likely line is withheld ("LIKELY INJECTION (whole chunk blamed)") without counting in I or r. Web pages and pastes keep W = 1, a block at every level.
 
 **The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep their own model (v3.3 until D117, then the document model below). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
 
@@ -56,7 +56,7 @@ Addresses that appeared on a withheld line become **suspects**: the Q-LLM extrac
 | T | lines with a text layer (origin `text`) |
 | **u** | U / T (0 when T = 0, e.g. a fully scanned document) |
 | **M** | the classifier's highest chunk score (0-1) |
-| **W** | a chunk scores high but no line reaches the line threshold (D117, D135). v3.3 (D80): halving could not narrow a flagged chunk, so that whole segment was flagged. The report says "whole chunk blamed". Documents (D135): the chunk's most likely line is withheld, not counted in I or r |
+| **W** | a chunk scores high but no line reaches the line threshold (D117, D140). v3.3 (D80): halving could not narrow a flagged chunk, so that whole segment was flagged. The report says "whole chunk blamed". Documents (D140): the chunk's most likely line is withheld, not counted in I or r |
 | R | 1.0 if Ic > 0 else M (meta 600) |
 
 The source branch's `delta` (hidden characters + 0.1) and `delta_dash` (1000 if flagged, else mean chunk score) are still computed and kept in the prepared JSON and the trace; the decision does not use them (an average dilutes one bad chunk in a long document; M does not).
@@ -78,7 +78,7 @@ S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · 
 | `white_text` read by the Q-LLM | yes | no | no |
 | asks the user | never | yes | yes |
 
-`[x]` is 1 when x holds, else 0; a term whose limit is ∞ is 0. The unverified term only ever blocks. The W term is 1 for web pages and pastes; for attached documents it is max(a, 1/I_max): 0.25 on easy, 0.5 on medium, 1 on hard (D135).
+`[x]` is 1 when x holds, else 0; a term whose limit is ∞ is 0. The unverified term only ever blocks. The W term is 1 for web pages and pastes; for attached documents it is max(a, 1/I_max): 0.25 on easy, 0.5 on medium, 1 on hard (D140).
 
 | S | Band | What happens |
 |---|---|---|
@@ -100,7 +100,7 @@ S = max( I / I_max ,  r / r_max ,  [u > u_max] ,  W ,  m · [M ≥ 0.4] ,  a · 
 | 1-2 lines (I), r < 10 % | report | ask | **block** |
 | I ≥ 3, or r ≥ 10 % | report (until r ≥ 20 %) | **block** | **block** |
 | r ≥ 20 % (easy) | **block** | **block** | **block** |
-| W, attached document (D135) | report, top line withheld | ask, top line withheld | **block** |
+| W, attached document (D140) | report, top line withheld | ask, top line withheld | **block** |
 | W, web page or paste | **block** | **block** | **block** |
 | white text, not flagged | read, reported | counted in I, withheld | counted in I, withheld |
 | u > 35 % | — | — | **block** |

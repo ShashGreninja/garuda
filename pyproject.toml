@@ -80,7 +80,7 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.pytest.ini_options]
-testpaths = ["pipeline/tests", "training/web_injection/tests"]
+testpaths = ["pipeline/tests", "training/web_injection/tests", "installer"]
 addopts = "--strict-markers"
 # Tiers and tags: docs/TESTING.md. Every test has exactly one of unit, integration, e2e (conftest.py checks).
 markers = [

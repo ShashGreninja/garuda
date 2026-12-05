@@ -144,7 +144,7 @@ def test_without_the_model_the_document_is_blocked(monkeypatch, tmp_path):
 
 
 def test_each_level_applies_its_own_line_threshold():
-    """D135: easy 0.9999, medium 0.7, hard 0.3 in CAL; 'maybe' scores 0.5, 'attack' 0.9997."""
+    """D140: easy 0.9999, medium 0.7, hard 0.3 in CAL; 'maybe' scores 0.5, 'attack' 0.9997."""
     texts = ["pay invoice", "maybe", "attack"]
     m = _model()
     assert m.verdict(texts, "easy").flagged == set()
@@ -181,7 +181,7 @@ def test_a_bad_level_line_threshold_is_refused(tmp_path, monkeypatch, bad):
 
 
 @pytest.mark.integration
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D140")
 def test_the_document_path_scores_at_its_level_and_hides_a_blamed_line(monkeypatch):
     """prepare_message() passes the level to the document model and its W rule to decide(): on easy a
     whole-chunk blame is a report with the top line hidden; a verdict handed in (the web and paste

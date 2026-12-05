@@ -30,10 +30,10 @@ from .model_dir import MODEL_DIR
 MODEL = "goohhhhhhh/650"       # the private document model repository (D108, D117)
 TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D108); HF_TOKEN is the fallback
 SUBFOLDER = "release"
-# The release commit on MODEL. D135 recalibrated the same model (per-level line thresholds), so only
+# The release commit on MODEL. D140 recalibrated the same model (per-level line thresholds), so only
 # calibration.json changed: set REVISION to the commit upload.py prints once it is uploaded.
-REVISION = "d3435df50ffd70e73dbb9ac3ba4f05b1d413641b"   # the D135 release (calibration only)
-SHA256: dict[str, str] = {     # the two-headed document model (D117), per-level calibration (D135)
+REVISION = "d3435df50ffd70e73dbb9ac3ba4f05b1d413641b"   # the D140 release (calibration only)
+SHA256: dict[str, str] = {     # the two-headed document model (D117), per-level calibration (D140)
     "model_int8.onnx": "c950cc195428d7d2eca24829426abc8414f1bfe6e068ae25e27d2e38083c8c35",
     "tokenizer.json": "47834a7dbbb0c4324fe9569fe47955241594a9ee539c9e478755d6fbc51e5f46",
     "calibration.json": "8b8203d725a8f3dbaec76a012472639b38b51102b2b48836200ccba9d9446d2c",

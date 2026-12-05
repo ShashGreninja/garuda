@@ -888,7 +888,9 @@ fn handle_engine_line(line: &str, sh: &Sh) {
             .as_str()
             .filter(|n| NETWORKS.contains(n))
             .map(str::to_string);
-        camel::ready(&mut s, m.clone());
+        if camel::ready(sh, &mut s, m.clone()) {
+            return;
+        }
     }
     if camel::engine_private(&mut s, ty, re, &m) {
         return;
@@ -1109,7 +1111,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 &json!({"type":"model_settings","re":id,"ok":true,"message":"Released the client managed by the extension."}),
             );
         }
-        "model_get" | "model_set" | "model_tor" => {
+        "model_get" | "model_set" => {
             let result = camel::model_settings(&mut s, &m);
             wipe(&mut m);
             match result {
@@ -1117,7 +1119,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
                 ),
                 Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
-                    "message": if ty == "model_tor" {"Could not save Model Tor. Finish any open request and try again."} else {"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."}})),
+                    "message": "Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
             }
         }
         "hello" => {

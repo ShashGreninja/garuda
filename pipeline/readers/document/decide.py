@@ -23,7 +23,7 @@ Risk score
     The unverified share only ever blocks ([u > u_max] is 0 or 1): it never asks.
     Easy never asks: an "ask" there is shown as a report and the flagged lines are left out.
     A non-empty report (injection or white-text lines) is always shown: band >= report.
-    Attached documents (w_per_level, D135): W counts as one finding instead of blocking,
+    Attached documents (w_per_level, D140): W counts as one finding instead of blocking,
     W -> max(a, 1/I_max): a report on easy, an ask on medium, a block on hard. The chunk's top
     line (`blamed`) is withheld but not counted in I or r. Web pages and pastes keep W = 1
     (block at every level) until the web model is measured with it.
@@ -107,7 +107,7 @@ def _ratio(x: float, limit: float) -> float:
 
 
 def whole_chunk_weight(lim: Limits, w_per_level: bool) -> float:
-    """The W term's value when W is set. Documents (D135): one finding, max(a, 1/I_max), so a
+    """The W term's value when W is set. Documents (D140): one finding, max(a, 1/I_max), so a
     report on easy, an ask on medium and a block on hard. Otherwise 1.0: a block at every level."""
     return max(lim.a, _ratio(1, lim.i_max)) if w_per_level else 1.0
 
@@ -115,7 +115,7 @@ def whole_chunk_weight(lim: Limits, w_per_level: bool) -> float:
 def risk(sig: Signals, lim: Limits, m_cutoff: float = M_THRESHOLD, w_per_level: bool = False) -> tuple[float, dict]:
     """`m_cutoff`: where the M term fires. 0.4 for the document classifier; the web model brings its
     own calibrated cutoff (calibration.json, D95). The term keeps its name for the report and traces.
-    `w_per_level`: see whole_chunk_weight() (attached documents only, D135)."""
+    `w_per_level`: see whole_chunk_weight() (attached documents only, D140)."""
     terms = {
         "I/I_max": _ratio(sig.I, lim.i_max),
         "r/r_max": _ratio(sig.r, lim.r_max),
@@ -138,7 +138,7 @@ def band_of(s: float) -> str:
 def decide(msg: DocMessage, flagged: set[int], max_score: float, whole_chunk: bool, level: str,
            m_cutoff: float = M_THRESHOLD, w_per_level: bool = False, blamed: set[int] | None = None) -> Decision:
     """`flagged` holds indexes into msg.lines (classifier output). `m_cutoff`, `w_per_level`: see risk().
-    `blamed`: lines withheld for a whole-chunk blame (D135); tagged injection, not counted in I or r."""
+    `blamed`: lines withheld for a whole-chunk blame (D140); tagged injection, not counted in I or r."""
     if level not in LEVELS:
         raise ValueError(f"unknown safety level {level!r}")
     lim = LEVELS[level]

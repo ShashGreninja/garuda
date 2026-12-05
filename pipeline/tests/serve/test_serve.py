@@ -73,7 +73,7 @@ def test_strict_parsing_refuses_and_carries_on(line, detail):
 
 
 @pytest.mark.unit
-@pytest.mark.regression("I70")
+@pytest.mark.regression("I71")
 @pytest.mark.parametrize("private", [False, True])
 def test_attach_private_flag_is_validated_as_a_boolean(private):
     msg = {"type": "attach", "id": "w2", "path": "/tmp/invoice.pdf", "private": private}

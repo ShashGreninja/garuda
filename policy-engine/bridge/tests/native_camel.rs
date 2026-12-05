@@ -59,6 +59,7 @@ hello = recv()
 assert hello["type"] == "hello" and hello["ready"]["network"] == "anvil"
 assert hello["config"]["default_payer"] == "savings"
 assert hello["config"]["safety"] == "hard"
+assert hello["config"]["proxy"] == "socks5h://127.0.0.1:19050"
 planner = hello["config"]["pllm"]["primary"]
 assert planner["backend"] == "remote" and planner["endpoint"] == "openrouter"
 assert hello["config"]["qllm"]["primary"] == {"backend": "local", "model": "qwen2.5:7b-instruct"}
@@ -88,6 +89,7 @@ while sys.stdin.readline():
         .env("WALLET_SOCKET", &socket)
         .env("XDG_CONFIG_HOME", &root)
         .env("XDG_STATE_HOME", &root)
+        .env("WALLET_TOR_SOCKS", "127.0.0.1:19050")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -101,7 +103,11 @@ while sys.stdin.readline():
     let mut browser_in = host.stdout.take().unwrap();
     send_native(&mut browser, json!({"type":"hello","id":"browser1"}));
     assert_eq!(read_json(&mut engine_in)["type"], "hello");
-    writeln!(engine, r#"{{"type":"ready","network":"anvil"}}"#).unwrap();
+    writeln!(
+        engine,
+        r#"{{"type":"ready","network":"anvil","tor":false}}"#
+    )
+    .unwrap();
     assert_eq!(receive_native(&mut browser_in)["type"], "ready");
     for what in ["recent", "responses"] {
         send_native(
@@ -128,6 +134,14 @@ while sys.stdin.readline():
             "segments":[{"kind":"typed","text":"show "},{"kind":"paste","text":"wallets"}]
         }),
     );
+    let route = read_json(&mut engine_in);
+    assert_eq!(route["type"], "hello");
+    writeln!(
+        engine,
+        "{}",
+        json!({"type":"ready","re":route["id"],"network":"anvil","tor":true})
+    )
+    .unwrap();
     let fallback = receive_native(&mut browser_in);
     assert_eq!(fallback["prompt"]["kind"], "pipeline_fallback");
     send_native(

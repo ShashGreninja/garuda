@@ -173,24 +173,24 @@ def test_formula_terms():
     ("easy", {1, 2, 3}, 30, 1.0, False, "report"), ("medium", {1, 2, 3}, 30, 1.0, False, "block"),
     # easy blocks at 20 %
     ("easy", set(range(6)), 30, 1.0, False, "block"), ("easy", set(range(5)), 30, 1.0, False, "report"),
-    # a whole chunk blamed blocks everywhere (web pages and pastes; documents: D135)
+    # a whole chunk blamed blocks everywhere (web pages and pastes; documents: D140)
     ("easy", {1}, 30, 1.0, True, "block"),
 ])
 def test_level_table(level, flagged, n, M, W, band):
     assert decide(msg(["verified"] * n), flagged, M, W, level).band == band
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D140")
 @pytest.mark.parametrize("level,band", [("easy", "report"), ("medium", "ask"), ("hard", "block")])
 def test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level(level, band):
-    """Attached documents: W reports on easy, asks on medium, blocks on hard (P3, D135); before, it
+    """Attached documents: W reports on easy, asks on medium, blocks on hard (P3, D140); before, it
     blocked clean documents at every level. Without w_per_level (web pages, pastes) it still blocks."""
     m = msg(["verified"] * 30)
     assert decide(m, set(), 0.6, True, level, 0.5, w_per_level=True).band == band
     assert decide(m, set(), 0.6, True, level, 0.5).band == "block"
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D140")
 def test_a_blamed_line_is_withheld_but_not_counted():
     """The top line of a W chunk is left out and its address is a suspect, but I and r stay 0, so a
     short document asks on medium instead of crossing r_max."""
