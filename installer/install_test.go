@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -404,16 +405,32 @@ func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
 		}()
 		return l.Addr().String()
 	}
-	if !torWorks(fake(0)) {
+	if !torWorks(fake(0), time.Now().Add(time.Second)) {
 		t.Error("a circuit opened, but Tor didn't count as working")
 	}
-	if torWorks(fake(1)) {
+	if torWorks(fake(1), time.Now().Add(time.Second)) {
 		t.Error("Tor refused the connection, but counted as working")
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
 	l.Close()
-	if torWorks(addr) || waitTor(addr, 0, io.Discard) {
+	if torWorks(addr, time.Now().Add(time.Second)) || waitTor(addr, 0, io.Discard) {
 		t.Error("nothing listens, but Tor counted as working")
+	}
+}
+
+// regression: policy-engine D248
+func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	start := time.Now()
+	if waitTor(listener.Addr().String(), 75*time.Millisecond, io.Discard) {
+		t.Fatal("an unresponsive listener cannot be considered ready")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("the SOCKS handshake exceeded the Tor wait deadline")
 	}
 }

@@ -71,6 +71,7 @@ fn main() -> Result<()> {
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut add_wallet = None;
+    let mut ensure_wallet = false;
     let mut check_install = false;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
@@ -88,7 +89,8 @@ fn main() -> Result<()> {
             "--agent" => agent_on = true,
             "--check-install" => check_install = true,
             // Garuda's install (D229): register a keystore without the TUI.
-            "add-wallet" => {
+            "add-wallet" | "ensure-wallet" => {
+                ensure_wallet = a == "ensure-wallet";
                 let name = args.next().context("add-wallet needs a name")?;
                 let path = args.next().context("add-wallet needs a keystore file")?;
                 add_wallet = Some((name, path));
@@ -124,6 +126,18 @@ fn main() -> Result<()> {
         return check_installed_pipeline(mode);
     }
     if let Some((name, path)) = add_wallet {
+        if ensure_wallet {
+            anyhow::ensure!(
+                mode == helper::Mode::Setgid,
+                "ensure-wallet requires the installed wallet"
+            );
+            if addwallet::ensure_registered(stream, &name, &path)? {
+                println!("{name}");
+            } else {
+                println!("conflict:{name}");
+            }
+            return Ok(());
+        }
         let keystore = read_keystore(&path)?;
         let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
         println!("Added wallet {name} ({address}).");
@@ -3448,9 +3462,12 @@ impl App {
                 }
                 // The default wallet: `--payer`, a `use wallet` pick, else the first one. One
                 // that was removed falls back to the first.
-                if self.payer.as_ref().is_none_or(|p| !payers.contains(p)) {
-                    self.payer = payers.first().cloned();
-                }
+                self.payer = self
+                    .payer
+                    .as_ref()
+                    .and_then(|p| payers.iter().find(|name| name.eq_ignore_ascii_case(p)))
+                    .or_else(|| payers.first())
+                    .cloned();
                 if self.ready.is_none() {
                     if payers.is_empty() {
                         self.say(
@@ -7854,6 +7871,34 @@ mod tests {
         type_in(&mut app, "/use wallet Savings");
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!(app.payer.as_deref(), Some("savings"));
+    }
+
+    // regression: policy-engine D248
+    #[test]
+    fn ready_keeps_the_explicit_payer_with_different_case() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("TESTS".into()));
+        app.engine(FromEngine::Ready {
+            re: "ready".into(),
+            version: engine_proto::VERSION,
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            rpc: "publicnode".into(),
+            networks: vec![],
+            payers: vec!["first".into(), "tests".into()],
+            password_set: true,
+            pipeline_reads: true,
+            watchdog: true,
+            tor: true,
+            cancel_due: vec![],
+            flagged: false,
+        });
+        assert_eq!(app.payer.as_deref(), Some("tests"));
+        app.pending.insert("slow-rpc".into(), Kind::Caps);
+        assert!(app.run_command("/help"));
+        assert!(logged(&app, Who::Table, "/help"));
+        assert!(app.pending.contains_key("slow-rpc"));
     }
 
     #[test]

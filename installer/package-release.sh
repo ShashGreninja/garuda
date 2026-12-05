@@ -20,6 +20,11 @@ if [ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]; then
     echo "Garuda requires x86-64 Linux or WSL 2." >&2
     exit 1
 fi
+ram_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+if [ "${ram_kib:-6291456}" -lt 6291456 ]; then
+    renice -n 10 -p "$$" >/dev/null 2>&1 || true
+    ionice -c 2 -n 7 -p "$$" >/dev/null 2>&1 || true
+fi
 # Use the guest filesystem even when the artifact was downloaded under /mnt/c.
 free_kib=$(df -Pk /var/tmp | awk 'NR==2 {print $4}')
 if [ "${free_kib:-0}" -lt "$((payload_size / 1024 + 65536))" ]; then

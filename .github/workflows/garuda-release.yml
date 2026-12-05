@@ -1,6 +1,9 @@
 name: Build Garuda Linux release
 
 on:
+  push:
+    tags:
+      - 'garuda-v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -11,8 +14,12 @@ on:
 permissions:
   contents: read
 
+env:
+  GARUDA_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.deleted }}
     runs-on: ubuntu-24.04
     environment: garuda-release
     outputs:
@@ -20,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ env.GARUDA_RELEASE_TAG }}
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
@@ -28,8 +35,6 @@ jobs:
           cache-dependency-path: installer/go.sum
       - uses: astral-sh/setup-uv@v6
       - name: Validate tag
-        env:
-          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
         run: '[[ $GARUDA_RELEASE_TAG =~ ^garuda-v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]'
       - name: Select the public release repository
         id: destination
@@ -70,7 +75,6 @@ jobs:
       - name: Build and sign the bundle
         env:
           ENGINE: docker
-          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
           GARUDA_RELEASE_REPOSITORY: ${{ steps.destination.outputs.repo }}
           GARUDA_SIGNING_PEM: ${{ secrets.GARUDA_RELEASE_SIGNING_KEY }}
         run: |
@@ -116,7 +120,6 @@ jobs:
           GH_TOKEN: ${{ needs.build.outputs.release_repo == github.repository && github.token || secrets.GARUDA_PUBLIC_RELEASE_TOKEN }}
           GH_REPO: ${{ needs.build.outputs.release_repo }}
           SOURCE_REPO: ${{ github.repository }}
-          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
         run: |
           verify_tag=()
           if [[ $GH_REPO == "$SOURCE_REPO" ]]; then

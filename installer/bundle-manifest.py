@@ -3,8 +3,8 @@
     python -I bundle-manifest.py BUNDLE_DIR RELEASE [--base-url URL]
 
 The bundled files (core, cast, zkAPI, Python, the pipeline's wheels, the pipeline, both injection
-models, the headless browser) must already be in BUNDLE_DIR, and PY_VERSION and FOUNDRY_VERSION
-set (build-bundle.sh does both). In the manifest each is its file name, read from beside the
+models, the headless browser) must already be in BUNDLE_DIR. The build script also sets
+PY_VERSION, FOUNDRY_VERSION, and CHROMIUM_REVISION. In the manifest each is its file name, read from beside the
 manifest at install time; with --base-url, each becomes BASE_URL/NAME instead, for when the same
 files are hosted. Ollama stays upstream's URL, pinned to the SHA-256 its release publishes. Every
 file is checked against its SHA-256 before use.
@@ -12,6 +12,7 @@ file is checked against its SHA-256 before use.
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -52,12 +53,13 @@ def main() -> None:
     def c(id: str, name: str, version: str, **kw) -> dict:
         return {"id": id, "name": name, "version": version, "source": "upstream", "size_mb": 1, **kw}
 
-    browser_check = ("set -eu; set -- {dest}/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell; "
-                     "for b in \"$@\"; do [ -x \"$b\" ] || { echo \"Headless Chromium is missing: $b\" >&2; exit 1; }; "
-                     "\"$b\" --version; done")
+    chromium = os.environ["CHROMIUM_REVISION"]
+    if not re.fullmatch(r"chromium_headless_shell-[0-9]+", chromium):
+        raise ValueError("invalid Playwright Chromium revision")
+    browser_bin = f"{{dest}}/{chromium}/chrome-headless-shell-linux64/chrome-headless-shell"
     comps = [
         c("core", "Garuda wallet: policy engine, wallet, native host", release, dest="/opt/garuda/core", **ours("core.tar.gz")),
-        c("cast", "Foundry cast", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
+        c("cast", "Foundry cast and Anvil", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
         c("zkapi", "zkAPI client", "0.1.6", dest="/opt/garuda/zkapi", **ours("zkapi.tar.gz")),
         c("python", "Python", os.environ["PY_VERSION"], dest=P,  # the archive holds python/
           run=[f"{P}/python/bin/python3.14", "-m", "venv", f"{P}/venv"], **ours("python.tar.gz")),
@@ -84,8 +86,8 @@ def main() -> None:
                    "libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libxcb1 libxkbcommon0 libasound2t64|libasound2",
             "rpm": "glib2 nspr nss atk at-spi2-atk at-spi2-core libX11 libXcomposite libXdamage libXext libXfixes "
                    "libXrandr mesa-libgbm libxcb libxkbcommon alsa-lib"}),
-        c("browser", "Chromium headless shell", release, dest=f"{P}/browsers", when={"browser": "install"},
-          run=["/bin/sh", "-c", browser_check], **ours("browsers.tar.gz")),
+        c("browser", "Chromium headless shell", chromium, dest=f"{P}/browsers", when={"browser": "install"},
+          run=[browser_bin, "--version"], **ours("browsers.tar.gz")),
         c("libreoffice", "LibreOffice", "distro", when={"office": "install"}, size_mb=400,
           packages={"deb": "libreoffice-writer libreoffice-calc", "rpm": "libreoffice-writer libreoffice-calc"}),
         c("vulkan", "Vulkan runtime", "distro", when={"accel": "vulkan", "ollama": "yes"}, size_mb=30,

@@ -1714,3 +1714,15 @@ The Linux release uses a signed production manifest embedded in the launcher and
 ### D247. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
 
 Reinstalling Garuda could fail with `text file busy` when a wallet MCP process was using the bundled Python interpreter. Garuda now writes each regular file to a sibling temporary file and renames it into place once the write is complete. Linux keeps the old executable available to running processes and uses the replacement for new launches.
+
+### D248. Keep Garuda onboarding resumable in low-resource guests (`MVP-garuda-installer`) (2026-12-05)
+
+The release artifact is the install path for VirtualBox guests. The local source builder checks tools and storage first and limits Cargo jobs on low-memory builders. The installer defers Chromium and LibreOffice by default and batches distro packages. Tor and zkAPI can remain pending with their selected privacy level intact. `--resume` runs the installed wallet checks again and continues onboarding without unpacking the core components. Garuda accepts a unique case-insensitive keystore match, checks the address before reusing a registered wallet, and clears queued terminal input between sudo and wallet setup. The bundle includes Anvil for an explicit, loopback-only local test run.
+
+### D249. Default to the Full Garuda install (`MVP-garuda-installer`) (2026-12-05)
+
+Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web reading. Garuda reuses existing Writer and Calc tools and the exact bundled Chromium revision, including across releases that share that revision. Quick skips both installs and keeps existing copies. This replaces D248's decision to defer both components by default.
+
+### D250. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda limits parallel work and lowers the priority of its own processes on small guests. On low-memory ext4 systems with little or no swap and enough free storage, Garuda can allocate 1 GiB of temporary swap in a root-owned directory. The source builder does this only if already running as root or sudo allows the action without a password prompt. Cleanup removes only Garuda's file after detaching it, and defers when paging it back would put the guest under memory pressure. Garuda leaves the guest's own swap and boot configuration alone.

@@ -23,6 +23,28 @@ ENGINE=${ENGINE:-podman}
 CACHE=${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle}
 export PATH=$HOME/.local/go/bin:$PATH
 step() { echo "== $(date +%T) $*"; }
+for tool in "$ENGINE" go uv git curl objdump; do
+  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool. Install it before building, or use a prebuilt Garuda release." >&2; exit 1; }
+done
+(cd "$R/installer" && go version >/dev/null)
+engine_root=$("$ENGINE" info --format '{{.Store.GraphRoot}}' 2>/dev/null) ||
+  engine_root=$("$ENGINE" info --format '{{.DockerRootDir}}')
+for target in "$CACHE" "$R/installer" "$engine_root"; do
+  while [[ ! -d $target ]]; do target=$(dirname "$target"); done
+  free=$(df -Pm "$target" | awk 'NR == 2 {print $4}')
+  [[ $free -ge 8192 ]] || { echo "The source build needs at least 8 GiB free on $target (found $free MiB). Use a prebuilt release on a small VM." >&2; exit 1; }
+done
+low_resource=0
+ram_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+if [[ -n $ram_kib && $ram_kib -lt 8388608 ]]; then
+  CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1}
+  export GOMAXPROCS=${GOMAXPROCS:-2}
+  export GOFLAGS="${GOFLAGS:-} -p=2"
+  renice -n 10 -p "$$" >/dev/null 2>&1 || true
+  ionice -c 2 -n 7 -p "$$" >/dev/null 2>&1 || true
+  low_resource=1
+  step 'Low-memory build: limiting parallel work and lowering CPU and disk priority'
+fi
 # Third-party releases, each checked against the SHA-256 its publisher lists.
 PY_BUILD=20261201 PY_VERSION=3.14.10
 PY=cpython-$PY_VERSION+$PY_BUILD-x86_64-unknown-linux-gnu-install_only.tar.gz
@@ -56,6 +78,32 @@ if [[ -n $(git -C "$R" status --porcelain -- policy-engine pipeline schemas inst
   echo "note: uncommitted changes; the pipeline comes from HEAD, the binaries from the working tree" >&2
 fi
 OUT=$R/installer/dist/garuda-$RELEASE W=$CACHE/work
+mkdir -p "$CACHE"
+exec 8>"$CACHE/build.lock"
+flock -n 8 || { echo "Another Garuda build is using $CACHE" >&2; exit 1; }
+if [[ -n $ram_kib && $ram_kib -lt 6291456 ]]; then
+  swap_helper=$R/installer/resources.sh
+  swap_command=(bash "$swap_helper")
+  if [[ $EUID -ne 0 ]]; then swap_command=(sudo -n "${swap_command[@]}"); fi
+  coproc GARUDA_SWAP { "${swap_command[@]}" hold 8192 2>/dev/null; }
+  swap_pid=${GARUDA_SWAP_PID:-}
+  swap_output=${GARUDA_SWAP[0]:-}
+  swap_input=${GARUDA_SWAP[1]:-}
+  if [[ -n $swap_pid && -n $swap_output && -n $swap_input ]] && IFS= read -r -u "$swap_output" swapfile; then
+    cleanup_build_swap() {
+      printf '\n' >&"$swap_input" 2>/dev/null || true
+      if wait "$swap_pid" && [[ -n $swapfile ]]; then
+        step 'Removed Garuda temporary swap'
+      elif [[ -n $swapfile ]]; then
+        printf 'Temporary swap remains. After freeing RAM, retry with: sudo bash %q cleanup %q\n' "$swap_helper" "$swapfile" >&2
+      fi
+    }
+    trap cleanup_build_swap EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ -n $swapfile ]]; then step "Added 1 GiB of temporary swap at $swapfile"; fi
+  fi
+fi
 rm -rf "$OUT" "$W" && mkdir -p "$OUT" "$W" "$CACHE"
 
 step "both injection models, checked against the pipeline's pins"
@@ -82,9 +130,14 @@ git -C "$R" archive "$ZKAPI_SOURCE_COMMIT" zkapi-clientd zkapi-walletd | tar -xf
 
 step "Rust binaries in Ubuntu 22.04 (glibc 2.35)"
 mkdir -p "$CACHE/rust"
-"$ENGINE" run --rm -v "$R:/src:ro,Z" -v "$W/zksrc:/zk:ro,Z" -v "$CACHE/rust:/cache:Z" \
+"$ENGINE" run --rm -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-}" -e "GARUDA_LOW_RESOURCE=$low_resource" -v "$R:/src:ro,Z" -v "$W/zksrc:/zk:ro,Z" -v "$CACHE/rust:/cache:Z" \
   docker.io/library/ubuntu:22.04 bash -euc '
     export DEBIAN_FRONTEND=noninteractive RUSTUP_HOME=/cache/rustup CARGO_HOME=/cache/cargo PATH=/cache/cargo/bin:$PATH
+    [ -n "$CARGO_BUILD_JOBS" ] || unset CARGO_BUILD_JOBS
+    if [ "$GARUDA_LOW_RESOURCE" = 1 ]; then
+      renice -n 10 -p "$$" >/dev/null 2>&1 || true
+      ionice -c 2 -n 7 -p "$$" >/dev/null 2>&1 || true
+    fi
     apt-get update -qq && apt-get install -y -qq curl ca-certificates gcc g++ make pkg-config libssl-dev >/dev/null
     [ -x /cache/cargo/bin/cargo ] || curl -sSf https://sh.rustup.rs | sh -s -- -q -y --profile minimal --no-modify-path
     rustup -q update stable >/dev/null
@@ -107,7 +160,7 @@ tar czf "$OUT/core.tar.gz" -C "$W/core" .
 
 step "cast, from Foundry $FOUNDRY_VERSION"
 fetch "$FOUNDRY_URL" "$FOUNDRY" "foundry_v${FOUNDRY_VERSION}_linux_amd64.sha256"
-mkdir -p "$W/cast" && tar xzf "$CACHE/$FOUNDRY" -C "$W/cast" cast && tar czf "$OUT/cast.tar.gz" -C "$W/cast" cast
+mkdir -p "$W/cast" && tar xzf "$CACHE/$FOUNDRY" -C "$W/cast" cast anvil && tar czf "$OUT/cast.tar.gz" -C "$W/cast" cast anvil
 
 step zkapi
 z=$W/zkapi && mkdir -p "$z/bin" "$z/share/zkapi-clientd/proof-setup"
@@ -117,7 +170,7 @@ cp "$CACHE/rust/target-zk/release/zkapi" "$z/bin/zkapi-walletd"
 cp "$W/zksrc/zkapi-walletd/protocol/setup/v2/"* "$z/share/zkapi-clientd/proof-setup/"
 tar czf "$OUT/zkapi.tar.gz" -C "$z" .
 
-for b in "$W/core/"{policy-engine,wallet,wallet-host} "$z/bin/zkapi-walletd" "$W/cast/cast"; do
+for b in "$W/core/"{policy-engine,wallet,wallet-host} "$z/bin/zkapi-walletd" "$W/cast/"{cast,anvil}; do
   check_glibc "$b"
 done
 
@@ -142,6 +195,10 @@ tar czf "$OUT/wheels.tar.gz" -C "$W/wheels" .
 step "headless browser"
 (cd "$R" && PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64 PLAYWRIGHT_BROWSERS_PATH=$W/browsers \
   uv run -q --no-sync python -m playwright install --only-shell chromium >/dev/null)
+browser_shells=("$W/browsers/"chromium_headless_shell-*)
+[[ ${#browser_shells[@]} -eq 1 && -x ${browser_shells[0]}/chrome-headless-shell-linux64/chrome-headless-shell ]] ||
+  { echo 'Expected one bundled Playwright Chromium executable' >&2; exit 1; }
+export CHROMIUM_REVISION=${browser_shells[0]##*/}
 tar czf "$OUT/browsers.tar.gz" -C "$W/browsers" .
 while IFS= read -r -d '' b; do
   check_glibc "$b"

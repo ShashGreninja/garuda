@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -111,17 +112,72 @@ func checkTargetACL() error {
 }
 
 func checkDisk(selected []Component) error {
-	// Compressed source, extraction, and the wheels plus their installed copies can
-	// coexist. Model sizes already describe their final on-disk footprint.
-	need := 1024
-	for _, c := range selected {
-		need += c.SizeMB
-		if c.URL != "" {
-			need += 2 * c.SizeMB
+	return checkDiskWithSwap(selected, 0)
+}
+
+func checkDiskWithSwap(selected []Component, swapMiB int) error {
+	type volume struct {
+		path string
+		need int
+	}
+	volumes := map[uint64]volume{}
+	charge := func(path string, size int) error {
+		var st syscall.Stat_t
+		for {
+			err := syscall.Stat(path, &st)
+			if err == nil {
+				break
+			}
+			if !os.IsNotExist(err) || filepath.Dir(path) == path {
+				return fmt.Errorf("cannot check free space at %s: %w", path, err)
+			}
+			path = filepath.Dir(path)
+		}
+		v, exists := volumes[st.Dev]
+		if !exists {
+			v = volume{path: path, need: 256}
+		}
+		v.need += size
+		volumes[st.Dev] = v
+		return nil
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	for _, path := range []string{InstallRoot, "/var", binDir} {
+		if err := charge(path, 256); err != nil {
+			return err
 		}
 	}
-	if free := diskFreeMB("/opt"); free < need {
-		return fmt.Errorf("installation needs about %d MiB free in /opt, including staging and extraction (available %d MiB)", need, free)
+	if swapMiB > 0 {
+		if err := charge("/var/tmp", swapMiB); err != nil {
+			return err
+		}
+	}
+	// Compressed source, extraction, and the wheels plus their installed copies can
+	// coexist. Model sizes already describe their final on-disk footprint.
+	for _, c := range selected {
+		path, size := or(c.Dest, InstallRoot), c.SizeMB
+		switch {
+		case c.URL != "":
+			if err := charge(InstallRoot, c.SizeMB); err != nil {
+				return err
+			}
+			size *= 2
+		case len(c.Packages) != 0:
+			if err := charge("/var", c.SizeMB); err != nil {
+				return err
+			}
+			path = "/usr"
+		}
+		if err := charge(path, size); err != nil {
+			return err
+		}
+	}
+	for _, v := range volumes {
+		if free := diskFreeMB(v.path); free < v.need {
+			return fmt.Errorf("installation needs about %d MiB free on the filesystem at %s (available %d MiB)", v.need, v.path, free)
+		}
 	}
 	return nil
 }

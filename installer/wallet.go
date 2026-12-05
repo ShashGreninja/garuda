@@ -10,10 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // The owner's cast wallet (policy-engine D229): at the end of the install Garuda makes sure the
@@ -22,9 +20,36 @@ import (
 // and so does `wallet add-wallet`. A seed phrase is never asked for: cast takes one only on its
 // command line or from a file, so the owner exports the account's private key instead.
 
-var walletName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,31}$`)
+var walletName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+var errWalletConflict = errors.New("the engine already has this name for a different address")
 
 const engineSocket = "/run/policy-engine/engine.sock"
+
+// Match the displayed filename first. Two files that differ only by case require an exact choice.
+func matchKeystore(names []string, answer string) (string, bool) {
+	for _, name := range names {
+		if name == answer {
+			return name, false
+		}
+	}
+	match := ""
+	for _, name := range names {
+		if strings.EqualFold(name, answer) {
+			if match != "" {
+				return "", true
+			}
+			match = name
+		}
+	}
+	return match, false
+}
+
+// A prompt and its child share the terminal. Avoid buffering lines meant for the child.
+type promptInput struct{ io.Reader }
+
+func (in promptInput) Read(p []byte) (int, error) {
+	return in.Reader.Read(p[:min(len(p), 1)])
+}
 
 // keystores lists the keystore files in dir, by name.
 func keystores(dir string) []string {
@@ -40,6 +65,16 @@ func keystores(dir string) []string {
 
 // ownerWallet registers the wallet after the engine starts.
 func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
+	for {
+		name, err := chooseOwnerWallet(owner, stdin, out)
+		if !errors.Is(err, errWalletConflict) {
+			return name, err
+		}
+		fmt.Fprintln(out, "That wallet name belongs to a different address. Choose the registered keystore or use a different name.")
+	}
+}
+
+func chooseOwnerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 	home, uid, gid, err := ownerHome(owner)
 	if err != nil {
 		return "", err
@@ -49,7 +84,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 	if err := as("/bin/sh", "-c", `umask 077 && mkdir -p "$0"`, dir).Run(); err != nil {
 		return "", fmt.Errorf("creating %s: %w", dir, err)
 	}
-	in := bufio.NewReader(stdin)
+	in := bufio.NewReader(promptInput{stdin})
 	closed := false // the input ended: stop instead of asking forever
 	ask := func(q string) string {
 		fmt.Fprint(out, q)
@@ -62,14 +97,23 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 	if have := keystores(dir); len(have) > 0 {
 		fmt.Fprintf(out, "\nYour cast wallets: %s\n", strings.Join(have, ", "))
 		for {
-			name = ask("Type the one the wallet should use, or press Enter to make or import another: ")
+			answer := ask("Wallet name, or Enter to make or import one: ")
 			if closed {
 				return "", stopped
 			}
-			if name == "" || slices.Contains(have, name) {
+			if answer == "" {
 				break
 			}
-			fmt.Fprintf(out, "There's no cast wallet called %q.\n", name)
+			var ambiguous bool
+			name, ambiguous = matchKeystore(have, answer)
+			if name != "" {
+				break
+			}
+			if ambiguous {
+				fmt.Fprintln(out, "More than one keystore matches. Type the exact spelling shown.")
+			} else {
+				fmt.Fprintln(out, "No matching keystore. Choose one of the wallet names listed above.")
+			}
 		}
 	}
 	for name == "" {
@@ -85,7 +129,8 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 			continue
 		}
 		n := ask("A name for it (letters, digits, - or _), e.g. savings: ")
-		if !walletName.MatchString(n) || slices.Contains(keystores(dir), n) {
+		match, ambiguous := matchKeystore(keystores(dir), n)
+		if !walletName.MatchString(n) || match != "" || ambiguous {
 			fmt.Fprintln(out, "Use a new name of letters, digits, '-' or '_'.")
 			continue
 		}
@@ -123,7 +168,7 @@ func ownerWallet(owner string, stdin io.Reader, out io.Writer) (string, error) {
 		}
 		name = n
 	}
-	return name, register(as, name, filepath.Join(dir, name), out)
+	return register(as, name, filepath.Join(dir, name), out)
 }
 
 // asOwner makes commands that run as the owner, in their home, on the terminal (cast and
@@ -161,24 +206,22 @@ func importKeystore(as func(string, ...string) *exec.Cmd, src, dst, home string)
 	return as("/usr/bin/install", "-m", "600", "--", src, dst).Run()
 }
 
-// register adds the keystore as a wallet in the engine, through `wallet add-wallet` as the
-// owner: the same steps as `add wallet` in the wallet. A refusal (already added on an earlier
-// install, say) doesn't fail the install.
-func register(as func(string, ...string) *exec.Cmd, name, path string, out io.Writer) error {
-	for i := 0; i < 50; i++ { // the service may still be starting
-		if _, err := os.Stat(engineSocket); err == nil {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
+func register(as func(string, ...string) *exec.Cmd, name, path string, out io.Writer) (string, error) {
+	flushTerminalInput()
+	name = strings.ToLower(name)
+	fmt.Fprintf(out, "\nSetting up wallet %s. The policy password authorizes registration. The Foundry keystore password unlocks the selected wallet file.\n", name)
+	cmd := as(binDir+"/wallet", "ensure-wallet", name, path)
+	cmd.Stdout = nil
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("wallet registration is pending; rerun Garuda to select a matching keystore: %w", err)
 	}
-	later := "Add it later in the wallet: add wallet " + name + " " + path
-	if _, err := os.Stat(engineSocket); err != nil {
-		fmt.Fprintln(out, "The policy engine isn't running yet. "+later)
-		return nil
+	confirmed := strings.TrimSpace(string(output))
+	if confirmed == "conflict:"+name {
+		return "", errWalletConflict
 	}
-	fmt.Fprintf(out, "\nAdding %s to the policy engine: it asks for your policy password, then this wallet's password.\n", name)
-	if err := as(binDir+"/wallet", "add-wallet", name, path).Run(); err != nil {
-		fmt.Fprintf(out, "The engine didn't add it (%v). %s\n", err, later)
+	if confirmed != name {
+		return "", fmt.Errorf("the installed wallet did not confirm registration for %s", name)
 	}
-	return nil
+	return name, nil
 }

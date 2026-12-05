@@ -52,6 +52,7 @@ type Installer struct {
 	installLauncher bool
 	stageDir        string
 	staged          map[string]string
+	swap            temporarySwap
 }
 
 // Record is what an install leaves in recordPath, so uninstall knows what it wrote.
@@ -75,18 +76,20 @@ func (in *Installer) prepare(selected []Component) error {
 	if err := os.MkdirAll(downloads, 0o700); err != nil {
 		return err
 	}
-	// The install lock excludes another writer. A previous interrupted attempt may
-	// have left a private staging directory. Always rebuild it from verified inputs.
+	// Reuse only archives whose contents still match their signed digest.
 	in.stageDir = filepath.Join(downloads, "stage")
-	if err := os.RemoveAll(in.stageDir); err != nil {
-		return err
-	}
 	in.staged = make(map[string]string)
 	for _, c := range selected {
 		if c.URL == "" {
 			continue
 		}
-		file, err := in.fetchInto(c, filepath.Join(in.stageDir, c.SHA256))
+		directory := filepath.Join(in.stageDir, c.SHA256)
+		file := filepath.Join(directory, path.Base(strings.SplitN(c.URL, "?", 2)[0]))
+		if checkFile(file, c.SHA256) == nil {
+			in.staged[c.ID] = file
+			continue
+		}
+		file, err := in.fetchInto(c, directory)
 		if err != nil {
 			return fmt.Errorf("prepare %s: %w", c.ID, err)
 		}
@@ -202,19 +205,38 @@ func (in *Installer) packages(names string) error {
 	if in.Family != "deb" && in.Family != "rpm" {
 		return fmt.Errorf("no package manager for distribution family %q", in.Family)
 	}
+	var pkgs []string
+	for _, name := range strings.Fields(names) {
+		installed := false
+		for _, candidate := range strings.Split(name, "|") {
+			if in.Family == "deb" {
+				installed = probeOutput("dpkg-query", "-W", "-f=${db:Status-Status}", candidate) == "installed"
+			} else {
+				installed = exec.Command("rpm", "-q", candidate).Run() == nil
+			}
+			if installed {
+				break
+			}
+		}
+		if !installed {
+			pkgs = append(pkgs, name)
+		}
+	}
+	if len(pkgs) == 0 {
+		return nil
+	}
 	if in.Family == "deb" && !in.aptUpdated {
 		if err := run("apt-get", "update", "-q"); err != nil {
 			return err
 		}
 		in.aptUpdated = true
 	}
-	var pkgs []string
-	for _, name := range strings.Fields(names) {
+	for i, name := range pkgs {
 		p, err := pick(in.Family, strings.Split(name, "|"))
 		if err != nil {
 			return err
 		}
-		pkgs = append(pkgs, p)
+		pkgs[i] = p
 	}
 	if in.Family == "deb" {
 		return run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)

@@ -109,6 +109,7 @@ type model struct {
 	minShown bool
 
 	steps         []step
+	timings       []string
 	stepAt        int
 	stepDone      float64 // MB of the current step done
 	doneMB        float64
@@ -120,7 +121,10 @@ type model struct {
 type detectedMsg System
 type splashDoneMsg struct{}
 type tickMsg struct{}
-type stepDoneMsg struct{ err error }
+type stepDoneMsg struct {
+	err     error
+	elapsed time.Duration
+}
 
 func newModel(m Manifest, demo bool, owner string) model {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(sAccent))
@@ -147,10 +151,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case detectedMsg:
 		m.sys, m.detected = System(msg), true
 		if m.inst != nil {
-			record, err := loadRecord()
-			m.sys.Has["browser"] = m.sys.Has["browser"] && err == nil && record.Release == m.manifest.Release
+			m.sys.Has["browser"] = hasBundleBrowser(m.manifest, m.owner)
 		}
 		m.plan = Recommend(m.sys)
+		if m.inst != nil {
+			// Model downloads are opt-in. Keep the hardware-specific suggestion on the map.
+			m.plan.QLLM = "remote"
+		}
 		m.rec = m.plan
 		return m.afterSplash(), nil
 	case splashDoneMsg:
@@ -159,6 +166,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		return m.advance()
 	case stepDoneMsg:
+		m.timings = append(m.timings, fmt.Sprintf("%s: %s", m.steps[m.stepAt].label, msg.elapsed.Round(time.Millisecond)))
 		return m.finishStep(msg.err)
 	case tea.KeyMsg:
 		return m.key(msg.String())
@@ -292,19 +300,21 @@ func (m model) rows() []mapRow {
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
 			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
-	office := []string{"present"}
-	if p.Office != "present" {
-		office = []string{"install", "skip"}
-	}
-	browser := []string{"install", "skip"}
-	if m.rec.Browser == "present" {
-		browser = []string{"present", "install"}
-	}
 	rows = append(rows,
-		mapRow{label: "LibreOffice (docx, xlsx)", opts: office,
-			get: func(p Plan) string { return p.Office }, set: func(p *Plan, v string) { p.Office = v }},
-		mapRow{label: "Headless Chromium", opts: browser,
-			get: func(p Plan) string { return p.Browser }, set: func(p *Plan, v string) { p.Browser = v }})
+		mapRow{label: "Install profile", opts: []string{"Full", "Quick"},
+			get: func(p Plan) string {
+				if p.Office == "skip" && p.Browser == "skip" {
+					return "Quick"
+				}
+				return "Full"
+			}, set: func(p *Plan, v string) {
+				p.Office, p.Browser = m.rec.Office, m.rec.Browser
+				if v == "Quick" {
+					p.Office, p.Browser = "skip", "skip"
+				}
+			}},
+		mapRow{label: "LibreOffice (Word, Excel)", opts: []string{p.Office}, get: func(p Plan) string { return p.Office }},
+		mapRow{label: "Headless Chromium (web)", opts: []string{p.Browser}, get: func(p Plan) string { return p.Browser }})
 	return rows
 }
 
@@ -424,7 +434,8 @@ func (m model) viewMap() string {
 	}
 
 	notes := append([]string{}, p.Notes...)
-	if p.QLLM == "local" && m.rec.QLLM == "remote" {
+	notes = append(notes, "Quick skips installing LibreOffice and Chromium. Existing installations are kept.")
+	if p.QLLM == "local" && p.QWhere == "cpu" && (s.RAMMB < ram16GB || !s.AVX2) {
 		notes = append(notes, "This machine is below the baseline for local extraction: expect slow or unreliable reads.")
 	}
 	need, free := TotalMB(m.selected()), s.DiskFreeMB
@@ -596,14 +607,29 @@ func (m model) installSteps() []step {
 	var out []step
 	selected := m.selected()
 	if in := m.inst; in != nil {
+		var packages []string
+		for _, c := range selected {
+			if names := c.Packages[m.sys.Family]; names != "" {
+				packages = append(packages, names)
+			}
+		}
 		out = append(out, step{label: "Verify and stage the selected release files", run: func() error {
 			if err := in.prepare(selected); err != nil {
 				return err
 			}
+			in.swap.start(selected)
 			return in.saveRecord(nil)
 		}})
+		if len(packages) != 0 {
+			out = append(out, step{label: "Install selected distribution packages", run: func() error {
+				return in.packages(strings.Join(packages, " "))
+			}})
+		}
 	}
 	for _, c := range selected {
+		if m.inst != nil && len(c.Packages) > 0 {
+			continue
+		}
 		var detail string
 		switch {
 		case c.Model != "":
@@ -647,7 +673,11 @@ func (m model) installSteps() []step {
 // runStep runs the current step of a real install off the UI's loop.
 func (m model) runStep() tea.Cmd {
 	run := m.steps[m.stepAt].run
-	return func() tea.Msg { return stepDoneMsg{run()} }
+	return func() tea.Msg {
+		start := time.Now()
+		err := run()
+		return stepDoneMsg{err: err, elapsed: time.Since(start)}
+	}
 }
 
 // finishStep moves a real install on, or stops it at the first error.
@@ -701,14 +731,18 @@ func runUI(man Manifest, demo bool) (privacy string, err error) {
 	m := newModel(man, demo, owner)
 	if !demo {
 		m.inst = &Installer{Manifest: man, Owner: owner, installLauncher: releaseManifest != ""}
+		defer m.inst.swap.close()
 	}
 	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	if err != nil {
 		return "", err
 	}
 	fm := final.(model)
-	if fm.inst != nil && fm.screen == scDone && fm.inst.stageDir != "" {
+	if fm.inst != nil && fm.err == nil && fm.screen == scDone && fm.inst.stageDir != "" {
 		defer os.RemoveAll(fm.inst.stageDir)
+	}
+	for _, timing := range fm.timings {
+		fmt.Println(timing)
 	}
 	if fm.err != nil {
 		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)

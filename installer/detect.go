@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -52,10 +53,43 @@ func Detect() System {
 		_, err := exec.LookPath(name)
 		s.Has[name] = err == nil
 	}
-	s.Has["soffice"] = lookAny("soffice", "libreoffice")
+	s.Has["soffice"] = lookAny("soffice", "libreoffice") && lookAny("lowriter") && lookAny("localc")
 	s.Has["systemd"] = exists("/run/systemd/system")
 	s.Has["browser"] = len(glob(pipelineRoot+"/browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")) > 0
 	return s
+}
+
+var chromiumRevision = regexp.MustCompile(`^chromium_headless_shell-[0-9]+$`)
+
+func hasBundleBrowser(man Manifest, owner string) bool {
+	for _, component := range man.Components {
+		if component.ID != "browser" {
+			continue
+		}
+		if chromiumRevision.MatchString(component.Version) {
+			browser := browserRevisionPath(pipelineRoot+"/browsers", component.Version)
+			return isExecutable(browser) && checkOwnerCommand(owner, "checking installed Chromium", nil, browser, "--version") == nil
+		}
+		// Older manifests versioned the browser archive with the release tag.
+		record, err := loadRecord()
+		if err == nil && record.Release == man.Release && record.Components["browser"] == component.Version {
+			for _, candidate := range glob(pipelineRoot + "/browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell") {
+				if isExecutable(candidate) && checkOwnerCommand(owner, "checking installed Chromium", nil, candidate, "--version") == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func browserRevisionPath(root, revision string) string {
+	return filepath.Join(root, revision, "chrome-headless-shell-linux64", "chrome-headless-shell")
+}
+
+func isExecutable(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
 func parseOSRelease(text string) (pretty, family string) {

@@ -54,7 +54,7 @@ esac
 `
 	core := tarGz(t,
 		entry{name: "policy-engine", body: engineFake, mode: 0o755},
-		entry{name: "wallet", body: "#!/bin/sh\n[ \"$1\" = add-wallet ] && echo \"$(id -u) $*\" >> /tmp/add-wallet.calls\necho wallet ran\n", mode: 0o755},
+		entry{name: "wallet", body: "#!/bin/sh\n[ \"$1\" = ensure-wallet ] || exit 1\necho \"$(id -u) $*\" >> /tmp/add-wallet.calls\nprintf '%s\\n' \"$2\"\n", mode: 0o755},
 		entry{name: "wallet-host", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "wallet-mcp", body: "#!/bin/sh\n", mode: 0o755},
 		entry{name: "policy-engine.service", body: "[Service]\n", mode: 0o644})
@@ -72,6 +72,8 @@ esac
 echo "$(id -u) $*" >> /tmp/zkapi.calls
 [ -e /tmp/zkapi-broken ] && exit 1
 mkdir -p "$2" && echo '{}' > "$2/config.json"
+[ ! -e /tmp/zkapi-unfunded ] || { printf 'Deposit amount in USD (network fees are extra): '; exit 0; }
+[ -e /tmp/zkapi-incomplete ] || printf '\nConfiguration ready.\n'
 `
 	zk := tarGz(t,
 		entry{name: "bin/zkapi-clientd", body: zkFake, mode: 0o755},
@@ -148,7 +150,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	if _, err := os.Stat("/tmp/cast-mistyped"); err == nil || !strings.Contains(out.String(), "didn't match") {
 		t.Error("the mistyped password wasn't caught")
 	}
-	if _, err := ownerWallet("alice", strings.NewReader("savings\n"), &out); err != nil {
+	if _, err := ownerWallet("alice", strings.NewReader("SAVINGS\n"), &out); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile("/home/alice/bad.json", []byte(`{"not":"a keystore"}`), 0o600)
@@ -165,7 +167,7 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Error("an ended input must stop the wallet step, not loop")
 	}
 	calls, _ := os.ReadFile("/tmp/add-wallet.calls")
-	want := fmt.Sprintf("%d add-wallet savings %[2]s/savings\n%[1]d add-wallet savings %[2]s/savings\n%[1]d add-wallet travel %[2]s/travel\n", auid, ks)
+	want := fmt.Sprintf("%d ensure-wallet savings %[2]s/savings\n%[1]d ensure-wallet savings %[2]s/savings\n%[1]d ensure-wallet travel %[2]s/travel\n", auid, ks)
 	if string(calls) != want {
 		t.Errorf("wallet add-wallet calls:\n%s\nwant:\n%s", calls, want)
 	}
@@ -222,32 +224,34 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 		t.Helper()
 		var o bytes.Buffer
 		if err := zkapiSetup("alice", strings.NewReader(answers), &o); err != nil {
-			t.Fatal(err)
+			fmt.Fprintln(&o, err)
 		}
 		return o.String()
 	}
 	// The test made ~/.config as root; a real one is alice's. Sepolia, fund now: $0 and -5 are
 	// refused, then the default $20.
 	os.Chown("/home/alice/.config", auid, agid)
-	if o := zkRun("1\n0\n-5\n\n"); !strings.Contains(o, "zkAPI is set up") {
+	if o := zkRun("1\n0\n-5\n\n"); !strings.Contains(o, "zkAPI access and private balance verified") {
 		t.Errorf("Sepolia, fund now:\n%s", o)
 	}
-	if o := zkRun("2\n1\n7.5\n"); !strings.Contains(o, "already set up") {
-		t.Errorf("a second run touched the existing profile:\n%s", o)
+	if o := zkRun("3\n"); !strings.Contains(o, "configuration deferred") {
+		t.Errorf("a second run could not defer setup:\n%s", o)
 	}
 	os.RemoveAll(zdir)
-	if o := zkRun("3\n2\n"); !strings.Contains(o, "press Ctrl+C") || !strings.Contains(o, "Sepolia password") || strings.Contains(o, "Mainnet") {
+	os.WriteFile("/tmp/zkapi-unfunded", nil, 0o644)
+	if o := zkRun("2\n"); !strings.Contains(o, "press Ctrl+C") || !strings.Contains(o, "Sepolia access verified. Funding is pending") || strings.Contains(o, "Mainnet") {
 		t.Errorf("Sepolia only, fund later:\n%s", o)
 	}
+	os.Remove("/tmp/zkapi-unfunded")
 	os.RemoveAll(zdir)
 	if o := zkRun("1\n"); !strings.Contains(o, "input ended") {
 		t.Errorf("ended input:\n%s", o)
 	}
-	os.WriteFile("/tmp/zkapi-broken", nil, 0o644)
-	if o := zkRun("2\n"); !strings.Contains(o, "isn't set up") || !strings.Contains(o, "--network sepolia") {
+	os.WriteFile("/tmp/zkapi-incomplete", nil, 0o644)
+	if o := zkRun("2\n"); !strings.Contains(o, "readiness was not confirmed") || strings.Contains(o, "private balance verified") {
 		t.Errorf("failed setup:\n%s", o)
 	}
-	os.Remove("/tmp/zkapi-broken")
+	os.Remove("/tmp/zkapi-incomplete")
 	calls, _ = os.ReadFile("/tmp/zkapi.calls")
 	want = fmt.Sprintf("%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s --usd 20\n"+
 		"%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s\n"+

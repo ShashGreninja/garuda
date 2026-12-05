@@ -340,6 +340,14 @@ func modelSettings(p Plan) []byte {
 // over its socket: BUG-12), the level's Tor setting, then Tor and the service. Without systemd (a
 // container) it says so.
 func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
+	_, err := os.Stat("/run/systemd/system")
+	systemd := err == nil
+	// Let Tor bootstrap while the user sets the policy password and opens a wallet.
+	if systemd && privacy != "regular" {
+		if err := startTor(); err != nil {
+			return err
+		}
+	}
 	store, _ := os.ReadFile(engineHome + "/.config/policy-engine/store.json")
 	if !strings.Contains(string(store), `"passwordHash"`) {
 		fmt.Fprintln(stdout, "Choose the policy password. It guards your caps and settings; at least 4 characters.")
@@ -349,8 +357,6 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 			return fmt.Errorf("setting the policy password: %w", err)
 		}
 	}
-	_, err := os.Stat("/run/systemd/system")
-	systemd := err == nil
 	if systemd { // a running engine holds the store's lock (and its Tor setting): run garuda again
 		_ = run("systemctl", "stop", "policy-engine.service")
 	}
@@ -360,11 +366,6 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 	if !systemd {
 		fmt.Fprintln(stdout, "No systemd here: start the engine yourself with "+binDir+"/policy-engine daemon.")
 		return nil
-	}
-	if privacy != "regular" {
-		if err := startTor(); err != nil {
-			return err
-		}
 	}
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
@@ -485,30 +486,38 @@ const torAddr = "127.0.0.1:9050"
 
 // waitTor waits until Tor can open a circuit, up to max. Tor answers a SOCKS5 CONNECT with a
 // failure until it has bootstrapped, so a successful one means Tor works from this network.
-func waitTor(addr string, max time.Duration, out io.Writer) bool {
-	end := time.Now().Add(max)
+func waitTor(addr string, limit time.Duration, out io.Writer) bool {
+	end := time.Now().Add(limit)
 	for said := false; ; said = true {
-		if torWorks(addr) {
+		if torWorks(addr, end) {
 			return true
 		}
 		if time.Now().After(end) {
 			return false
 		}
 		if !said {
-			fmt.Fprintf(out, "\nWaiting for Tor to connect, for up to %d minutes...\n", int(max.Minutes()))
+			fmt.Fprintf(out, "\nWaiting for Tor to connect, for up to %d minutes...\n", int(limit.Minutes()))
 		}
-		time.Sleep(3 * time.Second)
+		time.Sleep(min(3*time.Second, max(0, time.Until(end))))
 	}
 }
 
 // torWorks makes one SOCKS5 CONNECT through Tor, to a public host's port 443.
-func torWorks(addr string) bool {
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+func torWorks(addr string, end time.Time) bool {
+	probeEnd := time.Now().Add(10 * time.Second)
+	if end.Before(probeEnd) {
+		probeEnd = end
+	}
+	if time.Until(probeEnd) <= 0 {
+		return false
+	}
+	dialer := net.Dialer{Deadline: probeEnd}
+	c, err := dialer.Dial("tcp", addr)
 	if err != nil {
 		return false
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = c.SetDeadline(probeEnd)
 	host := "check.torproject.org"
 	reply := make([]byte, 2)
 	connect := append(append([]byte{5, 1, 0, 3, byte(len(host))}, host...), 443>>8, 443&0xff)
