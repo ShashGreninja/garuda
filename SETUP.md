@@ -363,11 +363,7 @@ Optional. Your own agent (Claude Code, Codex, Antigravity, Gemini CLI, any MCP c
 
 2. Keep `wallet --agent` open in a terminal for the approvals. The server can also open the wallet itself when a desktop terminal is available.
 
-3. Skipped the step, or added another agent later? Run the helper as the wallet owner, with the client and your wallet name:
-
-   ```sh
-   /opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py codex --wallet savings
-   ```
+3. Skipped the setup during install, or adding another agent later? See [Adding an agent after the install](#adding-an-agent-after-the-install).
 
 4. With no install, register the server by hand. The CLI example is Claude Code; the other clients use the same command and environment in their own config:
 
@@ -378,6 +374,40 @@ Optional. Your own agent (Claude Code, Codex, Antigravity, Gemini CLI, any MCP c
    From a checkout, run the server with `uv run --directory <repo> python -I -m pipeline.mcp` and the same environment, and start the wallet with `--agent`. The server and the wallet use the same default socket, or set `PIPELINE_AGENT_SOCKET` on both.
 
 5. Ask in your own words: "send 0.01 eth to rahul for rent using the ef-wallet tools". The first request from an agent asks you to allow it, showing its name, the connecting process and a key fingerprint. Then answer the plan's one approval and type your keystore password on the payment card.
+
+### Adding an agent after the install
+
+If you skipped the agent step during setup, or want to connect another client later, run the helper as the wallet owner. Give it the client and the wallet the agent should use:
+
+```sh
+/opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py claude --wallet savings
+```
+
+Replace `claude` with `codex`, `antigravity` or `gemini`. The helper backs up the client's settings, adds the `ef-wallet` server with `PIPELINE_MCP_WALLETS` set to your wallet, installs the `garuda` skill, and prints the files it changed plus the command to disconnect.
+
+Restart the client, then check that it sees the server: `claude mcp list`, `codex mcp list`, `agy mcp list` or `gemini mcp list`.
+
+### Change the wallet an agent uses
+
+The wallet the agent may use is set in the MCP server's environment, as `PIPELINE_MCP_WALLETS`. To point an agent at a different wallet, disconnect it first and connect it again with the new name:
+
+```sh
+/opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py claude --remove
+/opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py claude --wallet main
+```
+
+The helper reports a different `ef-wallet` configuration instead of overwriting it, which is why the remove comes first.
+
+If you registered the server by hand, remove it and add it again with the new name:
+
+```sh
+claude mcp remove ef-wallet
+claude mcp add --scope user -e PIPELINE_MCP_WALLETS=main ef-wallet -- /usr/local/bin/wallet-mcp
+```
+
+`PIPELINE_MCP_WALLETS` takes a comma-separated list, such as `savings,main`. With more than one name, the agent is shown both and names the payer in the request.
+
+Restart the client after the change; the first request from the new setup asks you in the wallet to allow the agent. From a checkout, change the environment where you registered `uv run --directory <repo> python -I -m pipeline.mcp`.
 
 ### What an agent may ask for
 
