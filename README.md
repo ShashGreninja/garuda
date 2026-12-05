@@ -50,6 +50,14 @@ policy-engine/scripts/demo.sh
 
 This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, `/` commands still work.
 
+![Garuda terminal wallet on the demo chain, showing the first-run checklist and a savings wallet](docs/images/wallet-home.png)
+
+A payment stops at an approval card first, and the wallet reports the result once the engine has signed and sent it.
+
+![Approval card for a 0.01 ETH transfer from savings to Rahul](docs/images/wallet-approval.png)
+
+![Terminal wallet reporting the sent payment and its transaction hash](docs/images/wallet-anvil-result.png)
+
 To send one real payment on Sepolia from a funded Foundry keystore:
 
 ```sh
@@ -111,6 +119,3 @@ See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension valid
 
 The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.
 
-## Contributing
-
-Read [AGENTS.md](AGENTS.md) and the skills in [`.agents/skills/`](.agents/skills/) first; they apply to people and coding agents alike. The main rules: never commit to `main`, branch names nest (`f01` → `f0102`), every PR names one maintainer as its merger, every PR needs a real testnet transaction first, and private keys only ever live in Foundry keystores.
