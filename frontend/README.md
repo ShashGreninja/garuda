@@ -15,7 +15,7 @@ For the production preview, run `npm run build` followed by `npm run preview`. O
 
 ## The installers
 
-The bundles are shared from Google Drive. Build the Linux one with `installer/build-bundle.sh` (see the [installer guide](../installer/README.md#the-offline-bundle)), upload `garuda-RELEASE.tar`, share it with anyone who has the link, and set `linux.id` and `linux.sha256` at the top of `src/pages/demo.astro`. The ID is the part after `/file/d/` in the share link, and the hash is the first field of `garuda-RELEASE.tar.sha256`. Set `mac.id` the same way for the macOS bundle. Until an ID is set, the page says that download is coming soon.
+The bundles are shared from Google Drive. Build the Linux one with `installer/build-bundle.sh` (see the [installer guide](../installer/README.md#the-offline-bundle)), upload `garuda-RELEASE.tar`, share it with anyone who has the link, and set `linux.id` and `linux.sha256` at the top of `src/pages/demo.astro`. The ID is the part after `/file/d/` in the share link, and the hash is the first field of `garuda-RELEASE.tar.sha256`. Set `mac.id` the same way for the macOS bundle; it is set to the Apple silicon bundle in the shared Drive folder. Until an ID is set, the page says that download is coming soon.
 
 ## Project
 

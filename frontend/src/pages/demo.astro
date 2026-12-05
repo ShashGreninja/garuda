@@ -5,11 +5,13 @@ import Layout from '../layouts/Layout.astro';
 // The bundles are shared from Google Drive. Fill in each file's ID (from its share link,
 // drive.google.com/file/d/ID/view) and, for Linux, the hash (first field) in garuda-RELEASE.tar.sha256.
 const linux = { id: '', sha256: '' };
-const mac = { id: '' };
+const mac = { id: '1ArKmkABbPP3wD-742_EbVJsqel914ULL' }; // garuda-20261205-6890ee53-darwin-arm64-maximum.tar
 const drive = (id) => `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
 const installCommand =
   linux.id && linux.sha256 &&
   `curl -fL -o garuda.tar '${drive(linux.id)}' && echo '${linux.sha256}  garuda.tar' | sha256sum -c && tar xf garuda.tar && cd garuda-*/ && sudo ./garuda`;
+const macCommand =
+  mac.id && `curl -fL -o garuda-mac.tar '${drive(mac.id)}' && tar xf garuda-mac.tar && cd garuda-*/ && sudo ./garuda`;
 ---
 
 <Layout title="Get Garuda">
@@ -67,10 +69,23 @@ const installCommand =
 
     <h2>macOS</h2>
     {
-      mac.id ? (
-        <p>
-          <a href={`https://drive.google.com/file/d/${mac.id}/view`}>Download the macOS bundle</a>.
-        </p>
+      macCommand ? (
+        <>
+          <p>On an Apple silicon Mac, run this command in Terminal:</p>
+          <pre><code id="mac-install-command">{macCommand}</code></pre>
+          <div class="copy-action" data-copy-command="mac-install-command">
+            <button type="button" class="ticket copy-button" hidden>
+              Copy macOS install command
+            </button>
+            <span role="status" class="copy-status"></span>
+          </div>
+          <p>
+            It downloads the bundle, unpacks it and starts the installer. You
+            can also
+            <a href={`https://drive.google.com/file/d/${mac.id}/view`}>download the macOS bundle</a>,
+            unpack it and run <code>sudo ./garuda</code> in the unpacked folder.
+          </p>
+        </>
       ) : (
         <p>The macOS installer is coming soon.</p>
       )
