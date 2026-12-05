@@ -340,6 +340,10 @@ The packaged Ubuntu companion installs `ef-wallet-anvil.service` on Linux and WS
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
 
+## Payment simulation (D223)
+
+The engine simulates one-off payments before approval and again before signing. It treats EIP-7708 system transfer logs and `eth_simulateV1` synthetic ETH traces as native ETH. When a call returns both, the transfer lists must agree and the engine counts them once. A disagreement stops the simulation. The engine still compares the simulated amounts, assets, recipients and approvals with the requested payment.
+
 ## Token payments (USDC and USDT, D187, D188)
 
 `types::TOKENS` lists the tokens (`USDC`, `USDT`: symbol and decimals) and `cast::token_address` pins their contract per network; a request names only the symbol. Parsing puts each payment's amount in its own asset's smallest unit (`input::units`), so one `pay` may mix assets. At run time `pay::resolve_all` finds the contract on the active network (`unsupported` if it has none), `resolve::build` fills the payee's caps for that asset (`Payee.caps`, from `token_caps`) and the week's total in it (`Data::week_total_of`, by `LedgerEntry.asset`), Cedar checks the asset's own branch (`context.asset`, `caps::cedar_amount`), `cast::preflight` checks the token balance, the token's `transfer` gas and ETH for gas, and each token payment is one `transfer` to the token (value 0, no batching). It is paid only when the token logged `Transfer(payer, payee, amount)` (`cast::transferred`). The card's payments carry their `asset`, and `tokens[]` gives each token's total and balance; gas stays ETH. History rows are `erc20` with the token's address, symbol and decimals. Payment requests can be in a token too (`payment_requests.asset`, an EIP-681 `transfer` link). Each cap kind is set in ETH, USDC and USDT together (`config::check_pairs`).

@@ -1732,3 +1732,8 @@ The Linux and macOS installers put a relative `garuda` symlink next to the insta
 - **The prompt box too:** when the cursor is at the end of a word that reads as a path (`~/`, `./`, `../`, an absolute path with a second `/` so `/balance` stays a command, or anything after `/attach` and `--private`), a list of at most 8 rows opens just above the box, scrolled to keep the highlighted row in view. ↑/↓, Tab and a click work as in the popup; Esc hides the list until the next keystroke, and Enter still sends. A path in a normal message is only completed, never attached.
 - **Cards:** every popup leaves a blank row above its buttons, so Preferences no longer adds its own (D217). The F7 zkAPI panel drops its doubled indent, gives Status, Network, Mode, Planner and Extractor rows of their own, sizes its rules to the card, spaces its sections, and splits its buttons into money moves and client upkeep rows ("Network" and "Advanced" are the shorter labels). The recurring method card puts "Your default" beside the option and the one-time BatchPayer setup gas on its own line under the batch estimate.
 - **Limit:** a folder read stops after 2000 entries.
+
+### D251. Recognize EIP-7708 transfer logs in payment simulation (`MVP_simulation_native_eth`) (2026-12-05)
+
+- **Why:** a node that returns the ETH transfer log from `0xfffffffffffffffffffffffffffffffffffffffe` can make a correct payment look like an unexpected token transfer.
+- **Choice:** accept both the protocol log and the synthetic ETH trace from `eth_simulateV1`. When a simulated call returns both, count the transfers once if the two lists match, including repeats. Conflicting lists fail simulation. The engine still checks the resulting movements and approvals under D223.
