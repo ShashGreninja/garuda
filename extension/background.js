@@ -9,6 +9,25 @@
  */
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type !== "open_wallet_panel" || Object.keys(message).length !== 1) return;
+    const windowId = sender.tab?.windowId;
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0
+        || sender.origin !== "http://localhost:4321" || !Number.isInteger(windowId)) return;
+    if (sender.url?.split(/[?#]/, 1)[0] !== "http://localhost:4321/demo/") return;
+
+    // Open before any await to preserve Chrome's user gesture.
+    if (!chrome.sidePanel.open) {
+        reply({ ok: false });
+        return;
+    }
+    chrome.sidePanel.open({ windowId }).then(
+        () => reply({ ok: true }),
+        () => reply({ ok: false }),
+    );
+    return true;
+});
+
 const HOST = "com.ef.wallet";
 const EVENTS_MAX = 300;
 const HISTORY_TURNS = 10;

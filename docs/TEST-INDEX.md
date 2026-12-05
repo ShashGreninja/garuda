@@ -16,7 +16,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 ## Blocks × tiers
 
-An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the website) is out of scope: not runtime, not tested.
+An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is out of scope: not runtime, not tested.
 
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|
@@ -1377,23 +1377,26 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | an unknown prompt kind can only be declined | `extension/tests/approve.test.js:102` | unit |  | node |  |
 | a new policy password needs 4 characters and a matching repeat | `extension/tests/approve.test.js:108` | unit |  | node |  |
 | a prompt an external agent asked for says so above the card | `extension/tests/approve.test.js:125` | unit | D201 | node |  |
-| hideUrls keeps only scheme and host of a URL (D125) | `extension/tests/background.test.js:33` | unit |  | node |  |
-| cleanTitle collapses whitespace and caps the length | `extension/tests/background.test.js:40` | unit |  | node |  |
-| trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:47` | unit |  | node |  |
-| only the approval window answers, and only the open prompt | `extension/tests/background.test.js:61` | unit |  | node |  |
-| no answer is sent when no prompt is open | `extension/tests/background.test.js:74` | unit |  | node |  |
-| approval popup stays beside the side panel and fits small displays | `extension/tests/background.test.js:80` | unit |  | node |  |
-| repeated Review clicks share a pending approval popup | `extension/tests/background.test.js:95` | unit |  | node |  |
-| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:111` | unit |  | node |  |
-| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:118` | unit |  | node |  |
-| a connected engine without Chain Tor support gets no privacy writes | `extension/tests/background.test.js:129` | unit |  | node |  |
-| privacy changes preserve routing when Chain Tor approval is declined | `extension/tests/background.test.js:138` | unit |  | node |  |
-| an interrupted privacy change resumes with the engine's Tor preference | `extension/tests/background.test.js:159` | unit | policy-engine D231 | node |  |
-| applied Enhanced and Regular use the configured models even with a legacy zkAPI choice | `extension/tests/background.test.js:177` | unit |  | node |  |
-| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:191` | unit |  | node |  |
-| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:201` | unit |  | node |  |
-| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:209` | unit |  | node |  |
-| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:220` | unit |  | node |  |
+| the local demo opens the existing side panel without sending a native message | `extension/tests/background.test.js:42` | unit |  | node |  |
+| the launch handler ignores other senders, pages and payloads | `extension/tests/background.test.js:54` | unit |  | node |  |
+| a Chrome launch failure returns a fallback response | `extension/tests/background.test.js:72` | unit |  | node |  |
+| hideUrls keeps only scheme and host of a URL (D125) | `extension/tests/background.test.js:78` | unit |  | node |  |
+| cleanTitle collapses whitespace and caps the length | `extension/tests/background.test.js:85` | unit |  | node |  |
+| trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:92` | unit |  | node |  |
+| only the approval window answers, and only the open prompt | `extension/tests/background.test.js:106` | unit |  | node |  |
+| no answer is sent when no prompt is open | `extension/tests/background.test.js:119` | unit |  | node |  |
+| approval popup stays beside the side panel and fits small displays | `extension/tests/background.test.js:125` | unit |  | node |  |
+| repeated Review clicks share a pending approval popup | `extension/tests/background.test.js:140` | unit |  | node |  |
+| a zkAPI chat uses a dedicated native message for fail-closed routing | `extension/tests/background.test.js:156` | unit |  | node |  |
+| a zkAPI startup error reaches the panel transcript | `extension/tests/background.test.js:163` | unit |  | node |  |
+| a connected engine without Chain Tor support gets no privacy writes | `extension/tests/background.test.js:174` | unit |  | node |  |
+| privacy changes preserve routing when Chain Tor approval is declined | `extension/tests/background.test.js:183` | unit |  | node |  |
+| an interrupted privacy change resumes with the engine's Tor preference | `extension/tests/background.test.js:204` | unit | policy-engine D231 | node |  |
+| applied Enhanced and Regular use the configured models even with a legacy zkAPI choice | `extension/tests/background.test.js:222` | unit |  | node |  |
+| user text is trimmed, capped, and saved without URL secrets | `extension/tests/background.test.js:236` | unit |  | node |  |
+| attachments are capped at 8 and must be strings | `extension/tests/background.test.js:246` | unit |  | node |  |
+| mixed input carries clipboard boundaries and safety settings to the host | `extension/tests/background.test.js:254` | unit |  | node |  |
+| history sends user and assistant turns only, without errors | `extension/tests/background.test.js:265` | unit |  | node |  |
 | no script writes HTML: every value is drawn as text | `extension/tests/cards.test.js:13` | unit |  | node |  |
 | markup in a value stays literal text | `extension/tests/cards.test.js:24` | unit |  | node |  |
 | orDash and short | `extension/tests/cards.test.js:31` | unit |  | node |  |
@@ -1778,7 +1781,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1305`) |
 | policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
 | policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
-| policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:159`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1125`) |
+| policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:204`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1125`) |
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |

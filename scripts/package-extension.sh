@@ -48,7 +48,7 @@ done
 version=$(sed -n 's/^  "version": "\([0-9.]*\)",$/\1/p' "$src/extension/manifest.json")
 [[ -n $version ]] || { echo "Can't read the extension manifest version." >&2; exit 1; }
 name=ai-wallet-$version-${commit:0:12}
-for asset in manifest.json approve.html panel.html approve.js background.js cards.js common.js icons.js menu.js panel.js sessions.js setup.js theme.js ui.css fonts icons; do
+for asset in manifest.json approve.html panel.html approve.js background.js cards.js common.js icons.js menu.js panel.js sessions.js setup.js site-launch.js theme.js ui.css fonts icons; do
   cp -a "$src/extension/$asset" "$store/"
 done
 zip_suffix=store

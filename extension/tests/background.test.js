@@ -8,11 +8,12 @@ const ID = "extid";
 const url = (p) => `chrome-extension://${ID}/${p}`;
 
 /** The service worker with a fake `chrome`; `sent` collects every message to the native host. */
-function worker(saved = {}) {
+function worker(saved = {}, open = async () => {}) {
     const sent = [];
+    let onMessage;
     const ev = () => ({ addListener() { } });
     const chrome = {
-        sidePanel: { setPanelBehavior: async () => { } },
+        sidePanel: { setPanelBehavior: async () => { }, open },
         storage: {
             local: { get: async () => ({ ...saved }), set: async data => Object.assign(saved, data), remove: async () => { } },
             session: { get: async () => ({}), set: async () => { } },
@@ -21,14 +22,58 @@ function worker(saved = {}) {
             id: ID,
             getURL: url,
             onConnect: ev(),
+            onMessage: { addListener: (listener) => { onMessage = listener; } },
             connectNative: () => ({ postMessage: (m) => sent.push(m), onMessage: ev(), onDisconnect: ev() }),
         },
         windows: { create: async () => ({ id: 1 }), update: async () => { }, remove: async () => { }, onRemoved: ev() },
     };
     const c = load(["background.js"], { chrome, crypto: { randomUUID: () => "s1" } });
     c.sent = sent;
+    c.onMessage = onMessage;
     return c;
 }
+
+const launch = { type: "open_wallet_panel" };
+const demoSender = {
+    id: ID, frameId: 0, origin: "http://localhost:4321",
+    url: "http://localhost:4321/demo/", tab: { windowId: 7 },
+};
+
+test("the local demo opens the existing side panel without sending a native message", async () => {
+    const opened = [];
+    const c = worker({}, async (options) => { opened.push(options.windowId); });
+    const startup = c.sent.slice();
+    const result = await new Promise((resolve) => {
+        assert.equal(c.onMessage(launch, demoSender, resolve), true);
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(opened, [7]);
+    assert.deepEqual(c.sent, startup);
+});
+
+test("the launch handler ignores other senders, pages and payloads", () => {
+    const c = worker({}, () => assert.fail("unexpected panel open"));
+    const startup = c.sent.slice();
+    const reply = () => assert.fail("unexpected reply");
+    for (const sender of [
+        { ...demoSender, id: "other" },
+        { ...demoSender, frameId: 1 },
+        { ...demoSender, origin: "http://localhost:4322", url: "http://localhost:4322/demo/" },
+        { ...demoSender, origin: "https://garuda.example", url: "https://garuda.example/demo/" },
+        { ...demoSender, url: "http://localhost:4321/about/" },
+        { ...demoSender, tab: undefined },
+    ]) {
+        assert.equal(c.onMessage(launch, sender, reply), undefined);
+    }
+    assert.equal(c.onMessage({ ...launch, text: "pay" }, demoSender, reply), undefined);
+    assert.deepEqual(c.sent, startup);
+});
+
+test("a Chrome launch failure returns a fallback response", async () => {
+    const c = worker({}, async () => { throw new Error("side panel unavailable"); });
+    const result = await new Promise((resolve) => c.onMessage(launch, demoSender, resolve));
+    assert.equal(result.ok, false);
+});
 
 test("hideUrls keeps only scheme and host of a URL (D125)", () => {
     const c = worker();
