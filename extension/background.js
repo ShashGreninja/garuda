@@ -25,6 +25,7 @@ let events = []; // the open conversation's display records
 let sessions = { active: null, items: {} };
 let state = { conn: "connecting", why: "", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let thinkTimer = null;
+let activeTurn = null;
 let approveWin = null;
 let approveOpening = null;
 const panelBounds = new Map();
@@ -212,7 +213,10 @@ function thinking(on) {
     clearTimeout(thinkTimer);
     // A safety net only: the host's `idle` ends a turn. It restarts at every step, so a plan waiting
     // on approvals, or a local model still thinking, keeps the composer closed.
-    if (on) thinkTimer = setTimeout(() => setState({ thinking: false, steps: [] }), 300000);
+    if (on) thinkTimer = setTimeout(() => {
+        activeTurn = null;
+        setState({ thinking: false, steps: [], cancellable: false, cancelling: false });
+    }, 300000);
     setState({ thinking: on });
 }
 
@@ -315,6 +319,8 @@ function connect() {
     p.onDisconnect.addListener(() => {
         const why = chrome.runtime.lastError?.message || "closed";
         port = null;
+        activeTurn = null;
+        clearTimeout(thinkTimer);
         const hadPrompt = !!state.prompt;
         reads.clear();
         for (const target of modelReads.values()) {
@@ -330,7 +336,7 @@ function connect() {
             request.reject(Error("The wallet disconnected. Reconnect and retry the privacy change."));
         }
         privacyRequests.clear();
-        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
+        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [], cancellable: false, cancelling: false });
         publishPrivacy();
         closeApprove();
         if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
@@ -401,16 +407,28 @@ function onHost(m) {
         setState({ prompt: closing || state.prompt ? null : state.prompt, open: false, steps: [] });
         pushEvent({ t: "host", m });
         closeApprove();
+    } else if (m.type === "turn_state") {
+        if (activeTurn === m.re) setState({ cancellable: m.cancellable === true });
+    } else if (m.type === "turn_cancel_rejected") {
+        if (activeTurn === m.re && state.cancelling) setState({ cancelling: false });
     } else if (m.type === "idle") {
+        if (m.re !== activeTurn) return;
+        activeTurn = null;
+        setState({ cancellable: false, cancelling: false });
         thinking(false);
         if (!state.open) setState({ steps: [] });
+        if (m.cancelled === true) pushEvent({ t: "host", m: { type: "notice", text: "Request cancelled." } });
     } else if (m.type === "assistant" || m.type === "notice" || m.type === "submitted" || m.type === "networks") {
         if (m.type === "submitted") {
             if (state.thinking) thinking(true);
             setState({ open: true });
             addStep("sub:" + (m.intent || "request"));
         }
-        if (m.type === "notice") thinking(false);
+        if (m.type === "notice" && (!activeTurn || m.re === activeTurn)) {
+            activeTurn = null;
+            setState({ cancellable: false, cancelling: false });
+            thinking(false);
+        }
         pushEvent({ t: "host", m });
     }
 }
@@ -578,7 +596,11 @@ function onView(role, m, source) {
                 modelReads.delete(id);
                 source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Not connected to the wallet." });
             }
+        } else if (m.t === "cancel_turn") {
+            if (activeTurn && state.cancellable && !state.cancelling && !state.open && !state.prompt &&
+                toHost({ type: "cancel_turn", id: nid("u"), re: activeTurn })) setState({ cancelling: true });
         } else if ((m.t === "user_text" || m.t === "zk_turn") && typeof m.text === "string" && m.text.trim()) {
+            if (busy()) return toast("Finish the open request first.");
             if (state.privacy?.blocked || privacyRecord.pending) return toast("Finish applying a privacy mode before sending a message.");
             const text = m.text.trim().slice(0, 4000);
             const files = Array.isArray(m.files)
@@ -599,7 +621,8 @@ function onView(role, m, source) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;
             }
-            setState({ steps: [] });
+            activeTurn = msg.id;
+            setState({ steps: [], cancellable: false, cancelling: false });
             thinking(true);
             pushEvent({ t: "user", text: hideUrls(text), files: files.map((f) => f.filename), n: typeof m.n === "number" ? m.n : undefined });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {

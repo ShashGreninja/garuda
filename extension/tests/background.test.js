@@ -58,6 +58,36 @@ const PROMPT = { type: "prompt", id: "p1", re: "u1", prompt: { kind: "approve", 
 const ANSWER = { t: "answer", re: "p1", answer: { kind: "secret", secret: "pw" } };
 const answers = (c) => c.sent.filter((m) => m.type === "answer");
 
+// regression: D251
+test("cancel targets only the current cancellable chat turn", () => {
+    const c = worker();
+    const cancel = { t: "cancel_turn" };
+    const requests = () => c.sent.filter((m) => m.type === "cancel_turn");
+    c.onView("panel", { t: "user_text", text: "show my balance" });
+    const first = c.sent.at(-1).id;
+    c.onView("panel", cancel);
+    assert.equal(requests().length, 0, "an older host has no cancel capability");
+    c.onHost({ type: "turn_state", re: first, cancellable: true });
+    c.onView("approve", cancel);
+    assert.equal(requests().length, 0);
+    c.onView("panel", { ...cancel, re: "wrong" });
+    c.onView("panel", cancel);
+    assert.deepEqual(requests().map((m) => m.re), [first]);
+    c.onHost({ type: "idle", re: "stale", cancelled: true });
+    assert.equal(c.get("state.thinking"), true);
+    c.onHost({ type: "idle", re: first, cancelled: true });
+    assert.equal(c.get("state.thinking"), false);
+    assert.equal(c.get("events.at(-1).m.text"), "Request cancelled.");
+    c.onView("panel", { t: "zk_turn", text: "try again" });
+    const second = c.sent.at(-1).id;
+    c.onHost({ type: "turn_state", re: second, cancellable: true });
+    c.onHost({ ...PROMPT, re: second });
+    c.onView("panel", cancel);
+    assert.equal(requests().length, 1, "the open approval takes precedence");
+    c.onHost({ type: "turn_state", re: second, cancellable: false });
+    c.onHost({ type: "idle", re: second });
+});
+
 test("only the approval window answers, and only the open prompt", () => {
     const c = worker();
     c.onHost(PROMPT);

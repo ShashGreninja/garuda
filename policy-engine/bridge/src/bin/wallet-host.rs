@@ -884,6 +884,9 @@ fn handle_engine_line(line: &str, sh: &Sh) {
     let re = m["re"].as_str().unwrap_or("");
     let mut s = sh.lock().unwrap();
     if ty == "ready" {
+        if camel::stale_ready(&s, re) {
+            return;
+        }
         s.network = m["network"]
             .as_str()
             .filter(|n| NETWORKS.contains(n))
@@ -1232,6 +1235,15 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             let (_, request) = stamp(&req, "(menu)", now()).map_err(str::to_string)?;
             log(&format!("read {id} -> engine"));
             send_engine(&mut s, &json!({"type":"submit","id":id,"request":request}))?;
+        }
+        "cancel_turn" => {
+            let re = m["re"]
+                .as_str()
+                .filter(|re| browser_id_ok(re))
+                .unwrap_or("");
+            if !camel::cancel_turn(&mut s, re) {
+                to_chrome(&json!({"type":"turn_cancel_rejected","re":re}));
+            }
         }
         "user_text" | "zk_turn" => {
             let text = m["text"].as_str().unwrap_or("").trim().to_string();

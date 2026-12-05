@@ -19,6 +19,8 @@ const shows = new Map();
 const promptCards = new Map();
 
 const chatBusy = () => !!(state.thinking || state.open || state.prompt);
+const canCancelTurn = () => state.conn === "up" && state.thinking && state.cancellable &&
+    !state.cancelling && !state.open && !state.prompt;
 
 /* ---------- connection to the worker ---------- */
 
@@ -295,6 +297,8 @@ function renderWorking() {
         ul.append(li);
     });
     w.append(head, ul);
+    if (state.cancelling) w.append(el("div", "muted", "Cancelling request…"));
+    else if (canCancelTurn()) w.append(el("div", "muted", "Press Esc to cancel this request"));
     thread.append(w);
     if (nearBottom()) scrollToBottom(true);
 }
@@ -843,7 +847,13 @@ $("menuClose").onclick = closeOverlay;
 $("themeBtn").onclick = cycleTheme;
 $("review").onclick = () => link && link.postMessage({ t: "review" });
 document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && overlayOpen() && !$("dialog").childElementCount && appEl.dataset.sidebar !== "open") closeOverlay();
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || $("dialog").childElementCount ||
+        appEl.dataset.sidebar === "open") return;
+    if (overlayOpen()) closeOverlay();
+    else if (!e.repeat && link && canCancelTurn()) {
+        e.preventDefault();
+        link.postMessage({ t: "cancel_turn" });
+    }
 });
 themeMedia.addEventListener("change", renderTheme);
 

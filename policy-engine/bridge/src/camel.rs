@@ -52,6 +52,7 @@ pub(super) struct State {
     ollama: camel_helper::Ollama,
     pub(super) reset: bool,
     uid: String,
+    cancellable: bool,
     turn_id: String,
     query: Option<(String, String)>,
     confirm: Option<(String, String)>,
@@ -120,6 +121,7 @@ impl State {
             ),
             reset: false,
             uid: String::new(),
+            cancellable: false,
             turn_id: String::new(),
             query: None,
             confirm: None,
@@ -157,7 +159,14 @@ fn assistant(s: &Shared, text: &str, error: bool) {
 }
 
 fn finish(s: &mut Shared) {
+    finish_turn(s, false);
+}
+
+fn finish_turn(s: &mut Shared, cancelled: bool) {
     s.turn = false;
+    s.camel.cancellable = false;
+    s.camel.pending_turn = None;
+    s.camel.turn_id.clear();
     s.camel.plan.clear();
     s.camel.condition = None;
     s.camel.intents.clear();
@@ -174,7 +183,26 @@ fn finish(s: &mut Shared) {
         log(&format!("CaMeL result feedback: {e:#}"));
         s.camel.peer = None;
     }
-    to_chrome(&json!({"type":"idle","re":s.camel.uid}));
+    let mut idle = json!({"type":"idle","re":s.camel.uid});
+    if cancelled {
+        idle["cancelled"] = json!(true);
+    }
+    to_chrome(&idle);
+}
+
+pub(super) fn cancel_turn(s: &mut Shared, re: &str) -> bool {
+    if !s.turn
+        || !s.camel.cancellable
+        || s.camel.uid != re
+        || s.busy.is_some()
+        || s.camel.confirm.is_some()
+    {
+        return false;
+    }
+    s.camel.peer = None;
+    s.camel.otel_code("E_CANCELLED");
+    finish_turn(s, true);
+    true
 }
 
 fn fail(s: &mut Shared, message: &str) {
@@ -294,16 +322,19 @@ fn configure_fallback(config: &mut Value, model: &str) {
 
 // A managed Ollama used only as fallback can warm up without holding the remote primary.
 // The pipeline reports an unavailable local backend if it actually tries the fallback.
-fn prepare_ollama(
-    config: &Value,
-    wait: bool,
-    start: impl FnOnce(bool) -> Result<()>,
-) -> Result<()> {
-    let primary_is_local = ["pllm", "qllm"]
+fn primary_is_local(config: &Value) -> bool {
+    ["pllm", "qllm"]
         .iter()
-        .any(|role| config[role]["primary"]["backend"] == "local");
-    let result = start(wait && primary_is_local);
-    if primary_is_local { result } else { Ok(()) }
+        .any(|role| config[role]["primary"]["backend"] == "local")
+}
+
+fn prepare_ollama(config: &Value, start: impl FnOnce() -> Result<()>) -> Result<()> {
+    let result = start();
+    if primary_is_local(config) {
+        result
+    } else {
+        Ok(())
+    }
 }
 
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
@@ -333,7 +364,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         None
     };
     // Starting now, without waiting: it is usually up by the first turn.
-    prepare_ollama(&config, false, |wait| s.camel.ollama.ensure(&config, wait))?;
+    prepare_ollama(&config, || s.camel.ollama.ensure(&config, false))?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -387,6 +418,8 @@ pub(super) fn start_turn(
 ) {
     s.camel.uid = uid.to_owned();
     s.turn = true;
+    s.camel.cancellable = true;
+    to_chrome(&json!({"type":"turn_state","re":uid,"cancellable":true}));
     let (safety, fallback, zk) = settings;
     if std::mem::take(&mut s.camel.reset)
         || s.camel.safety != safety
@@ -502,14 +535,39 @@ fn queue_turn(
             .send(json!({"type":"attach","id":id,"path":path,"name":name,"private":private}))?;
         peer.attaching.insert(id, attachment);
     }
-    // Only a local primary waits for a cold start before the turn.
-    let config = &s
+    let peer = s.camel.peer.as_ref().context("missing pipeline peer")?;
+    let config = &peer.config;
+    prepare_ollama(config, || s.camel.ollama.ensure(config, false))?;
+    if let Some(host) = s
         .camel
-        .peer
-        .as_ref()
-        .context("missing pipeline peer")?
-        .config;
-    prepare_ollama(config, true, |wait| s.camel.ollama.ensure(config, wait))?;
+        .ollama
+        .wait_host(config)
+        .filter(|_| primary_is_local(config))
+    {
+        let generation = peer.helper.epoch;
+        let sh = sh.clone();
+        std::thread::spawn(move || {
+            let ready = camel_helper::Ollama::wait_until_ready(&host);
+            let mut s = sh.lock().unwrap();
+            if !s.camel.cancellable
+                || s.camel.peer.as_ref().map(|peer| peer.helper.epoch) != Some(generation)
+            {
+                return;
+            }
+            if let Err(e) = ready.and_then(|()| send_turn(&mut s, segments)) {
+                log(&format!("starting CaMeL turn: {e:#}"));
+                fail(
+                    &mut s,
+                    "Could not start the CaMeL turn. Check the local model settings.",
+                );
+            }
+        });
+        return Ok(());
+    }
+    send_turn(s, segments)
+}
+
+fn send_turn(s: &mut Shared, segments: Value) -> Result<()> {
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -527,6 +585,15 @@ fn queue_turn(
         });
     }
     send(s, turn)
+}
+
+pub(super) fn stale_ready(s: &Shared, re: &str) -> bool {
+    re.starts_with("ct:")
+        && !s
+            .camel
+            .pending_turn
+            .as_ref()
+            .is_some_and(|turn| turn.hello_id == re)
 }
 
 pub(super) fn ready(sh: &Sh, s: &mut Shared, ready: Value) -> bool {
@@ -658,6 +725,8 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
         FromPipe::Reply { re, reply, attach } => {
             ensure!(s.turn && re == s.camel.turn_id, "unexpected turn reply");
             answered(s, &re)?;
+            s.camel.cancellable = false;
+            to_chrome(&json!({"type":"turn_state","re":s.camel.uid,"cancellable":false}));
             if let Err(e) = released(s, reply, attach) {
                 assistant(
                     s,
@@ -1059,19 +1128,9 @@ mod model_settings_tests {
             "pllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
             "qllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
         });
-        for wait in [false, true] {
-            prepare_ollama(&config, wait, |wait| {
-                assert!(!wait);
-                bail!("Ollama is unavailable");
-            })
-            .unwrap();
-        }
+        prepare_ollama(&config, || bail!("Ollama is unavailable")).unwrap();
         config["qllm"]["primary"]["backend"] = json!("local");
-        let err = prepare_ollama(&config, true, |wait| {
-            assert!(wait);
-            bail!("Ollama is unavailable");
-        })
-        .unwrap_err();
+        let err = prepare_ollama(&config, || bail!("Ollama is unavailable")).unwrap_err();
         assert_eq!(err.to_string(), "Ollama is unavailable");
     }
 
