@@ -9,6 +9,17 @@ import Layout from '../layouts/Layout.astro';
     lead="Run the wallet on a fresh Anvil chain with test ETH."
   />
   <article class="reading paper">
+    <h2>Open the Chrome wallet.</h2>
+    <p>
+      Install AI Wallet and its local companion using the
+      <a href="https://github.com/ShashGreninja/EthereumFoundation/blob/MVP/docs/policy-engine/EXTENSION-RELEASE.md">Chrome setup guide</a>.
+      You can open AI Wallet from Chrome’s Extensions menu.
+    </p>
+    <button type="button" class="ticket" id="open-chrome-wallet" hidden>
+      Open Chrome wallet ↗
+    </button>
+    <p id="open-chrome-wallet-status" role="status"></p>
+
     <h2>Start locally.</h2>
     <p>
       Open the wallet repository in a Bash shell with Rust, Foundry and Python 3

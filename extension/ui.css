@@ -385,7 +385,7 @@ select:focus, input[type=password]:focus, .field-input:focus { border-color: var
 .net-row svg { transform: rotate(-90deg); }
 
 
-/* Ownrail visual theme for the panel and approval window. */
+/* Garuda visual theme for the panel and approval window. */
 @font-face { font-family: Bricolage; src: url("fonts/BricolageGrotesque-Regular.ttf"); font-display: swap; }
 @font-face { font-family: Bricolage; src: url("fonts/BricolageGrotesque-Bold.ttf"); font-weight: 700; font-display: swap; }
 @font-face { font-family: Shoulders; src: url("fonts/BigShoulders-Bold.ttf"); font-weight: 700; font-display: swap; }

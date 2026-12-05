@@ -23,7 +23,7 @@ to bypass** for them (section 7 holds the full hunt cards).
   (`policy-engine/bridge/src/bin/wallet-host.rs`, `camel.rs`), the WebSocket dev bridge
   (`policy-engine/bridge/src/main.rs`), the Chrome extension (`extension/`), the contracts in
   `policy-engine/contracts/`, the indexer and `rate` code, install scripts and the systemd unit
-  (review only), `frontend/ownrail/` (supply-chain and secrets check only).
+  (review only), `frontend/garuda/` (supply-chain and secrets check only).
 - **Out of scope:** sepolia, hoodi and ephemery (never sent to), the real default indexer and
   real `CF_ID`/`CF_SECRET`, any cloud model (Groq, OpenAI, OpenRouter), the user's real
   keystores, `~/.config/wallet*`, `~/.local/state/ef-wallet`, `~/wallet-exports`, real Chrome

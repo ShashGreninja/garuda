@@ -263,7 +263,7 @@ def render(tests: list[dict]) -> str:
         for b in t["blocks"]:
             by_block[b].append(t)
     rows = ALL_BLOCKS + sorted(set(by_block) - set(ALL_BLOCKS))
-    o += ["", "## Blocks × tiers", "", "An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the website) "
+    o += ["", "## Blocks × tiers", "", "An empty cell (—) is a gap to fill or to justify. `frontend/garuda/` (the website) "
           "is out of scope: not runtime, not tested.", "",
           "| Block | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
     for b in rows:
