@@ -1718,3 +1718,10 @@ The rate read uses Kraken bid–ask midpoints in USD to convert ETH, USDC and US
 ### D248. Install the Garuda wallet launcher (`fixes`) (2026-12-05)
 
 The Linux and macOS installers put a relative `garuda` symlink next to the installed `wallet`. The wallet keeps its existing setgid permissions and owner ACL. The unpacked bundle still uses `./garuda` to install.
+
+### D249. Detach one file, and Esc cancels a request in the wallet TUI (`fixes`) (2026-12-05)
+
+- **One file at a time:** the Ctrl+O popup lists each attached file as a row, `✕ $docN name (size)`. A click on a row, or ↑/↓ then Delete, detaches that file only; `/detach <$docN or file name>` does the same from the prompt. Ctrl+D and a bare `/detach` still drop every file. The wallet sends `detach` with `handle` (pipeline D142).
+- **Esc cancels:** while the pipeline works on a request (`thinking`), Esc cancels it, and a dim line under the activity strip says "Press Esc to cancel this request". The child reads stdin only between messages and blocks on the model call, so a cancel message could not be read mid-request: the wallet stops the child (dropping `Helper` kills it, and the epoch check ignores its late lines) and starts it again. The attached files are sent again from memory and checked again, with their `--private` choice kept, under fresh handles. The pipeline's conversation memory is lost, as after `/clear`.
+- **Payments are not cancelled:** Esc cancels only before the pipeline replies. A payment starts after the reply, on the approval card, where Esc already means Decline. An agent job is told `cancelled` only if its script had not replied yet.
+- **Alternative not taken:** a `cancel` message the pipeline checks between steps would keep the conversation, but a long model call would still run to its end, and `serve.py` would need a second reader thread.

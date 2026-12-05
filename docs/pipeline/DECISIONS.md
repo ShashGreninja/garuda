@@ -856,3 +856,7 @@ The terminal wallet sends the `clear` and `detach` messages defined in [PIPELINE
 ### D141. Describe rate requests as market reference conversions (`fixes`) (2026-12-05)
 
 The catalog and planner prompt describe the existing `rate` intent as a market reference conversion. The base, quote and optional amount fields stay the same. See policy engine D247.
+
+### D142. Detach one attached file by handle (`fixes`) (2026-12-05)
+
+`detach` takes an optional `handle` (`$docN`). With it, the pipeline removes that one document and keeps the others; without it, every attached file goes, as in D134. Handles are still never reused, so `$doc3` keeps its handle after `$doc2` is removed. Any other handle form is `bad_message`. The wallet's per-file removal uses it (policy engine D249).

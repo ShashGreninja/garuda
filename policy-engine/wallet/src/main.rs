@@ -438,12 +438,14 @@ struct Modal {
     speed_focus: bool,
 }
 
-/// Ctrl+O: the attach popup's typed path, the names Tab found, and a problem to show.
+/// Ctrl+O: the attach popup's typed path, the names Tab found, a problem to show, and the
+/// attached file ↑/↓ picked for Delete.
 #[derive(Default)]
 struct AttachBox {
     path: String,
     found: Vec<String>,
     note: Option<String>,
+    sel: Option<usize>,
 }
 
 /// What a mouse click on a spot does.
@@ -456,6 +458,8 @@ enum Click {
     Attach,
     Detach,
     AttachChoice(usize),
+    /// An attached file's row in the attach popup: detach that one file.
+    AttachRemove(usize),
     Back,
     Forward,
     View(panel::View),
@@ -737,6 +741,8 @@ struct App {
     attaching: HashMap<String, Attachment>,
     /// The `attach` ids of those sent with `--private` (pipeline D132).
     private_ids: HashSet<String>,
+    /// The handles in `docs` that were attached with `--private`, so a cancel re-attaches them so.
+    private_docs: HashSet<String>,
     /// Plan requests (as stamped) and the files the pipeline's `attach` map gave them.
     files: Vec<(Value, Docs)>,
     /// The handles riding on the request in flight; dropped from `docs` once it succeeds.
@@ -873,6 +879,7 @@ impl App {
             docs: Vec::new(),
             attaching: HashMap::new(),
             private_ids: HashSet::new(),
+            private_docs: HashSet::new(),
             files: Vec::new(),
             carried: Vec::new(),
             intents: HashMap::new(),
@@ -1332,6 +1339,8 @@ impl App {
                 e.insert(c);
                 edited = true;
             }
+            // Only before the pipeline answers: a payment starts after, on its approval card.
+            KeyCode::Esc if self.thinking => self.cancel_request(),
             KeyCode::Esc if !e.is_empty() => {
                 e.clear();
                 self.pastes.clear();
@@ -1354,6 +1363,7 @@ impl App {
     /// A key in the attach popup: a path is typed, pasted or dragged in; Tab completes it.
     fn attach_key(&mut self, k: KeyEvent) {
         self.popup_scroll.set(None);
+        let last = self.docs.len().saturating_sub(1);
         let Some(b) = self.attach.as_mut() else {
             return;
         };
@@ -1374,6 +1384,13 @@ impl App {
                 (b.path, b.found) = complete_path(&b.path);
                 b.note = b.found.is_empty().then(|| "nothing matches".into());
             }
+            KeyCode::Up => b.sel = Some(b.sel.map_or(last, |i| i.saturating_sub(1))),
+            KeyCode::Down => b.sel = b.sel.map(|i| (i + 1).min(last)),
+            KeyCode::Delete => {
+                if let Some(i) = b.sel.filter(|&i| i < self.docs.len()) {
+                    self.detach_one(i);
+                }
+            }
             KeyCode::Backspace => {
                 b.path.pop();
                 b.found.clear();
@@ -1383,6 +1400,11 @@ impl App {
                 b.found.clear();
             }
             _ => {}
+        }
+        // Keep the pick on a file that is still attached.
+        let n = self.docs.len();
+        if let Some(b) = self.attach.as_mut() {
+            b.sel = b.sel.filter(|_| n > 0).map(|i| i.min(n - 1));
         }
     }
 
@@ -1409,6 +1431,14 @@ impl App {
                 helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
                 helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
             });
+        }
+        self.send_attach(a, private)
+    }
+
+    /// Copies a read file into the session dir and names it to the pipeline (`attach`).
+    fn send_attach(&mut self, a: Attachment, private: bool) -> std::result::Result<(), String> {
+        if self.pipe.is_none() {
+            return Err("the pipeline isn't running".into());
         }
         let id = self.id();
         let Some(dir) = self.session.as_ref().map(|s| s.0.clone()) else {
@@ -1451,7 +1481,59 @@ impl App {
             return self.flash("No files are attached.");
         }
         self.docs.clear();
+        self.private_docs.clear();
         self.say(Who::Note, "no files attached");
+    }
+
+    /// `docs[i]` only: the pipeline drops that handle, the other files keep theirs.
+    fn detach_one(&mut self, i: usize) {
+        if self.thinking {
+            return self.flash("Wait for the current request to finish before detaching.");
+        }
+        if i >= self.docs.len() {
+            return;
+        }
+        let (handle, a) = self.docs.remove(i);
+        self.private_docs.remove(&handle);
+        if self.pipe.is_some() {
+            let id = self.id();
+            self.pipe_send(json!({"type": "detach", "id": id, "handle": handle}));
+        }
+        self.say(Who::Note, format!("detached {handle} {}", file_label(&a)));
+    }
+
+    /// `/detach <$docN or file name>`: the index of that attached file.
+    fn find_doc(&self, what: &str) -> Option<usize> {
+        let what = what.trim().trim_matches(['"', '\'']);
+        (self.docs.iter()).position(|(h, a)| h == what || a.filename.eq_ignore_ascii_case(what))
+    }
+
+    /// Esc while the pipeline works on a request: it can't read a cancel mid-call, so the
+    /// child is stopped and started again. Its chat memory goes; the attached files are sent
+    /// again and checked again under fresh handles. Nothing has reached the engine yet.
+    fn cancel_request(&mut self) {
+        if self.agent.as_ref().is_some_and(|j| !j.replied) {
+            self.agent_end(
+                "cancelled",
+                &[],
+                "E_CANCELLED: the user cancelled the request",
+            );
+        }
+        let docs = std::mem::take(&mut self.docs);
+        let private = std::mem::take(&mut self.private_docs);
+        self.drop_pipe();
+        self.say(Who::Note, "Request cancelled.");
+        if self.restart {
+            self.restart_pipe();
+        } else {
+            self.pipe_ready();
+        }
+        for (handle, a) in docs {
+            let name = file_label(&a);
+            if let Err(e) = self.send_attach(a, private.contains(&handle)) {
+                self.say(Who::Error, format!("{name} wasn't attached again: {e}"));
+            }
+        }
     }
 
     /// Bracketed paste: into an open engine prompt's field (a password or a path), the
@@ -1707,6 +1789,9 @@ impl App {
                 box_.found.clear();
                 box_.note = None;
                 self.popup_scroll.set(None);
+            } else if let Some(Click::AttachRemove(i)) = hit {
+                box_.sel = None;
+                self.detach_one(i);
             }
             return;
         }
@@ -1732,6 +1817,7 @@ impl App {
             Some(
                 Click::Key(_)
                 | Click::AttachChoice(_)
+                | Click::AttachRemove(_)
                 | Click::Speed(_)
                 | Click::ModeOption(_)
                 | Click::AskOption(_)
@@ -2132,8 +2218,17 @@ impl App {
             });
             return true;
         }
-        if command.eq_ignore_ascii_case("/detach") && args.is_empty() {
-            self.detach();
+        if command.eq_ignore_ascii_case("/detach") {
+            if args.is_empty() {
+                self.detach();
+            } else if let Some(i) = self.find_doc(args) {
+                self.detach_one(i);
+            } else {
+                self.say(
+                    Who::Error,
+                    format!("{args} isn't attached. Ctrl+O lists the attached files."),
+                );
+            }
             return true;
         }
         if command.eq_ignore_ascii_case("/safety")
@@ -2458,14 +2553,7 @@ impl App {
     /// The next message starts it again.
     fn pipe_lost(&mut self, why: String) {
         self.agent_end("error", &[], "the wallet's pipeline stopped");
-        self.pipe = None;
-        // The pipeline's question goes with it; a pairing question is the wallet's own.
-        self.ask = self
-            .ask
-            .take()
-            .filter(|a| matches!(a.kind, AskKind::Pair { .. }));
-        self.attaching.clear();
-        self.thinking = false;
+        self.drop_pipe();
         let log = self.session.as_ref().map_or(String::new(), |s| {
             format!(" Its log: {}.", s.0.join("pipeline.log").display())
         });
@@ -2475,6 +2563,19 @@ impl App {
                 "The pipeline stopped: {why}.{log} Your next message starts it again; /help lists the commands that work without it."
             ),
         );
+    }
+
+    /// Stops the child (dropping `Helper` kills it) and forgets what was waiting on it.
+    fn drop_pipe(&mut self) {
+        self.pipe = None;
+        // The pipeline's question goes with it; a pairing question is the wallet's own.
+        self.ask = self
+            .ask
+            .take()
+            .filter(|a| matches!(a.kind, AskKind::Pair { .. }));
+        self.attaching.clear();
+        self.private_ids.clear();
+        self.thinking = false;
         self.turn = None;
     }
 
@@ -2581,9 +2682,9 @@ impl App {
                 self.agent_replied(&re);
             }
             FromPipe::Attached { re, handle, band } => {
-                self.thinking = false;
                 if let Some(a) = self.attaching.remove(&re) {
                     let private = if self.private_ids.remove(&re) {
+                        self.private_docs.insert(handle.clone());
                         " · private: read only on this machine"
                     } else {
                         ""
@@ -2597,6 +2698,8 @@ impl App {
                     );
                     self.docs.push((handle, a));
                 }
+                // Several files sent at once (a cancel re-attaches them): busy until the last.
+                self.thinking = !self.attaching.is_empty() || self.turn.is_some();
                 self.pipe_answered(&re);
             }
             FromPipe::Pong {
@@ -2613,7 +2716,7 @@ impl App {
             FromPipe::Ok { re } => self.pipe_answered(&re),
             FromPipe::Error { re, code, message } => {
                 if self.attaching.remove(&re).is_some() || self.turn.take().is_some() {
-                    self.thinking = false;
+                    self.thinking = !self.attaching.is_empty();
                     self.otel_code(&code);
                 }
                 self.say(Who::Error, format!("{message} ({code})"));
@@ -4050,7 +4153,8 @@ impl App {
         let [head, mut body, strip, input, foot, hint_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
-            Constraint::Length(u16::from(activity.is_some())),
+            // A second, dim row under the pipeline's work: Esc cancels it.
+            Constraint::Length(u16::from(activity.is_some()) * (1 + u16::from(self.thinking))),
             Constraint::Length(shown as u16 + 2),
             Constraint::Length(1),
             Constraint::Length(u16::from(hint.is_some())),
@@ -4074,7 +4178,14 @@ impl App {
                     Style::new().fg(Color::DarkGray),
                 ));
             }
-            f.render_widget(Paragraph::new(Line::from(spans)), strip);
+            let mut lines = vec![Line::from(spans)];
+            if self.thinking {
+                lines.push(Line::styled(
+                    "   Press Esc to cancel this request",
+                    Style::new().fg(look::MUTED).add_modifier(Modifier::DIM),
+                ));
+            }
+            f.render_widget(Paragraph::new(lines), strip);
         }
         let (mut chat, side) = if self.panel {
             panel::columns(body)
@@ -4657,7 +4768,7 @@ impl App {
             self.draw_zk(f);
         } else if let Some(b) = &self.attach {
             let names: Vec<String> = (self.docs.iter())
-                .map(|(h, a)| format!("{h} {}", file_label(a)))
+                .map(|(h, a)| format!("✕ {h} {}", file_label(a)))
                 .collect();
             draw_attach(f, b, &names, self);
         } else if self.keys_help {
@@ -4672,7 +4783,7 @@ impl App {
         }
         if self.attach.is_some() {
             return Some(Line::styled(
-                " Type a path · Tab completes · Enter attach · Esc cancel",
+                " Type a path · Tab completes · Enter attach · ↑/↓ Delete remove a file · Esc close",
                 bold,
             ));
         }
@@ -6246,7 +6357,9 @@ const KEYS: &[(&str, &str)] = &[
     ("", "Files"),
     ("Ctrl+O", "attach one to the next payment"),
     ("--private", "before the path: only a local model reads it"),
+    ("Ctrl+O ✕ / Delete", "detach one"),
     ("Ctrl+D", "detach them all"),
+    ("Esc", "cancel a request the pipeline is working on"),
     ("", "Mouse"),
     ("Click", "buttons, tabs, a card's payment"),
     ("Click address", "copy it in full"),
@@ -6350,11 +6463,20 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::styled("Attached  ", bold),
-            Span::raw(attached.join(", ")),
+            Span::styled("click ✕ or ↑/↓ then Delete to remove one", dim),
         ]));
     }
     let mut lines = look::wrap_lines(&lines, inner);
     let mut choices = Vec::new();
+    for (i, name) in attached.iter().enumerate() {
+        for row in look::choice(name, b.sel == Some(i), inner) {
+            choices.push((
+                Rect::new(0, lines.len() as u16, row.width() as u16, 1),
+                Click::AttachRemove(i),
+            ));
+            lines.push(row);
+        }
+    }
     if !b.found.is_empty() {
         lines.push(Line::from("Matching paths"));
     }
@@ -8513,6 +8635,43 @@ code: rpc_failed",
         assert!(app.docs.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
 
+        // One file at a time, the others kept: its ✕ in the popup, ↑ then Delete, or /detach.
+        for (h, name) in [("$doc1", "a.csv"), ("$doc2", "b.csv"), ("$doc3", "c.csv")] {
+            let a = Attachment {
+                filename: name.into(),
+                content: b"x".to_vec(),
+            };
+            app.docs.push((h.into(), a));
+        }
+        let handles = |app: &App| app.docs.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>();
+        app.key(ctrl('o')).unwrap();
+        let (x, y) = find(&draw(&app), "✕ $doc2 b.csv");
+        app.click(x + 2, y);
+        assert_eq!(handles(&app), ["$doc1", "$doc3"]);
+        app.key(KeyEvent::from(KeyCode::Up)).unwrap();
+        app.key(KeyEvent::from(KeyCode::Delete)).unwrap();
+        assert_eq!(handles(&app), ["$doc1"]);
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        app.editor.set("/detach z.csv");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(handles(&app), ["$doc1"], "an unknown name detaches nothing");
+        app.editor.set("/detach A.CSV");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(app.docs.is_empty());
+
+        // While the pipeline works, a dim line says Esc cancels; Esc does, and it goes.
+        let on_screen = |b: &ratatui::buffer::Buffer, s: &str| {
+            (0..b.area.height).any(|y| {
+                let row: String = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+                row.contains(s)
+            })
+        };
+        app.thinking = true;
+        assert!(on_screen(&draw(&app), "Press Esc to cancel this request"));
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(!app.thinking);
+        assert!(!on_screen(&draw(&app), "Press Esc to cancel this request"));
+
         // A popup's buttons answer for their keys; Home behind it doesn't react.
         app.engine(FromEngine::Prompt {
             origin: None,
@@ -9404,6 +9563,54 @@ code: rpc_failed",
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    /// Esc while the pipeline works: the child is stopped (its late answer is ignored) and
+    /// the attached files are sent again. Tests have no launcher, so here they can't be.
+    #[test]
+    fn esc_cancels_a_request_the_pipeline_is_working_on() {
+        let (mut app, rx, _engine) = with_fake();
+        let file = (app.session.as_ref().unwrap().0).join("keep.csv");
+        std::fs::write(&file, "payee,amount\n").unwrap();
+        type_in(&mut app, &format!("/attach {}", file.display()));
+        pump(&mut app, &rx, |a| a.docs.len() == 1);
+        type_in(&mut app, "slow");
+        assert!(app.thinking && app.turn.is_some());
+        // Typed text is kept: Esc cancels before it clears the box.
+        app.editor.set("next message");
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(!app.thinking && app.turn.is_none() && app.pipe.is_none());
+        assert_eq!(app.editor.text(), "next message");
+        assert!(logged(&app, Who::Note, "Request cancelled."));
+        assert!(logged(&app, Who::Error, "keep.csv"));
+        assert!(app.docs.is_empty() && app.attaching.is_empty());
+        // Idle again: Esc clears the box as before.
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(app.editor.is_empty());
+    }
+
+    /// Detaching one file names its handle to the pipeline, which keeps the others (D134).
+    #[test]
+    fn detach_one_names_its_handle() {
+        let (mut app, rx, _engine) = with_fake();
+        let dir = app.session.as_ref().unwrap().0.clone();
+        for (n, name) in ["one.csv", "two.csv"].into_iter().enumerate() {
+            std::fs::write(dir.join(name), "payee,amount\n").unwrap();
+            type_in(&mut app, &format!("/attach {}", dir.join(name).display()));
+            pump(&mut app, &rx, |a| a.docs.len() == n + 1 && !a.thinking);
+        }
+        type_in(&mut app, "/detach $doc1");
+        let left: Vec<_> = app
+            .docs
+            .iter()
+            .map(|(h, a)| (h.as_str(), a.filename.as_str()))
+            .collect();
+        assert_eq!(left, [("$doc2", "two.csv")]);
+        assert!(logged(&app, Who::Note, "detached $doc1 one.csv"));
+        // The child answered the detach and still serves turns.
+        type_in(&mut app, "hello");
+        pump(&mut app, &rx, |a| !a.thinking);
+        assert!(app.pipe.is_some());
     }
 
     // regression: policy engine D247

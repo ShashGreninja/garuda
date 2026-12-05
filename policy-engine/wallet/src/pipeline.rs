@@ -434,6 +434,10 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("/detach", "drop all attachments (Ctrl+D)"),
             (
+                "/detach $doc2",
+                "drop one attachment, by handle or file name",
+            ),
+            (
                 "/filter [regular|enhanced|maximum]",
                 "view or change filtering for files, pasted text and web pages",
             ),
