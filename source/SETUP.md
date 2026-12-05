@@ -18,7 +18,7 @@ curl -L "https://drive.usercontent.google.com/download?id=1ArKmkABbPP3wD-742_EbV
 
 Unpack the archive and run `sudo ./garuda` from inside the folder.
 
-On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
+On the Garuda website, open **Get Garuda** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
 
 If you already have the bundle, replace `RELEASE` with the suffix in its filename and run:
 
