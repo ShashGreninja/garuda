@@ -1742,3 +1742,7 @@ The Linux and macOS installers put a relative `garuda` symlink next to the insta
 ### D252. Esc cancels an extension chat turn (`fixes`) (2026-12-05)
 
 The native host announces when the current chat turn can be cancelled. The side panel sends Esc through the service worker with that turn's native ID. The host accepts cancellation before it handles a pipeline reply and while no approval is open. It retires the pipeline child and its files, clears the turn, and starts a fresh session for the next prompt. Late child, routing, and grounding responses are ignored. The managed Ollama readiness wait runs outside the host lock so Esc also works during cold start.
+
+### D253. Drag to copy a draft from the TUI Ask box (`fixes`) (2026-12-05)
+
+The Ask box now uses the TUI's existing drag-to-copy behavior (D124). The draft stays in place during selection. Release copies the visible selection, and a plain click on release positions the cursor.
