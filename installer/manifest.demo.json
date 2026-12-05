@@ -30,8 +30,6 @@
     {"id": "browser", "name": "Chromium headless shell", "version": "1255", "source": "upstream: Playwright CDN",
      "url": "https://garuda.example/upstream/chromium-headless-shell-1255.zip", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "dest": "/opt/ef-pipeline/browsers/chromium_headless_shell-1255",
      "run": ["/bin/sh", "-c", "m=$(ldd {dest}/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found'); [ -z \"$m\" ] || { echo \"the headless browser is missing system libraries:\"; echo \"$m\"; exit 1; }"], "size_mb": 110, "when": {"browser": "install"}},
-    {"id": "libreoffice", "name": "LibreOffice Writer and Calc", "version": "distro", "source": "your distribution's packages",
-     "packages": {"deb": "libreoffice-writer libreoffice-calc", "rpm": "libreoffice-writer libreoffice-calc"}, "size_mb": 350, "when": {"office": "install"}},
     {"id": "vulkan", "name": "Vulkan runtime", "version": "distro", "source": "your distribution's packages",
      "packages": {"deb": "mesa-vulkan-drivers", "rpm": "mesa-vulkan-drivers"}, "size_mb": 30, "when": {"accel": "vulkan", "ollama": "yes"}},
     {"id": "ollama", "name": "Ollama", "version": "pinned", "source": "upstream: github.com/ollama/ollama",

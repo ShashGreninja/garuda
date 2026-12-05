@@ -63,10 +63,6 @@ func TestFlowToDone(t *testing.T) {
 	if m.plan.QLLM != "local" {
 		t.Fatal("r must restore the recommendation")
 	}
-	m = press(m, "down", "down", "right") // LibreOffice: install -> skip
-	if m.plan.Office != "skip" {
-		t.Fatalf("office = %s", m.plan.Office)
-	}
 
 	m = press(m, "enter")
 	if m.screen != scPrivacy {
@@ -76,11 +72,6 @@ func TestFlowToDone(t *testing.T) {
 	m = press(m, "left", "enter")
 	if m.screen != scInstall || m.plan.Privacy != "regular" {
 		t.Fatalf("screen %d privacy %s", m.screen, m.plan.Privacy)
-	}
-	for _, s := range m.steps {
-		if strings.Contains(s.label, "LibreOffice") {
-			t.Fatal("LibreOffice was skipped on the map but is still installed")
-		}
 	}
 	w, h := lipgloss.Width(m.viewInstall()), lipgloss.Height(m.viewInstall())
 	for i := 0; i < 10000 && m.screen == scInstall; i++ {

@@ -32,6 +32,7 @@ fn receive_native(reader: &mut impl Read) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+// regression: D252
 #[test]
 fn browser_turn_reaches_camel_and_submits_its_released_request() {
     let nonce = SystemTime::now()
@@ -66,6 +67,11 @@ assert hello["config"]["qllm"]["primary"] == {"backend": "local", "model": "qwen
 assert hello["config"]["pllm"]["fallback"]["model"] == "backup"
 send(type="hello", version=1, re=hello["id"], documents=True, web=False)
 turn = recv()
+if turn["segments"] == [{"kind": "typed", "text": "slow"}]:
+    send(type="query", id="slow1", query={"what": "context"})
+    sys.stdin.readline()
+    send(type="reply", re=turn["id"], reply={"intent": "status", "sections": ["wallets"]})
+    sys.exit()
 assert turn["type"] == "turn" and turn["segments"] == [{"kind": "typed", "text": "show "}, {"kind":"paste","text":"wallets"}]
 send(type="ui",kind="fallback",id="fall1",role="pllm",failed=planner,error="timeout",fallback={"backend":"local","model":"backup"})
 assert recv() == {"type":"answer","re":"fall1","value":"once"}
@@ -127,6 +133,42 @@ while sys.stdin.readline():
         writeln!(engine, "{}", json!({"type":"done","re":"inspect","ok":false,"code":"refused","message":"reads disabled"})).unwrap();
         assert_eq!(receive_native(&mut browser_in)["code"], "refused");
     }
+    for (id, text) in [("routing", "still starting"), ("slow", "slow")] {
+        send_native(
+            &mut browser,
+            json!({"type":"user_text","id":id,"text":text,"wallet":"savings","safety":"hard","fallback_model":"backup"}),
+        );
+        let route = read_json(&mut engine_in);
+        assert_eq!(
+            receive_native(&mut browser_in),
+            json!({"type":"turn_state","re":id,"cancellable":true})
+        );
+        let ready = json!({"type":"ready","re":route["id"],"network":"anvil","tor":true});
+        let query = if id == "slow" {
+            writeln!(engine, "{ready}").unwrap();
+            Some(read_json(&mut engine_in))
+        } else {
+            None
+        };
+        send_native(
+            &mut browser,
+            json!({"type":"cancel_turn","id":"esc","re":id}),
+        );
+        assert_eq!(
+            receive_native(&mut browser_in),
+            json!({"type":"idle","re":id,"cancelled":true})
+        );
+        if let Some(query) = query {
+            writeln!(
+                engine,
+                "{}",
+                json!({"type":"done","re":query["id"],"ok":true,"data":{}})
+            )
+            .unwrap();
+        } else {
+            writeln!(engine, "{ready}").unwrap();
+        }
+    }
     send_native(
         &mut browser,
         json!({
@@ -136,6 +178,10 @@ while sys.stdin.readline():
     );
     let route = read_json(&mut engine_in);
     assert_eq!(route["type"], "hello");
+    assert_eq!(
+        receive_native(&mut browser_in),
+        json!({"type":"turn_state","re":"browser2","cancellable":true})
+    );
     writeln!(
         engine,
         "{}",
@@ -175,7 +221,19 @@ while sys.stdin.readline():
     assert_eq!(submit["type"], "submit");
     assert_eq!(submit["request"]["meta"], json!({"100":"fixture"}));
     assert_eq!(submit["request"]["requested_at"], 7);
+    assert_eq!(
+        receive_native(&mut browser_in),
+        json!({"type":"turn_state","re":"browser2","cancellable":false})
+    );
     assert_eq!(receive_native(&mut browser_in)["type"], "submitted");
+    send_native(
+        &mut browser,
+        json!({"type":"cancel_turn","id":"late","re":"browser2"}),
+    );
+    assert_eq!(
+        receive_native(&mut browser_in),
+        json!({"type":"turn_cancel_rejected","re":"browser2"})
+    );
     writeln!(
         engine,
         "{}",
@@ -239,6 +297,10 @@ fn zkapi_turn_without_a_profile_fails_without_starting_the_pipeline() {
     send_native(
         &mut browser,
         json!({"type":"zk_turn","id":"b2","text":"hello"}),
+    );
+    assert_eq!(
+        receive_native(&mut output),
+        json!({"type":"turn_state","re":"b2","cancellable":true})
     );
     let error = receive_native(&mut output);
     assert_eq!(error["type"], "assistant");
