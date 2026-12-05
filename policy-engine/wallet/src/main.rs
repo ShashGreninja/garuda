@@ -71,6 +71,7 @@ fn main() -> Result<()> {
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut add_wallet = None;
+    let mut reuse_existing = false;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -91,6 +92,7 @@ fn main() -> Result<()> {
                 let path = args.next().context("add-wallet needs a keystore file")?;
                 add_wallet = Some((name, path));
             }
+            "--reuse-existing" => reuse_existing = true,
             "--agent-socket" => {
                 agent_on = true;
                 agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
@@ -98,9 +100,10 @@ fn main() -> Result<()> {
             "-h" | "--help" => {
                 println!(
                     "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
-                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE [--reuse-existing]\n\n\
                      add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
-                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\n\
+                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\
+                     --reuse-existing accepts a registered wallet whose name and address match.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
                      `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
@@ -109,6 +112,9 @@ fn main() -> Result<()> {
             }
             other => bail!("unknown argument {other:?}; see --help"),
         }
+    }
+    if reuse_existing && add_wallet.is_none() {
+        bail!("--reuse-existing requires add-wallet");
     }
     let stream = UnixStream::connect(&socket).with_context(|| {
         format!(
@@ -119,8 +125,22 @@ fn main() -> Result<()> {
     drop_group()?;
     if let Some((name, path)) = add_wallet {
         let keystore = read_keystore(&path)?;
-        let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
-        println!("Added wallet {name} ({address}).");
+        let path = expand(&path)?;
+        let mut derive_address = || addwallet::derive_address(&path, &name);
+        let derive =
+            reuse_existing.then_some(&mut derive_address as &mut dyn FnMut() -> Result<String>);
+        match addwallet::drive(
+            stream,
+            &name,
+            &keystore,
+            derive,
+            &mut addwallet::ask_terminal,
+        )? {
+            addwallet::Registration::Added(address) => println!("Added wallet {name} ({address})."),
+            addwallet::Registration::Existing(address) => {
+                println!("Using registered wallet {name} ({address}).");
+            }
+        }
         return Ok(());
     }
     let flowtrace = trace::init(mode == helper::Mode::Dev);

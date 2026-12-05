@@ -1,9 +1,13 @@
 """The Hugging Face token for the private model repositories (pipeline D108). No network."""
+import hashlib
+from pathlib import Path
+
 import httpx
 import pytest
-from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
+import huggingface_hub
+from huggingface_hub.errors import HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
 
-from pipeline.injection import download, hf_token
+from pipeline.injection import download, hf_token, web_download
 from pipeline.injection.hf_token import TokenSession
 
 pytestmark = pytest.mark.unit
@@ -74,9 +78,6 @@ def test_without_a_terminal_nobody_is_asked(monkeypatch):
 
 def test_the_document_model_download_asks_for_a_token_when_refused(tmp_path, monkeypatch):
     monkeypatch.delenv("HF_TOKEN_DOCS", raising=False)
-    import hashlib
-    from pathlib import Path
-    import huggingface_hub
     tokens = []
 
     def hf_hub_download(repo, filename, revision, local_dir, token=None):
@@ -118,5 +119,80 @@ def test_an_unset_own_variable_falls_back_and_the_hint_names_it(monkeypatch):
 
 
 def test_the_two_downloads_use_different_variables():
-    from pipeline.injection import web_download
     assert (download.TOKEN_ENV, web_download.TOKEN_ENV) == ("HF_TOKEN_DOCS", "HF_TOKEN_WEB")
+
+
+@pytest.mark.regression("pipeline D145")
+@pytest.mark.parametrize("module", [download, web_download])
+def test_installer_downloads_public_models_anonymously_and_reuses_verified_files(
+    module, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv(module.TOKEN_ENV, "unused-token")
+    monkeypatch.setattr(huggingface_hub, "get_token", lambda: pytest.fail("looked up credentials"))
+    requests = []
+
+    def fetch(repo, filename, revision, local_dir, token):
+        assert token is False
+        requests.append(filename)
+        path = local_dir / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"model fixture")
+        return path
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fetch)
+    pins = {name: hashlib.sha256(b"model fixture").hexdigest() for name in module.NEEDED}
+    for _ in range(2):
+        module.ensure_model(tmp_path, repo="o/r", revision="abc", sha256=pins,
+                            token=lambda: pytest.fail("prompted for a token"), anonymous_first=True)
+    assert len(requests) == len(module.NEEDED)
+
+
+@pytest.mark.regression("pipeline D145")
+def test_installer_tries_saved_credentials_before_prompting_after_denial(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN_DOCS", "model-token")
+    monkeypatch.setattr(huggingface_hub, "get_token", lambda: "saved-token")
+    fetch, seen = _hub(good="typed-token")
+    asked = []
+    hub = TokenSession("o/r", lambda: asked.append(True) or "typed-token",
+                       env="HF_TOKEN_DOCS", anonymous_first=True)
+    assert hub.run(fetch) == "ok"
+    assert hub.run(fetch) == "ok"
+    assert seen == [False, "model-token", "saved-token", "typed-token", "typed-token"]
+    assert asked == [True]
+
+
+@pytest.mark.regression("pipeline D145")
+def test_installer_reuses_a_valid_saved_login_without_prompting(monkeypatch):
+    monkeypatch.setattr(huggingface_hub, "get_token", lambda: "saved-token")
+    fetch, seen = _hub(good="saved-token")
+    hub = TokenSession("o/r", lambda: pytest.fail("prompted for a token"), anonymous_first=True)
+    assert hub.run(fetch) == "ok"
+    assert seen == [False, "saved-token"]
+
+
+@pytest.mark.regression("pipeline D145")
+@pytest.mark.parametrize("failure", [
+    httpx.ConnectError("unreachable"),
+    _http(HfHubHTTPError, 503),
+])
+def test_installer_reports_a_wrapped_network_failure_without_prompting(failure):
+    def fetch(token):
+        assert token is False
+        raise LocalEntryNotFoundError("cache miss") from failure
+
+    hub = TokenSession("o/r", lambda: pytest.fail("prompted for a token"), anonymous_first=True)
+    with pytest.raises(RuntimeError, match="Network error downloading o/r"):
+        hub.run(fetch)
+
+
+@pytest.mark.regression("pipeline D145")
+def test_installer_checks_for_authentication_when_the_hub_wraps_a_forbidden_response(monkeypatch):
+    monkeypatch.setattr(huggingface_hub, "get_token", lambda: None)
+
+    def fetch(token):
+        if token is False:
+            raise LocalEntryNotFoundError("cache miss") from _http(HfHubHTTPError, 403)
+        assert token == "typed-token"
+        return "ok"
+
+    assert TokenSession("o/r", lambda: "typed-token", anonymous_first=True).run(fetch) == "ok"

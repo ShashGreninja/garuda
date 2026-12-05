@@ -18,6 +18,7 @@ this download: it is never printed, logged or saved.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import shutil
 import sys
@@ -52,7 +53,8 @@ def model_ok(folder: Path = WEB_MODEL_DIR, sha256: dict[str, str] | None = None)
 
 
 def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: str = REVISION,
-                 sha256: dict[str, str] | None = None, download=None, token=None) -> Path:
+                 sha256: dict[str, str] | None = None, download=None, token=None,
+                 anonymous_first: bool = False) -> Path:
     """The model folder, downloading the pinned files first if any is missing or doesn't match.
 
     `token` is a callable that returns a Hugging Face token (or None), asked only if Hugging Face
@@ -66,7 +68,7 @@ def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: st
         return folder
     if download is None:
         from huggingface_hub import hf_hub_download
-        hub = TokenSession(repo, token, env=TOKEN_ENV)
+        hub = TokenSession(repo, token, env=TOKEN_ENV, anonymous_first=anonymous_first)
 
         def download(name: str, dest: Path) -> Path:
             return hub.run(lambda tok: Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision,
@@ -88,9 +90,12 @@ def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: st
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Download and verify the pinned web model.")
+    parser.add_argument("--anonymous-first", action="store_true", help="send credentials only after access is denied")
+    args = parser.parse_args()
     already = model_ok()
     try:
-        path = ensure_model(token=lambda: ask_token(REPO))
+        path = ensure_model(token=lambda: ask_token(REPO), anonymous_first=args.anonymous_first)
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1

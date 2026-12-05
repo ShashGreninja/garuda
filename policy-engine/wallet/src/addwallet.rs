@@ -6,21 +6,31 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
-use engine_proto::{Answer, FromEngine, Prompt, ToEngine};
+use engine_proto::{Answer, FromEngine, Prompt, Query, ToEngine};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
 
 const SUBMIT: &str = "add-wallet";
+const LOOKUP: &str = "existing-wallet";
 
-/// Adds `name` with `keystore`, answering each prompt through `ask`; the address on success.
+#[derive(Debug)]
+pub enum Registration {
+    Added(String),
+    Existing(String),
+}
+
+/// Adds `name` with `keystore`, answering each prompt through `ask`; returns the address and whether a registration was added.
 pub fn drive(
     stream: UnixStream,
     name: &str,
     keystore: &Value,
+    mut derive_existing_address: Option<&mut dyn FnMut() -> Result<String>>,
     ask: &mut dyn FnMut(&Prompt) -> Result<Answer>,
-) -> Result<String> {
+) -> Result<Registration> {
     let mut out = stream.try_clone()?;
     let mut send = |m: &ToEngine| out.write_all(&engine_proto::line(m));
     send(&ToEngine::Hello {
@@ -62,14 +72,92 @@ pub fn drive(
                 data,
             }) if re == SUBMIT => {
                 if ok {
-                    return Ok(data["address"].as_str().unwrap_or_default().to_string());
+                    return Ok(Registration::Added(
+                        data["address"].as_str().unwrap_or_default().to_string(),
+                    ));
                 }
-                bail!("the engine didn't add {name}: {message} ({code})");
+                if derive_existing_address.is_none() || code != "exists" {
+                    bail!("the engine didn't add {name}: {message} ({code})");
+                }
+                send(&ToEngine::Query {
+                    id: LOOKUP.into(),
+                    query: Query::Directory,
+                })?;
+            }
+            Ok(FromEngine::Done {
+                re,
+                ok,
+                message,
+                data,
+                ..
+            }) if derive_existing_address.is_some() && re == LOOKUP => {
+                if !ok {
+                    bail!("couldn't verify the already registered wallet {name}: {message}");
+                }
+                let existing = data["payers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|wallet| {
+                        wallet["name"]
+                            .as_str()
+                            .is_some_and(|registered| registered.eq_ignore_ascii_case(name))
+                    })
+                    .and_then(|wallet| wallet["address"].as_str());
+                let registered = existing
+                    .filter(|address| address_hex(address).is_some())
+                    .with_context(|| format!("the engine did not return an address for {name}"))?;
+                let local = match keystore["address"].as_str().and_then(address_hex) {
+                    Some(address) => address.to_owned(),
+                    None => {
+                        let derive = derive_existing_address
+                            .take()
+                            .context("verifying an existing wallet requires an address check")?;
+                        derive()?
+                    }
+                };
+                if let (Some(expected), Some(actual)) =
+                    (address_hex(registered), address_hex(&local))
+                    && expected.eq_ignore_ascii_case(actual)
+                {
+                    return Ok(Registration::Existing(registered.into()));
+                }
+                bail!(
+                    "the selected keystore's address could not be matched to the already registered wallet {name}"
+                );
             }
             _ => {}
         }
     }
     bail!("the policy engine closed the connection")
+}
+
+fn address_hex(address: &str) -> Option<&str> {
+    let hex = address
+        .strip_prefix("0x")
+        .or_else(|| address.strip_prefix("0X"))
+        .unwrap_or(address);
+    (hex.len() == 40 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// Reuse Cast's hidden keystore prompt. Only the public address is returned to the wallet.
+pub fn derive_address(path: &Path, name: &str) -> Result<String> {
+    eprintln!("Verify the selected keystore for {name} with its keystore password.");
+    let output = Command::new("/usr/local/bin/cast")
+        .args(["wallet", "address", "--keystore"])
+        .arg(path)
+        .stdin(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .output()
+        .context("running Garuda's installed cast to verify the keystore")?;
+    if !output.status.success() {
+        bail!("cast could not verify the selected keystore for {name}");
+    }
+    let address = std::str::from_utf8(&output.stdout)?.trim();
+    if address_hex(address).is_none() {
+        bail!("cast did not return a public address for {name}");
+    }
+    Ok(address.to_owned())
 }
 
 /// The terminal's answer to one prompt.
@@ -194,8 +282,8 @@ mod tests {
                 },
             })
         };
-        let address = drive(client, "savings", &keystore, &mut ask).unwrap();
-        assert_eq!(address, "0x7099");
+        let result = drive(client, "savings", &keystore, None, &mut ask).unwrap();
+        assert!(matches!(result, Registration::Added(address) if address == "0x7099"));
         let seen = fake.join().unwrap();
         assert_eq!(seen[0], json!({"kind": "yes"}));
         assert_eq!(seen[1], json!({"kind": "secret", "secret": "policy-pass"}));
@@ -224,7 +312,84 @@ mod tests {
             };
             out.write_all(&engine_proto::line(&done)).unwrap();
         });
-        let err = drive(client, "savings", &json!({}), &mut |_| Ok(Answer::Cancel)).unwrap_err();
+        let err = drive(client, "savings", &json!({}), None, &mut |_| {
+            Ok(Answer::Cancel)
+        })
+        .unwrap_err();
         assert!(err.to_string().contains("exists"), "{err}");
+    }
+
+    // tier: unit
+    // regression: policy-engine D254, policy-engine D261
+    #[test]
+    fn rerun_reuses_only_a_registration_with_a_matching_address() {
+        const ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+        const OTHER: &str = "0x2222222222222222222222222222222222222222";
+        for (local, derived, matches) in [
+            (Some(&ADDRESS[2..]), None, true),
+            (Some(&OTHER[2..]), None, false),
+            (None, Some(ADDRESS), true),
+            (None, Some(OTHER), false),
+            (Some("invalid"), Some(ADDRESS), true),
+        ] {
+            let (client, engine) = UnixStream::pair().unwrap();
+            let fake = std::thread::spawn(move || {
+                let mut out = engine.try_clone().unwrap();
+                let mut lines = BufReader::new(engine).lines();
+                let mut next =
+                    || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+                assert_eq!(next()["type"], "hello");
+                assert_eq!(next()["id"], SUBMIT);
+                let done = FromEngine::Done {
+                    re: SUBMIT.into(),
+                    ok: false,
+                    code: "exists".into(),
+                    message: "savings is already a wallet".into(),
+                    data: Value::Null,
+                };
+                out.write_all(&engine_proto::line(&done)).unwrap();
+                let query = next();
+                assert_eq!(query["type"], "query");
+                assert_eq!(query["id"], LOOKUP);
+                assert_eq!(query["query"]["what"], "directory");
+                let done = FromEngine::Done {
+                    re: LOOKUP.into(),
+                    ok: true,
+                    code: "ok".into(),
+                    message: String::new(),
+                    data: json!({"payers": [{"name": "savings", "address": ADDRESS}]}),
+                };
+                out.write_all(&engine_proto::line(&done)).unwrap();
+            });
+            let mut derived = derived;
+            let result = drive(
+                client,
+                "Savings",
+                &json!({"address": local}),
+                Some(&mut || {
+                    Ok(derived
+                        .take()
+                        .expect("unexpected cast address check")
+                        .into())
+                }),
+                &mut |_| {
+                    panic!("an existing registration should not prompt for passwords");
+                },
+            );
+            fake.join().unwrap();
+            assert!(derived.is_none(), "missing cast address check");
+            if matches {
+                assert!(
+                    matches!(result.unwrap(), Registration::Existing(address) if address == ADDRESS)
+                );
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("could not be matched")
+                );
+            }
+        }
     }
 }

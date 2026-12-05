@@ -1737,3 +1737,59 @@ The Linux and macOS installers put a relative `garuda` symlink next to the insta
 
 - **Why:** a node that returns the ETH transfer log from `0xfffffffffffffffffffffffffffffffffffffffe` can make a correct payment look like an unexpected token transfer.
 - **Choice:** accept both the protocol log and the synthetic ETH trace from `eth_simulateV1`. When a simulated call returns both, count the transfers once if the two lists match, including repeats. Conflicting lists fail simulation. The engine still checks the resulting movements and approvals under D223.
+
+### D252. Match the Garuda setup flow on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The native build packages checked release assets, locked Python wheels and the Chrome extension beside Garuda. Garuda reads the adjacent manifest and verifies every component before installation. The owner registers a Foundry keystore after launchd starts the engine and can then connect coding agents through the shared setup helper.
+
+Chrome uses a system manifest pinned to the bundled extension's ID. Garuda records that manifest for uninstall and refreshes accessible browser profiles. Maximum privacy requires Apple Silicon, Seatbelt, Tor and a verified zkAPI bundle. The installer enables zkAPI mode only after it verifies a saved Sepolia profile using SOCKS5.
+
+### D253. Recognize Brave's system host registration and secure the selected keystore on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Brave reads the same system native-messaging directory as Chrome on macOS. Once Garuda writes that manifest, the completion screen gives the extension loading steps for both browsers and only warns about blocked profiles that still need registration.
+
+Garuda sets the selected Foundry keystore to mode `0600` as its owner before it registers the wallet. It passes the absolute path directly to macOS `chmod`, which treats a `--` after the mode as a filename. This also lets the owner select a keystore saved during a previous installation attempt.
+
+### D254. Resume wallet registration and Sepolia access on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Garuda opts in to reusing an existing wallet registration. When the engine returns a duplicate-name error, the wallet client queries the directory and accepts the existing registration only if its name and address match the selected keystore. This requires no wallet or policy password and leaves the existing engine registration in place.
+
+The zkAPI client saves its configuration before it prompts for the shared Sepolia password. Garuda resumes setup for a saved Sepolia-over-SOCKS5 profile that lacks the credential. It checks the saved credential's metadata and enables zkAPI after that file exists. Funding can still be deferred.
+
+### D255. Fetch macOS bundle release assets automatically (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS builder fetches Python, Foundry, Tor and Ollama for the native architecture and verifies each archive against a pinned publisher SHA-256 before using it. The cache keeps the original archive under its digest, and the builder checks it on reuse. Tor mirrors must serve the same bytes. The builder repairs invalid Mach-O signatures only in the copy made from the pinned upstream Tor archive and verifies the resulting binary before packaging it. A caller can still supply custom archives and their trusted checksums.
+
+Apple Silicon builds can fetch the pinned zkAPI source from the local repository or its origin. The two private injection models are downloaded separately as on Linux.
+
+### D256. Include zkAPI in every Apple Silicon bundle (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The default Apple Silicon build includes the pinned zkAPI binaries and proof files. Builders can still provide the matching local checkout. Intel builds use Regular and Enhanced because the macOS zkAPI package targets Apple Silicon. Garuda still lets the user select their privacy level during installation.
+
+### D257. Build and start Garuda from a macOS checkout (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The source installer checks the build prerequisites, downloads the pinned classifiers, builds the bundle and verifies its checksum before asking for sudo. The classifier downloads try anonymous access first (pipeline D145).
+
+### D258. Skip redundant ownership and permission writes during macOS setup (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS denied an ownership write to Garuda's bundled Ollama app even though the bundle was already owned by root. Garuda now checks ownership and permissions before changing them. It still corrects mismatches, clears special permission bits, and checks symlink ownership without following the link. A failed required write still stops the install.
+
+### D259. Reuse a matching bundled Ollama app on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS App Management can also block writes while the installer extracts Ollama over an existing app. After checking the ZIP digest, Garuda compares the installed app's files and symlink targets against the archive. It reuses an app only if its contents match and its ownership and mode prevent other users from changing it. This works even when the Garuda release label changes. A new or changed app is unpacked in a temporary directory and moved into place as a unit. If macOS denies an exchange, the existing app stays in place. The model store sits beside the app and is kept during replacement.
+
+### D260. Ask for a wallet name when a Foundry filename is too long (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS installer lists existing Foundry keystores by filename. When the selected filename cannot serve as an engine wallet name, Garuda asks for a name that meets the engine's length and character rules. It registers the original keystore under that name without copying or renaming the file. Coding-agent setup uses the registered name.
+
+### D261. Verify existing Foundry keystores without a stored address (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Foundry can create keystores that omit the public address. On a duplicate registration, when the keystore has no usable address metadata, Garuda's wallet client runs the installed Cast address command as the wallet owner. Cast reads the keystore password directly and returns the public address for comparison against the engine's existing registration. Garuda proceeds to coding-agent setup only after the addresses match.
+
+### D262. Omit LibreOffice from macOS bundles (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The Mac builder ignores legacy images in custom asset folders. Garuda also omits LibreOffice from the installation map and leaves existing copies on disk during uninstall. Custom manifests can still use signed disk images for other apps. Word and Excel attachments are unsupported (pipeline D143).
+
+### D263. Save a verified macOS bundle from the source installer (`MVP_garuda_mac_parity`) (2026-12-05)
+
+`installer-mac/install.sh --build-only` uses the same prerequisite checks and pinned classifiers as the build-and-install command. It builds in a temporary directory under the destination, then verifies the archive and publishes its checksum before the archive. Both files use their release names, and publication fails if either name already exists. Running the wrapper without arguments still extracts the verified archive and starts Garuda with sudo.

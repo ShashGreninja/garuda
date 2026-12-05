@@ -18,6 +18,7 @@ hf_token.py). The token is never printed, logged or saved.
 """
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -47,7 +48,8 @@ def model_present(folder: Path = MODEL_DIR) -> bool:
 
 
 def ensure_model(folder: Path = MODEL_DIR, *, repo: str | None = None, revision: str | None = None,
-                 sha256: dict[str, str] | None = None, download=None, token=None) -> Path:
+                 sha256: dict[str, str] | None = None, download=None, token=None,
+                 anonymous_first: bool = False) -> Path:
     """The model folder, downloading the pinned files first if any is missing or doesn't match.
 
     `token` is a callable that returns a Hugging Face token (or None), asked only if Hugging Face
@@ -59,7 +61,7 @@ def ensure_model(folder: Path = MODEL_DIR, *, repo: str | None = None, revision:
         raise RuntimeError("the document model has not been released yet (no pinned revision in download.py)")
     if download is None:
         from huggingface_hub import hf_hub_download
-        hub = TokenSession(repo, token, env=TOKEN_ENV)
+        hub = TokenSession(repo, token, env=TOKEN_ENV, anonymous_first=anonymous_first)
 
         def download(name: str, dest: Path) -> Path:
             return hub.run(lambda tok: Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision,
@@ -68,9 +70,12 @@ def ensure_model(folder: Path = MODEL_DIR, *, repo: str | None = None, revision:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Download and verify the pinned document model.")
+    parser.add_argument("--anonymous-first", action="store_true", help="send credentials only after access is denied")
+    args = parser.parse_args()
     already = model_present()
     try:
-        path = ensure_model(token=lambda: ask_token(MODEL))
+        path = ensure_model(token=lambda: ask_token(MODEL), anonymous_first=args.anonymous_first)
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1
