@@ -188,7 +188,7 @@ _CAP_WORDS = re.compile(r"\b(caps?|capped|at most|max|maximum|limit|up to|no mor
 
 
 def needs_cap_question(script: str, memory: list[BaseMessage], message: str) -> bool:
-    """A recurring payment's cap must come from the user (pipeline D143). Models copy the amount
+    """A recurring payment's cap must come from the user (pipeline D144). Models copy the amount
     into it, so code asks instead, unless the user named a cap or is answering this question."""
     if not _RECURRING.search(script):
         return False

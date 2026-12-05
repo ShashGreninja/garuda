@@ -103,7 +103,7 @@ const PROMPT = { type: "prompt", id: "p1", re: "u1", prompt: { kind: "approve", 
 const ANSWER = { t: "answer", re: "p1", answer: { kind: "secret", secret: "pw" } };
 const answers = (c) => c.sent.filter((m) => m.type === "answer");
 
-// regression: D251
+// regression: D252
 test("cancel targets only the current cancellable chat turn", () => {
     const c = worker();
     const cancel = { t: "cancel_turn" };

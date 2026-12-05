@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 428 | 181 | 1 | — | 102 | 17 | 610 |
+| python | 428 | 182 | 1 | — | 103 | 17 | 611 |
 | rust | 537 | 27 | 3 | — | 113 | 8 | 567 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 62 | — | — | — | 9 | — | 62 |
-| **all** | 1146 | 209 | 4 | — | 246 | 25 | 1359 |
+| **all** | 1146 | 210 | 4 | — | 247 | 25 | 1360 |
 
 ## Blocks × tiers
 
@@ -26,7 +26,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [PL-QLLM](#pl-qllm) | 18 | 17 | — | — | 5 | 17 |
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
-| [PL-ORCH](#pl-orch) | 10 | 45 | 3 | — | 20 | — |
+| [PL-ORCH](#pl-orch) | 10 | 46 | 3 | — | 21 | — |
 | [PL-READ](#pl-read) | 87 | 24 | — | — | 13 | — |
 | [PL-SERVE](#pl-serve) | 4 | 53 | 4 | — | 8 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
@@ -184,8 +184,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:79` | integration |  |  | live |
 | test_unrelated_requests_are_redirected_across_turns | `pipeline/tests/live/test_live_models.py:86` | integration | pipeline D139 |  | live |
 | test_wallet_help_still_gets_a_chat_reply | `pipeline/tests/live/test_live_models.py:103` | integration | pipeline D139 |  | live |
-| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D143 |  | live |
-| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D143 |  | live |
+| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D144 |  | live |
+| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D144 |  | live |
 | test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:143` | integration | pipeline D139 |  | live |
 | test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:151` | integration |  |  | live |
 | test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:160` | integration |  |  | live |
@@ -202,9 +202,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_web_pages_are_no_longer_listed_as_something_to_refuse | `pipeline/tests/test_planner_prompt.py:18` | unit | pipeline D62 |  |  |
 | test_unrelated_requests_are_taught_as_wallet_redirects | `pipeline/tests/test_planner_prompt.py:24` | unit | pipeline D139 |  |  |
 | test_payment_support_comes_from_the_engines_assets | `pipeline/tests/test_planner_prompt.py:39` | unit | pipeline D121 |  |  |
-| test_the_planner_is_told_to_ask_for_a_recurring_cap | `pipeline/tests/test_planner_prompt.py:47` | unit | pipeline D143 |  |  |
-| test_a_recurring_cap_the_user_never_gave_is_asked_for | `pipeline/tests/test_planner_prompt.py:61` | unit | pipeline D143 |  | 6 cases |
-| test_the_planner_turns_a_capless_recurring_program_into_the_question | `pipeline/tests/test_planner_prompt.py:79` | unit | pipeline D143 |  |  |
+| test_the_planner_is_told_to_ask_for_a_recurring_cap | `pipeline/tests/test_planner_prompt.py:47` | unit | pipeline D144 |  |  |
+| test_a_recurring_cap_the_user_never_gave_is_asked_for | `pipeline/tests/test_planner_prompt.py:61` | unit | pipeline D144 |  | 6 cases |
+| test_the_planner_turns_a_capless_recurring_program_into_the_question | `pipeline/tests/test_planner_prompt.py:79` | unit | pipeline D144 |  |  |
 | test_scope_reminder_follows_context_in_both_prompt_lengths | `pipeline/tests/test_planner_prompt.py:94` | unit | pipeline D139 |  |  |
 
 ### PL-QLLM
@@ -214,8 +214,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:79` | integration |  |  | live |
 | test_unrelated_requests_are_redirected_across_turns | `pipeline/tests/live/test_live_models.py:86` | integration | pipeline D139 |  | live |
 | test_wallet_help_still_gets_a_chat_reply | `pipeline/tests/live/test_live_models.py:103` | integration | pipeline D139 |  | live |
-| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D143 |  | live |
-| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D143 |  | live |
+| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D144 |  | live |
+| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D144 |  | live |
 | test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:143` | integration | pipeline D139 |  | live |
 | test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:151` | integration |  |  | live |
 | test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:160` | integration |  |  | live |
@@ -409,20 +409,21 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_invented_payee_is_refused_before_the_engine | `pipeline/tests/flows/test_turns.py:308` | integration |  |  |  |
 | test_invoice_document_flow | `pipeline/tests/flows/test_turns.py:315` | integration |  |  |  |
 | test_injected_document_values_still_need_a_yes | `pipeline/tests/flows/test_turns.py:333` | integration |  |  |  |
-| test_blocked_document_is_refused_at_attach | `pipeline/tests/flows/test_turns.py:346` | integration |  |  |  |
-| test_a_read_is_released_and_only_its_code_comes_back | `pipeline/tests/flows/test_turns.py:358` | integration |  |  |  |
-| test_add_payee_then_pay_is_a_sequence | `pipeline/tests/flows/test_turns.py:370` | integration |  |  |  |
-| test_memory_keeps_replies_not_results | `pipeline/tests/flows/test_turns.py:380` | integration |  |  |  |
-| test_a_hint_is_context_not_the_users_words | `pipeline/tests/flows/test_turns.py:392` | integration |  |  |  |
-| test_engine_down_gives_the_planner_a_note | `pipeline/tests/flows/test_turns.py:401` | integration |  |  |  |
-| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline/tests/flows/test_turns.py:408` | integration |  |  |  |
-| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline/tests/flows/test_turns.py:422` | integration |  |  |  |
-| test_attach_yes_proceeds_without_the_flagged_line | `pipeline/tests/flows/test_turns.py:430` | integration |  |  |  |
-| test_easy_never_asks_and_hard_blocks | `pipeline/tests/flows/test_turns.py:446` | integration |  |  |  |
-| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline/tests/flows/test_turns.py:457` | integration |  |  |  |
-| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline/tests/flows/test_turns.py:470` | integration |  |  |  |
-| test_settings_with_another_request_is_refused_with_a_reason | `pipeline/tests/flows/test_turns.py:500` | integration |  |  |  |
-| test_did_x_pay_me_is_an_activity_read | `pipeline/tests/flows/test_turns.py:509` | integration |  |  |  |
+| test_word_and_excel_files_are_refused_at_attach | `pipeline/tests/flows/test_turns.py:346` | integration | pipeline D143 |  | 3 cases |
+| test_blocked_document_is_refused_at_attach | `pipeline/tests/flows/test_turns.py:358` | integration |  |  |  |
+| test_a_read_is_released_and_only_its_code_comes_back | `pipeline/tests/flows/test_turns.py:370` | integration |  |  |  |
+| test_add_payee_then_pay_is_a_sequence | `pipeline/tests/flows/test_turns.py:382` | integration |  |  |  |
+| test_memory_keeps_replies_not_results | `pipeline/tests/flows/test_turns.py:392` | integration |  |  |  |
+| test_a_hint_is_context_not_the_users_words | `pipeline/tests/flows/test_turns.py:404` | integration |  |  |  |
+| test_engine_down_gives_the_planner_a_note | `pipeline/tests/flows/test_turns.py:413` | integration |  |  |  |
+| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline/tests/flows/test_turns.py:420` | integration |  |  |  |
+| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline/tests/flows/test_turns.py:434` | integration |  |  |  |
+| test_attach_yes_proceeds_without_the_flagged_line | `pipeline/tests/flows/test_turns.py:442` | integration |  |  |  |
+| test_easy_never_asks_and_hard_blocks | `pipeline/tests/flows/test_turns.py:458` | integration |  |  |  |
+| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline/tests/flows/test_turns.py:469` | integration |  |  |  |
+| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline/tests/flows/test_turns.py:482` | integration |  |  |  |
+| test_settings_with_another_request_is_refused_with_a_reason | `pipeline/tests/flows/test_turns.py:512` | integration |  |  |  |
+| test_did_x_pay_me_is_an_activity_read | `pipeline/tests/flows/test_turns.py:521` | integration |  |  |  |
 | test_web_page_payment_end_to_end | `pipeline/tests/flows/test_web_and_paste.py:39` | integration |  |  |  |
 | test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message | `pipeline/tests/flows/test_web_and_paste.py:59` | integration |  |  |  |
 | test_an_injected_line_is_withheld_and_its_address_refused | `pipeline/tests/flows/test_web_and_paste.py:71` | integration |  |  |  |
@@ -1364,7 +1365,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | resume_requires_a_valid_reserved_destination | `policy-engine/bridge/src/zk.rs:539` | unit | D166 |  |  |
 | setup_allows_only_a_verified_stale_socket | `policy-engine/bridge/src/zk.rs:556` | unit | D168 |  |  |
 | startup_rejects_a_client_that_disappears_after_initial_readiness | `policy-engine/bridge/src/zk.rs:592` | unit | D169 |  |  |
-| browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:37` | integration | D251 | anvil |  |
+| browser_turn_reaches_camel_and_submits_its_released_request | `policy-engine/bridge/tests/native_camel.rs:37` | integration | D252 | anvil |  |
 | zkapi_turn_without_a_profile_fails_without_starting_the_pipeline | `policy-engine/bridge/tests/native_camel.rs:255` | integration |  | anvil |  |
 | recovery_menu_requires_engine_authorization_and_obeys_refusal | `policy-engine/bridge/tests/native_camel.rs:322` | integration | D167 | anvil |  |
 
@@ -1390,7 +1391,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | hideUrls keeps only scheme and host of a URL (D125) | `extension/tests/background.test.js:78` | unit |  | node |  |
 | cleanTitle collapses whitespace and caps the length | `extension/tests/background.test.js:85` | unit |  | node |  |
 | trusted accepts only the extension's own pages, each in its own role | `extension/tests/background.test.js:92` | unit |  | node |  |
-| cancel targets only the current cancellable chat turn | `extension/tests/background.test.js:107` | unit | D251 | node |  |
+| cancel targets only the current cancellable chat turn | `extension/tests/background.test.js:107` | unit | D252 | node |  |
 | only the approval window answers, and only the open prompt | `extension/tests/background.test.js:136` | unit |  | node |  |
 | no answer is sent when no prompt is open | `extension/tests/background.test.js:149` | unit |  | node |  |
 | approval popup stays beside the side panel and fits small displays | `extension/tests/background.test.js:155` | unit |  | node |  |
@@ -1433,7 +1434,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | onboarding model edits require a save or discard before continuing | `extension/tests/menu.test.js:220` | unit |  | node |  |
 | Analytics keeps history separate from inspection and export | `extension/tests/menu.test.js:250` | unit |  | node |  |
 | the header cycles theme modes and System follows appearance without saving again | `extension/tests/menu.test.js:259` | unit |  | node |  |
-| Escape cancels a working turn after dialogs and overlays get priority | `extension/tests/panel.test.js:7` | unit | D251 | node |  |
+| Escape cancels a working turn after dialogs and overlays get priority | `extension/tests/panel.test.js:7` | unit | D252 | node |  |
 | test_chromium_approves_only_the_payment_the_user_accepts | `pipeline/tests/extension/test_chromium_wallet.py:186` | e2e |  | Chromium, anvil, cast |  |
 
 ### FE-AGENT
@@ -1624,10 +1625,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_windows_registration_targets_the_selected_wsl_distribution | `installer/test_connect_agent.py:156` | unit |  |  | 3 cases |
 | test_windows_profile_uses_inherited_permissions | `installer/test_connect_agent.py:171` | unit |  |  |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
-| TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
-| TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D236 | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:131` | unit | policy-engine D226 | go |  |
-| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:171` | unit | policy-engine D230 | go |  |
+| TestLandlockMissingAsksFirst | `installer/ui_test.go:90` | unit |  | go |  |
+| TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:108` | unit | policy-engine D236 | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:122` | unit | policy-engine D226 | go |  |
+| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:162` | unit | policy-engine D230 | go |  |
 
 ### IN-GARUDA-MAC
 
@@ -1664,8 +1665,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:211` | unit |  | go |  |
 | TestOlderManifestCanInstallInRegularMode | `installer-mac/ui_test.go:47` | unit | PR #124 | go |  |
 | TestFlowToDone | `installer-mac/ui_test.go:68` | unit |  | go |  |
-| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:127` | unit |  | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:144` | unit |  | go |  |
+| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:118` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:135` | unit |  | go |  |
 
 ### (none)
 
@@ -1716,7 +1717,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | D241 | refused local Anvil connections explain how to recover (`extension/tests/cards.test.js:111`) |
 | D247 | market reference is labeled in direct and sequence results (`extension/tests/cards.test.js:119`)<br>market_estimates_use_the_requested_assets_in_both_directions (`policy-engine/engine/src/daemon/market.rs:197`)<br>labels_market_reference_rates (`policy-engine/wallet/src/main.rs:9964`)<br>slash_rate_submits_the_requested_conversion (`policy-engine/wallet/src/pipeline.rs:1812`) |
 | D248 | TestLauncherLifecycle (`installer-mac/launcher_test.go:13`)<br>TestLauncherLifecycle (`installer/launcher_test.go:13`) |
-| D251 | cancel targets only the current cancellable chat turn (`extension/tests/background.test.js:107`)<br>Escape cancels a working turn after dialogs and overlays get priority (`extension/tests/panel.test.js:7`)<br>browser_turn_reaches_camel_and_submits_its_released_request (`policy-engine/bridge/tests/native_camel.rs:37`) |
+| D252 | cancel targets only the current cancellable chat turn (`extension/tests/background.test.js:107`)<br>Escape cancels a working turn after dialogs and overlays get priority (`extension/tests/panel.test.js:7`)<br>browser_turn_reaches_camel_and_submits_its_released_request (`policy-engine/bridge/tests/native_camel.rs:37`) |
 | D65 | wal_and_shm_are_0600_in_a_shared_directory (`policy-engine/engine/src/storage.rs:3504`)<br>control_characters_never_reach_the_terminal (`policy-engine/engine/src/storage.rs:3534`) |
 | D90 BUG-01 | scrypt_memory_is_bounded_before_it_runs (`policy-engine/engine/src/daemon/sign.rs:929`) |
 | D90 BUG-02 | big_values_and_answers_are_bounded (`policy-engine/engine/src/query.rs:1163`) |
@@ -1762,7 +1763,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | pipeline D138 | test_history_orders_payment_runs_and_keeps_rows_with_different_outcomes (`pipeline/tests/engine/test_payment_history.py:12`)<br>test_replay_shows_the_selected_history_payment_before_release (`pipeline/tests/flows/test_turns.py:191`) |
 | pipeline D139 | test_unrelated_requests_are_redirected_across_turns (`pipeline/tests/live/test_live_models.py:86`)<br>test_wallet_help_still_gets_a_chat_reply (`pipeline/tests/live/test_live_models.py:103`)<br>test_mixed_request_only_checks_the_balance (`pipeline/tests/live/test_live_models.py:143`)<br>test_unrelated_requests_are_taught_as_wallet_redirects (`pipeline/tests/test_planner_prompt.py:24`)<br>test_scope_reminder_follows_context_in_both_prompt_lengths (`pipeline/tests/test_planner_prompt.py:94`) |
 | pipeline D140 | test_the_document_path_scores_at_its_level_and_hides_a_blamed_line (`pipeline/tests/ingest/test_doc_model.py:183`)<br>test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level (`pipeline/tests/ingest/test_documents.py:183`)<br>test_a_blamed_line_is_withheld_but_not_counted (`pipeline/tests/ingest/test_documents.py:193`) |
-| pipeline D143 | test_a_recurring_payment_without_a_cap_asks_for_one (`pipeline/tests/live/test_live_models.py:116`)<br>test_a_recurring_payment_with_a_cap_is_planned (`pipeline/tests/live/test_live_models.py:134`)<br>test_the_planner_is_told_to_ask_for_a_recurring_cap (`pipeline/tests/test_planner_prompt.py:47`)<br>test_a_recurring_cap_the_user_never_gave_is_asked_for (`pipeline/tests/test_planner_prompt.py:61`)<br>test_the_planner_turns_a_capless_recurring_program_into_the_question (`pipeline/tests/test_planner_prompt.py:79`) |
+| pipeline D143 | test_word_and_excel_files_are_refused_at_attach (`pipeline/tests/flows/test_turns.py:346`) |
+| pipeline D144 | test_a_recurring_payment_without_a_cap_asks_for_one (`pipeline/tests/live/test_live_models.py:116`)<br>test_a_recurring_payment_with_a_cap_is_planned (`pipeline/tests/live/test_live_models.py:134`)<br>test_the_planner_is_told_to_ask_for_a_recurring_cap (`pipeline/tests/test_planner_prompt.py:47`)<br>test_a_recurring_cap_the_user_never_gave_is_asked_for (`pipeline/tests/test_planner_prompt.py:61`)<br>test_the_planner_turns_a_capless_recurring_program_into_the_question (`pipeline/tests/test_planner_prompt.py:79`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
@@ -1788,14 +1790,14 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:9437`) |
 | policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
 | policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:9229`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9641`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9670`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9716`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1633`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2051`) |
-| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
+| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:122`) |
 | policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1320`) |
 | policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
-| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
+| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:162`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
 | policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:234`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1184`) |
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
-| policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
+| policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:108`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
 
 ## Live and manual tests

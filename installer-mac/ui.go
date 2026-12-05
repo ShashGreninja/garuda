@@ -293,13 +293,7 @@ func (m model) rows() []mapRow {
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
 			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
-	office := []string{"present"}
-	if p.Office != "present" {
-		office = []string{"install", "skip"}
-	}
 	rows = append(rows,
-		mapRow{label: "LibreOffice (docx, xlsx)", opts: office,
-			get: func(p Plan) string { return p.Office }, set: func(p *Plan, v string) { p.Office = v }},
 		mapRow{label: "Web page reader", opts: []string{p.Browser},
 			get: func(p Plan) string { return p.Browser }, set: func(*Plan, string) {}})
 	return rows

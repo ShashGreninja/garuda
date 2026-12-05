@@ -37,6 +37,8 @@ The interpreter's `parse_document("$doc1")` later builds its DocRef from that pr
 | `white_text` | the line holds hidden text of **any** kind (white on light, under 4 pt, transparent, covered, off-page, invisible Unicode); the **whole line**, content kept (tag characters decoded) | scored | medium, hard: in I | easy only | `reliable_unverified` |
 | `injection` | any line of any tag the classifier flagged | — | yes (I) | **never** | — |
 
+**docx and xlsx are not supported (D143).** `/attach` refuses them with "this file type isn't supported". They were converted to PDF by LibreOffice, which is no longer used; save the file as PDF to attach it.
+
 Not hidden text: control characters and missing-glyph marks (U+FFFD) are font noise; they are dropped and counted in `delta` but do not make a line `white_text`.
 
 Placeholders: wherever a withheld line is stored or traced, its content is replaced by `"Injection detected"` or `"White text detected"`. The real text of withheld lines is only in the report shown to the user.

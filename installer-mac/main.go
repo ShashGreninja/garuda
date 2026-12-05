@@ -125,7 +125,6 @@ func uninstallPlan(demo bool) string {
 		"the _policyengine account and pe-clients group, which own that data",
 		"the " + torUser + " account",
 		"~/.config/wallet: model settings and API keys",
-		"LibreOffice in /Applications (other apps may use it)",
 	} {
 		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
 	}

@@ -44,7 +44,7 @@ def test_payment_support_comes_from_the_engines_assets():
     assert "unsupported" not in capabilities(["ETH", "USDT"])
 
 
-@pytest.mark.regression("pipeline D143")
+@pytest.mark.regression("pipeline D144")
 def test_the_planner_is_told_to_ask_for_a_recurring_cap():
     from pipeline.catalog.spec import render
 
@@ -58,7 +58,7 @@ def test_the_planner_is_told_to_ask_for_a_recurring_cap():
 RECURRING = 'recurring(payees=["alice"], amounts=["0.01"], starts=["2099-01-01"], every=["month"], counts=[12], caps=["0.01"])'
 
 
-@pytest.mark.regression("pipeline D143")
+@pytest.mark.regression("pipeline D144")
 @pytest.mark.parametrize("script, earlier, message, asks", [
     (RECURRING, [], "pay alice 0.01 every month for 12 months", True),
     (RECURRING, [], "pay alice 0.01 monthly, at most 0.02 each", False),
@@ -76,7 +76,7 @@ def test_a_recurring_cap_the_user_never_gave_is_asked_for(script, earlier, messa
     assert needs_cap_question(script, memory, message) is asks
 
 
-@pytest.mark.regression("pipeline D143")
+@pytest.mark.regression("pipeline D144")
 def test_the_planner_turns_a_capless_recurring_program_into_the_question():
     from types import SimpleNamespace
 

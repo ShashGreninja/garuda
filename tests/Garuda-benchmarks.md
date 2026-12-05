@@ -8,7 +8,7 @@ For this checkout, use the [Linux or WSL setup guide](SETUP.md). The demo runs w
 
 The Go installers have a `--demo` mode for trying the install screens and need a release manifest to install the wallet. See [Garuda for Linux on `MVP-garuda-installer`](https://github.com/ShashGreninja/EthereumFoundation/blob/MVP-garuda-installer/installer/README.md) and [Garuda for macOS](installer-mac/README.md). If you have the matching extension ZIP, Ubuntu companion archive, and checksums, follow the [packaged Chrome install guide](docs/policy-engine/EXTENSION-RELEASE.md).
 
-The default pipeline environment uses about 420 MB of disk space. The injection classifiers run on ONNX Runtime. Classifier weights and Ollama models take additional space. PDF and image OCR require Tesseract, Office attachments require LibreOffice, and web reading requires Playwright Chromium. See the [setup guide](SETUP.md#the-pipeline).
+The default pipeline environment uses about 420 MB of disk space. The injection classifiers run on ONNX Runtime. Classifier weights and Ollama models take additional space. PDF and image OCR require Tesseract. Word and Excel files (docx, xlsx) can't be attached. Web reading requires Playwright Chromium. See the [setup guide](SETUP.md#the-pipeline).
 
 ## Choose how to use Garuda
 

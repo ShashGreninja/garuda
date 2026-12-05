@@ -113,7 +113,7 @@ def test_wallet_help_still_gets_a_chat_reply(settings, daemon):
     assert not sent(state)
 
 
-@pytest.mark.regression("pipeline D143")
+@pytest.mark.regression("pipeline D144")
 def test_a_recurring_payment_without_a_cap_asks_for_one(settings, daemon):
     gateway = ModelGateway(settings)
     session = make_session(settings, ScriptedUI(confirms=[True, True]), engine=daemon, gateway=gateway,
@@ -131,7 +131,7 @@ def test_a_recurring_payment_without_a_cap_asks_for_one(settings, daemon):
     assert request["amounts"] == ["0.01"] and request["caps"] == ["0.02"]
 
 
-@pytest.mark.regression("pipeline D143")
+@pytest.mark.regression("pipeline D144")
 def test_a_recurring_payment_with_a_cap_is_planned(settings, daemon):
     state, _ = turn(settings, daemon,
                     "pay alice 0.01 eth every month for 12 months from 2027-01-01, at most 0.02 per payment")

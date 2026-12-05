@@ -26,6 +26,7 @@ Items 1, 6, 10 and 11 of the earlier list were fixed by the rebuild (D29, D33): 
 20. **Hidden text that OCR also reads (e.g. light grey) may be verified,** not white text, if its pixels pass the visibility check; the classifier still scores it. **Fix:** contrast-based checks per character.
 21. **Control characters and missing-glyph marks are dropped, not reported** as white text, so a font trick that maps visible glyphs to junk codes is only counted in `delta`. **Fix:** report lines with many such characters.
 38. **Two columns on one baseline are read as one line (D80).** The text-layer extractor no longer breaks a line at a wide gap, so side-by-side columns are joined before the classifier and the Q-LLM see them. **Fix:** detect column boundaries from the page layout rather than from the gap alone.
+52. **docx and xlsx can't be attached (D143).** Without LibreOffice nothing draws them, so their visible text can't be checked against hidden formatting; they are refused as unsupported. **Workaround:** save the file as PDF. **Fix:** a renderer that needs no LibreOffice, then the PDF path's ink and OCR checks.
 
 ## Web pages and pastes (`pipeline/readers/web/`, `pipeline/readers/paste/`)
 

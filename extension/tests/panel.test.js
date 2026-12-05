@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { load, makeDocument } = require("./dom.js");
 
-// regression: D251
+// regression: D252
 test("Escape cancels a working turn after dialogs and overlays get priority", () => {
     const document = makeDocument();
     const handlers = [];

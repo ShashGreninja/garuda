@@ -47,7 +47,7 @@ class LineTag(StrEnum):
 
 
 class LineOrigin(StrEnum):
-    TEXT = "text"      # a text layer (PDF/DOCX/XLSX) or a plain-text file
+    TEXT = "text"      # a text layer (PDF) or a plain-text file
     IMAGE = "image"    # OCR of pixels only
 
 

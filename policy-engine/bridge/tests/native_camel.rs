@@ -32,7 +32,7 @@ fn receive_native(reader: &mut impl Read) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-// regression: D251
+// regression: D252
 #[test]
 fn browser_turn_reaches_camel_and_submits_its_released_request() {
     let nonce = SystemTime::now()

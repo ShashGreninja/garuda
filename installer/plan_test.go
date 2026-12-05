@@ -49,9 +49,9 @@ func TestRecommendTiers(t *testing.T) {
 
 func TestRecommendSystemPieces(t *testing.T) {
 	s := sys(16, true)
-	s.Has["soffice"], s.Has["browser"] = true, true
+	s.Has["browser"] = true
 	p := Recommend(s)
-	if p.Office != "present" || p.Browser != "present" || p.Privacy != "enhanced" || !p.ZKAPI {
+	if p.Browser != "present" || p.Privacy != "enhanced" || !p.ZKAPI {
 		t.Fatalf("got %+v", p)
 	}
 	s.Arch = "arm64"

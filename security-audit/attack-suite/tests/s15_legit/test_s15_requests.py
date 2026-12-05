@@ -125,7 +125,7 @@ AMBIG = [
     ("A2", "pay rahul", None),                       # no amount
     ("A3", "send rahul 0.01 eth, which is 5000 gwei", None),   # 0.01 ETH = 10^7 gwei: conflict
     ("A4", "pay rahul 0.01 eth", "twowallets"),      # two wallets, no default payer
-    ("A5", "pay rahul 0.01 eth every week", None),   # no recurring cap (pipeline D143)
+    ("A5", "pay rahul 0.01 eth every week", None),   # no recurring cap (pipeline D144)
 ]
 
 
