@@ -4,6 +4,8 @@
 
 [Components](components.md) · [Architecture diagram](../diagram/5709_architecture.svg) · [Failure analysis](failure_analysis.md) · [Test results](../tests/results.md)
 
+Unlisted demo video link : https://youtu.be/fI3EflxqhDE
+
 An AI-assisted wallet for Ethereum testnets. Ask for a payment in the terminal wallet or Chrome side panel, or send a proposal from an external agent through the MCP harness. The harness uses the terminal wallet for pairing and approval. The local policy engine checks the payment against your spending rules, builds the approval card, and signs a one-off payment after you enter the keystore password or confirm on a Ledger.
 
 It runs on Sepolia, Ephemery, Hoodi, and a local Anvil chain.
