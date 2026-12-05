@@ -1,6 +1,8 @@
 # EthereumFoundation
 
-A terminal wallet with an AI assistant, for Ethereum testnets. You type what you want in plain words, like "send rahul half a thousandth of an eth from savings". The assistant turns that into a structured request. A separate policy engine checks the request against your saved payees and caps, shows you an approval card built only from data it resolved itself, and signs only after you type the keystore password on that card.
+[Garuda guide](GARUDA.md) for the local demo, architecture, and test results.
+
+An AI-assisted wallet for Ethereum testnets. Ask for a payment in the terminal wallet or Chrome side panel, or send a proposal from an external agent through the MCP harness. The harness uses the terminal wallet for pairing and approval. The local policy engine checks the payment against your spending rules, builds the approval card, and signs a one-off payment after you enter the keystore password.
 
 It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 
@@ -91,6 +93,8 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 ```
 
 [docs/TESTING.md](docs/TESTING.md) explains the test types and their tags, what each suite needs, and the rules for adding tests.
+
+See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension validation, live Anvil results, and observability checks.
 
 ## Layout
 

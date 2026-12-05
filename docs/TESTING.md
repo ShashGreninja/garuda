@@ -73,6 +73,8 @@ def test_chunks_overlap_and_align_to_the_end(): ...
 
 ## Running
 
+The [wallet test findings](WALLET-TEST-FINDINGS.md) summarize the extension validation and December benchmarks, with links to the original methods and results.
+
 | Tier | Command | Needs |
 |---|---|---|
 | Fast (each commit, the parts you touched) | `uv run pytest -m "unit or regression" pipeline/tests/<area>`; `cargo test -p <crate> --lib`; `node --test extension/tests/*.test.js`; `(cd installer && go test ./...)` | — |

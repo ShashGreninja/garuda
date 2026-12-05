@@ -138,10 +138,11 @@ uv sync
 
 This downloads Python 3.14 if you don't have it and creates `.venv/` (about 420 MB; the injection classifiers run on onnxruntime, with no PyTorch). The wallet runs `.venv/bin/python` from this checkout (dev mode). On macOS the pipeline runs in a Seatbelt sandbox, so there is nothing else to install for it.
 
-Two downloads are needed once for attachments and web pages:
+Install the document classifier for attachments. Web pages and pasted text use a separate model. Both model downloads require authorized Hugging Face access. Web pages also need Playwright Chromium.
 
 ```sh
 uv run python -m pipeline.injection.download      # the document injection model, about 680 MB
+uv run python -m pipeline.injection.web_download  # the web and paste model
 uv run playwright install chromium                # the browser for reading web pages
 ```
 
@@ -258,7 +259,7 @@ wallet
 ```
 
 ```text
-add wallet savings ~/.foundry/keystores/savings
+/add wallet savings ~/.foundry/keystores/savings
 ```
 
 It asks for the policy password, then the keystore password, and copies the keystore to the engine still encrypted. Keep your own copy as a backup.
@@ -349,7 +350,7 @@ The first time `wallet` starts, it walks you through:
 1. **Models.** Open Preferences with F6. The planner (P-LLM) defaults to OpenRouter with `meta-llama/llama-3.3-70b-instruct`, and the extractor (Q-LLM) defaults to Ollama with `qwen2.5:7b-instruct` for reading files and pages locally. Enter your OpenRouter key in the planner's API key row to save and use these choices. If `OPENROUTER_API_KEY` is already set, press Enter on the Planner Provider row to save the choices. You can change either provider. The wallet saves model choices in `~/.config/wallet/models.json` and a key entered in Preferences in `~/.config/wallet/openrouter.key` (both mode `0600`).
 2. **Onboarding.** Your wallets, payees, caps and network.
 
-Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type `/allow reads` once so questions like "how much did I spend" work. `/help` lists everything.
+Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode, type `/allow reads` once to enable spending questions. Type `/help` for the command list.
 
 On an installed Mac, Garuda writes `~/.config/wallet/models.json` for you, so the first run only asks for the API key if the planner is remote.
 
@@ -499,7 +500,7 @@ The pipeline log, flow trace and history exports are where the table above says.
 
 Pick the smallest level that fixes your problem. Each level lists exactly what it deletes.
 
-> **Back up your keystores first.** If you deleted your own copy after `add wallet`, the engine's copy in `/var/lib/policy-engine/.foundry/keystores/` is the only one. Deleting it loses those funds for good.
+> **Back up your keystores first.** If you deleted your own copy after `/add wallet`, the engine's copy in `/var/lib/policy-engine/.foundry/keystores/` is the only one. Deleting it loses those funds for good.
 >
 > ```sh
 > sudo cp -a /var/lib/policy-engine/.foundry/keystores ~/pe-keystores-backup
@@ -544,7 +545,7 @@ sudo rm -rf /var/lib/policy-engine/.config/policy-engine /var/lib/policy-engine/
 sudo policy-engine/scripts/setup-engine-user.sh       # recreates the folders, asks for a new policy password, starts the service
 ```
 
-The keystores are still in the engine's home, but the new store doesn't know them. Add each one again with `add wallet <name> <file>`, from your backup. Under a name that the old store used, the engine renames the old copy to `<name>.orphan-<time>` and keeps it.
+The keystores are still in the engine's home. Add each one to the new store from your backup with `/add wallet <name> <file>`. If you reuse a wallet name, the engine keeps the old copy as `<name>.orphan-<time>`.
 
 On a Mac installed with Garuda, the engine's home is `/var/db/policy-engine` and launchd runs it:
 
