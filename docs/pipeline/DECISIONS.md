@@ -812,3 +812,27 @@ Supersedes D108's repository names and its "different accounts, so one token may
 ### D134. Clear conversation memory and detach files in the pipeline (`MVP-tux-commands`) (2026-12-04)
 
 The terminal wallet sends the `clear` and `detach` messages defined in [PIPELINE-STDIO.md](../PIPELINE-STDIO.md). Clearing the chat starts a fresh graph and clears earlier grounding text, masked addresses, result notes, and inline sources. Explicit attachments survive. Detaching removes the attached files’ handles from the pipeline, and subsequent attachments get fresh handles so a reference to an earlier file cannot select a newer file.
+
+### D135. Retry a program that fails the interpreter checker (`MVP-PenultimateFixes`) (2026-12-04)
+
+- **Why:** valid Python can still fall outside the interpreter language. The syntax-only retry missed unsupported calls and names beginning with an underscore.
+- **Choice:** the planner uses the static interpreter checker and gives the model one attempt to correct a rejected program. The interpreter applies the same check before execution. A second rejection ends the turn before any request is released.
+- **Tests:** `flows/test_turns.py` covers recovery from an unsupported batch comprehension and refusal after a second invalid program.
+
+### D136. Expand a shared payment value when the current request establishes its scope (`MVP-PenultimateFixes`) (2026-12-04)
+
+- **Why:** users can state one amount and asset for several recipients while the engine accepts one amount and asset per row.
+- **Choice:** the planner expands a singleton amount or asset in one literal pay call when the current request assigns the same value to the complete recipient list. The plan must match the typed recipients, amount and currency. The interpreter and release gate validate the resulting rows normally.
+- **Tests:** `flows/test_turns.py` checks uniform batches and rejects expansion for split totals, mixed units, and mismatched recipients or amounts.
+
+### D137. Resolve saved-payee batches from the engine directory (`MVP-PenultimateFixes`) (2026-12-04)
+
+- **Why:** permission to pay a saved group does not depend on naming every member individually. A reference to both the saved directory and a previous payment leaves the recipient group unclear.
+- **Choice:** a typed request to pay the saved directory uses the engine result to assemble one ordinary payment. The regular gate validates the payment and the policy engine retains the approval. A request that refers to both groups prompts for clarification before building a payment.
+- **Tests:** `flows/test_turns.py` checks recipient expansion, an unavailable directory, and conflicting recipient references.
+
+### D138. Confirm a recorded wallet payment before replay (`MVP-PenultimateFixes`) (2026-12-04)
+
+- **Choice:** `repeat my last payment` reads the latest recorded outgoing `pay` on the active network. `repeat payment #N` selects an earlier payment by recency. All rows for the selected run appear in one confirmation, using the recorded destination addresses and exact amounts. An unfinished or failed row is called out before the user chooses whether to replay the whole payment. A declined confirmation releases nothing.
+- **Boundary:** the pipeline runs a fixed SELECT through the existing wallet history query, outside the model and interpreter. Both front ends check the exact SELECT template and its numeric parameters. The ordinary approval still applies to the new payment.
+- **Tests:** `engine/test_payment_history.py` checks history grouping and ordering. `flows/test_turns.py` verifies confirmation, choosing another payment and declining a pending or failed transfer.

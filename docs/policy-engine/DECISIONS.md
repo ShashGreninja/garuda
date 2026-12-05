@@ -1706,3 +1706,7 @@ Selecting Codex installs its CLI if missing and registers the skill and MCP serv
 ### D245. Install and verify each Garuda coding client (`MVP-garuda-installer-harness`) (2026-12-04)
 
 Garuda installs missing Claude Code and Antigravity CLIs with the vendor installers and installs Gemini CLI with a private Node.js runtime and the official npm package. Claude Code and Antigravity expose the skill as a slash command. Gemini CLI receives a separate user command and a prompt to trust its workspace. The Windows connector writes host-side MCP settings that launch the existing WSL wallet server. Garuda reports conflicts with higher-priority user skills and keeps custom commands intact.
+
+### D246. Relay the fixed history SELECT for payment replay (`MVP-PenultimateFixes`) (2026-12-04)
+
+The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
