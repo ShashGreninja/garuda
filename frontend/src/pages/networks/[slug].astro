@@ -12,8 +12,8 @@ const { network, next } = Astro.props;
 
 <Layout title={network.name}>
   <section class="detail-hero paper" style={`--field:${network.color}`}>
-    <a class="wordmark" href="/">
-      Own<span>rail</span>
+    <a class="wordmark" href="/" aria-label="Garuda home">
+      Garuda
     </a>
     <h1>{network.name}</h1>
     <img

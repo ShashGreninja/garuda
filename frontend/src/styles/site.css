@@ -142,9 +142,9 @@ summary:focus-visible {
   display: grid;
   place-items: center;
   background: var(--paper);
-  min-width: 100px;
-  height: 75px;
-  padding: 8px 14px 12px;
+  min-inline-size: clamp(108px, 11vw, 156px);
+  block-size: clamp(66px, 6.6vw, 94px);
+  padding: 6px clamp(8px, 1.1vw, 16px) 12px;
   clip-path: polygon(0 0, 100% 0, 100% 100%, 76% 84%, 52% 99%, 27% 84%, 0 100%);
   list-style: none;
   transition: transform 0.2s;
@@ -160,7 +160,7 @@ summary:focus-visible {
 .menu summary span {
   border-top: 3px dotted;
   padding: 5px 9px;
-  font-size: 18px;
+  font-size: clamp(18px, 1.65vw, 24px);
 }
 .menu summary:focus-visible {
   background: #ffcc65;
@@ -185,30 +185,6 @@ summary:focus-visible {
 .menu[open] nav {
   animation: unfold 0.4s both;
 }
-.sound {
-  position: fixed;
-  bottom: 18px;
-  right: 22px;
-  z-index: 20;
-  border: 0;
-  border-radius: 40px;
-  background: var(--paper);
-  color: var(--ink);
-  font: bold 13px var(--body);
-  padding: 9px 14px;
-  box-shadow: var(--shadow);
-}
-.sound:before {
-  content: '♪';
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  margin-right: 5px;
-  background: var(--ink);
-  color: var(--paper);
-  border-radius: 50%;
-}
 .opening {
   background: var(--green);
   position: relative;
@@ -231,20 +207,26 @@ summary:focus-visible {
   font-size: clamp(18px, 2.2vw, 36px);
 }
 .wordmark {
-  font: bold clamp(26px, 3.3vw, 52px)/0.76 var(--body);
+  position: relative;
+  isolation: isolate;
+  inline-size: clamp(124px, 13vw, 208px);
+  aspect-ratio: 192 / 98;
+  font: bold clamp(14px, 1.51vw, 24px)/1 var(--body);
   text-align: center;
   text-transform: uppercase;
   display: inline-grid;
   place-content: center;
-  transform: rotate(-7deg);
-  background: var(--ink);
+  vertical-align: middle;
   color: var(--paper);
-  padding: 12px 22px 14px;
-  border-radius: 49% 46% 43% 37%;
-  letter-spacing: -0.09em;
+  letter-spacing: -0.04em;
 }
-.wordmark span {
-  display: block;
+.wordmark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--ink);
+  mask: url("/assets/eagle.svg") center / contain no-repeat;
 }
 .hero h1 {
   font-size: clamp(76px, min(17.6vw, 25.8vh), 340px);
@@ -311,12 +293,15 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 24px;
+  gap: 0.65em;
   background: var(--ink);
   color: var(--paper);
-  padding: 12px 22px;
-  font-size: 20px;
+  min-block-size: 56px;
+  max-inline-size: 100%;
+  padding: 14px clamp(22px, 2.5vw, 36px);
+  font-size: clamp(24px, 2.1vw, 30px);
   line-height: 1.2;
+  text-align: center;
   border: 0;
   transform: rotate(-2deg);
   transition: transform 0.22s;
@@ -665,6 +650,7 @@ article:nth-of-type(even) > .prop {
   flex-wrap: wrap;
   justify-content: center;
   gap: 16px 36px;
+  font-size: clamp(18px, 1.7vw, 24px);
   font-weight: bold;
 }
 .footer nav a:hover {
@@ -697,7 +683,7 @@ article:nth-of-type(even) > .prop {
   cursor: grabbing;
 }
 .back {
-  font-size: 18px;
+  font-size: clamp(21px, 1.9vw, 27px);
 }
 .inner-hero,
 .detail-hero {
@@ -714,6 +700,22 @@ article:nth-of-type(even) > .prop {
 .reading > p {
   max-width: 48ch;
   margin: 24px auto;
+}
+.inner-hero.demo-hero {
+  padding-block-end: clamp(44px, 6vw, 78px);
+}
+.demo-hero h1 {
+  margin-block-start: clamp(24px, 4vw, 58px);
+}
+.demo-hero > p {
+  margin-block: 18px 24px;
+}
+.demo-launch p {
+  max-width: 42ch;
+  margin: 16px auto 0;
+}
+.demo-launch a {
+  text-decoration: underline;
 }
 .detail-coin {
   width: min(340px, 55vw);
@@ -771,11 +773,22 @@ article:nth-of-type(even) > .prop {
 }
 .reading-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   justify-content: center;
 }
 .reading p {
   font-size: clamp(18px, 2vw, 25px);
+}
+.copy-action {
+  position: relative;
+}
+.copy-status {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline: 0;
+  font-size: 1rem;
+  line-height: 1.25;
 }
 [hidden] {
   display: none !important;
@@ -833,19 +846,8 @@ article:nth-of-type(even) > .prop {
     top: 15px;
     left: 12px;
   }
-  .menu summary {
-    min-width: 77px;
-    height: 56px;
-    padding: 4px 7px 9px;
-  }
-  .menu summary span {
-    font-size: 15px;
-  }
   .mast {
     gap: 12px;
-  }
-  .wordmark {
-    padding: 9px 18px 12px;
   }
   .traveller {
     width: min(53vw, 270px);
@@ -935,15 +937,9 @@ article:nth-of-type(even) > .prop {
   }
   .footer nav {
     gap: 11px 19px;
-    font-size: 15px;
   }
   .footer h2 {
     margin-top: 40px;
-  }
-  .sound {
-    right: 10px;
-    bottom: 11px;
-    padding: 6px 10px;
   }
   .inner-hero,
   .detail-hero {
@@ -960,9 +956,6 @@ article:nth-of-type(even) > .prop {
   }
   .reading {
     padding-block: 55px;
-  }
-  .reading-links {
-    flex-wrap: wrap;
   }
   .about {
     padding-block: 45px;
