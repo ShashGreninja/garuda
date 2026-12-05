@@ -2,7 +2,7 @@
 
 ## Install with Garuda on Linux
 
-The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04, Debian 12, Fedora 36 and newer releases of those distributions. See the [Linux installer guide](installer/README.md#the-offline-bundle) for how to build the bundle and what it contains.
+The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
 
 On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
 

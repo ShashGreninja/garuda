@@ -81,8 +81,8 @@ printf 'sudo ./garuda\n' >> "$TRACE"
 }
 
 const installerBuildTrace = "uv sync --locked\n" +
-	"uv run --no-sync python -m pipeline.injection.download --anonymous-first\n" +
-	"uv run --no-sync python -m pipeline.injection.web_download --anonymous-first\nbuild\nverify\n"
+	"uv run --no-sync python -m pipeline.injection.download\n" +
+	"uv run --no-sync python -m pipeline.injection.web_download\nbuild\nverify\n"
 
 func runInstallScript(t *testing.T, repo, entry, missingXcode, corrupt, dist string, args ...string) (string, string, error) {
 	t.Helper()

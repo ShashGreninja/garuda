@@ -25,7 +25,7 @@ The script downloads the pinned classifiers, builds for this Mac, and checks the
 
 To build and install on this Mac, run `installer-mac/install.sh`.
 
-The classifier downloads try anonymous access first. If Hugging Face denies access, they try `HF_TOKEN_DOCS` or `HF_TOKEN_WEB` for the corresponding classifier, followed by `HF_TOKEN` or your saved login. In an interactive terminal, the commands prompt for a token with hidden input if those credentials do not work.
+The classifier repositories are public, so the downloads are anonymous and need no Hugging Face token. Each file is checked against its pinned SHA-256.
 
 ## Build with custom assets
 
@@ -33,8 +33,8 @@ Use `installer-mac/build-bundle.sh` to supply your own release archives or a loc
 
 ```sh
 uv sync --locked
-uv run python -m pipeline.injection.download --anonymous-first
-uv run python -m pipeline.injection.web_download --anonymous-first
+uv run python -m pipeline.injection.download
+uv run python -m pipeline.injection.web_download
 ```
 
 The builder checks that both classifiers are on disk and match the checksums pinned in the repo. If it reports that a file `is missing or differs from its pin`, run the download command named in the error, then retry the build. A token without read permission for the corresponding repository cannot download that model.

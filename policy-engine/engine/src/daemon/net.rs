@@ -180,8 +180,20 @@ fn checked(ctx: &Ctx, data: &Data, pin: &Pin, name: &str) -> Result<(String, u64
                 format!("{} has no provider \"{name}\"", pin.name),
             )
         })?;
-    let id = cast::check(pin, &url).map_err(|e| stop("bad_rpc", format!("{e:#}")))?;
+    let id = cast::check(pin, &url).map_err(|e| rpc_failure(pin, e))?;
     Ok((name, id))
+}
+
+/// The chain-ID failure for a provider, with the local chain's start hint. Anvil isn't a
+/// service Garuda leaves running, so a connection refusal is the normal state until the user
+/// starts it.
+fn rpc_failure(pin: &Pin, e: anyhow::Error) -> Stop {
+    let hint = if pin.name == "anvil" {
+        ". Start the local chain with `garuda anvil` in another terminal, then choose the network again"
+    } else {
+        ""
+    };
+    stop("bad_rpc", format!("{e:#}{hint}"))
 }
 
 fn active_mut<'a>(ctx: &Ctx, data: &'a mut Data) -> &'a mut Active {
@@ -250,7 +262,7 @@ pub fn add_rpc(
     }
     let shown = format!("{name} on {}: {}", pin.name, cast::redact(&url));
     policy_password(c, re, store, "add an RPC provider", vec![shown])?;
-    let id = cast::check(pin, &url).map_err(|e| stop("bad_rpc", format!("{e:#}")))?;
+    let id = cast::check(pin, &url).map_err(|e| rpc_failure(pin, e))?;
     store.data.rpcs.push(Rpc {
         network: pin.name.into(),
         name: name.clone(),
@@ -406,6 +418,24 @@ mod tests {
             chain_id: 0,
             rpc_url: url.into(),
         }
+    }
+
+    // regression: policy-engine D272
+    #[test]
+    fn a_dead_anvil_provider_says_how_to_start_it() {
+        let e = anyhow::anyhow!("cast chain-id failed: connection refused");
+        let anvil = rpc_failure(cast::pin("anvil").unwrap(), e);
+        assert_eq!(anvil.code, "bad_rpc");
+        assert!(anvil.message.contains("garuda anvil"), "{}", anvil.message);
+        let sepolia = rpc_failure(
+            cast::pin("sepolia").unwrap(),
+            anyhow::anyhow!("cast chain-id failed"),
+        );
+        assert!(
+            !sepolia.message.contains("garuda anvil"),
+            "{}",
+            sepolia.message
+        );
     }
 
     #[test]

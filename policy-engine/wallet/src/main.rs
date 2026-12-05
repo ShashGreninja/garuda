@@ -71,6 +71,8 @@ fn main() -> Result<()> {
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut add_wallet = None;
+    let mut ensure_wallet = false;
+    let mut check_install = false;
     let mut reuse_existing = false;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
@@ -86,8 +88,10 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
+            "--check-install" => check_install = true,
             // Garuda's install (D229): register a keystore without the TUI.
-            "add-wallet" => {
+            "add-wallet" | "ensure-wallet" => {
+                ensure_wallet = a == "ensure-wallet";
                 let name = args.next().context("add-wallet needs a name")?;
                 let path = args.next().context("add-wallet needs a keystore file")?;
                 add_wallet = Some((name, path));
@@ -100,7 +104,8 @@ fn main() -> Result<()> {
             "-h" | "--help" => {
                 println!(
                     "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
-                     wallet [--socket PATH] add-wallet NAME KEYSTORE [--reuse-existing]\n\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE [--reuse-existing]\n\
+                     wallet [--socket PATH] --check-install\n\n\
                      add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
                      passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\
                      --reuse-existing accepts a registered wallet whose name and address match.\n\n\
@@ -123,7 +128,22 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    if check_install {
+        return check_installed_pipeline(mode);
+    }
     if let Some((name, path)) = add_wallet {
+        if ensure_wallet {
+            anyhow::ensure!(
+                mode == helper::Mode::Setgid,
+                "ensure-wallet requires the installed wallet"
+            );
+            if addwallet::ensure_registered(stream, &name, &path)? {
+                println!("{name}");
+            } else {
+                println!("conflict:{name}");
+            }
+            return Ok(());
+        }
         let keystore = read_keystore(&path)?;
         let path = expand(&path)?;
         let mut derive_address = || addwallet::derive_address(&path, &name);
@@ -239,6 +259,45 @@ fn main() -> Result<()> {
 }
 
 const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
+
+/// Garuda verifies the engine connection under the owner's credentials and sends a local
+/// hello through the same sandboxed launcher used by the interactive wallet.
+fn check_installed_pipeline(mode: helper::Mode) -> Result<()> {
+    use std::process::Stdio;
+
+    if mode != helper::Mode::Setgid {
+        bail!("the installed wallet did not start in setgid mode");
+    }
+    let session = helper::Session::new()?;
+    let mut child = helper::Launch::new(mode, None)
+        .command(&session.0, &[])?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("start the installed pipeline")?;
+    let sent = child
+        .stdin
+        .take()
+        .context("open pipeline input")?
+        .write_all(
+            b"{\"type\":\"hello\",\"id\":\"garuda-check\",\"version\":1,\"mode\":\"setgid\"}\n",
+        );
+    if let Err(err) = sent {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err).context("send the pipeline hello");
+    }
+    let out = child
+        .wait_with_output()
+        .context("read the pipeline hello")?;
+    let ready = std::str::from_utf8(&out.stdout)?.lines().any(|line| {
+        matches!(helper::parse(line), Ok(FromPipe::Hello { re, documents: true, web: true }) if re == "garuda-check")
+    });
+    if !out.status.success() || !ready {
+        bail!("the sandboxed pipeline did not confirm its document and web dependencies");
+    }
+    Ok(())
+}
 
 /// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
 /// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
@@ -1533,7 +1592,7 @@ impl App {
         if self.caps().is_some_and(|(documents, _)| !documents) {
             let mode = self.mode();
             return Err(match mode {
-                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
+                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download`.".into(),
                 helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
             });
         }
@@ -3651,9 +3710,12 @@ impl App {
                 }
                 // The default wallet: `--payer`, a `use wallet` pick, else the first one. One
                 // that was removed falls back to the first.
-                if self.payer.as_ref().is_none_or(|p| !payers.contains(p)) {
-                    self.payer = payers.first().cloned();
-                }
+                self.payer = self
+                    .payer
+                    .as_ref()
+                    .and_then(|p| payers.iter().find(|name| name.eq_ignore_ascii_case(p)))
+                    .or_else(|| payers.first())
+                    .cloned();
                 if self.ready.is_none() {
                     if payers.is_empty() {
                         self.say(
@@ -8248,6 +8310,34 @@ mod tests {
         type_in(&mut app, "/use wallet Savings");
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
         assert_eq!(app.payer.as_deref(), Some("savings"));
+    }
+
+    // regression: policy-engine D248
+    #[test]
+    fn ready_keeps_the_explicit_payer_with_different_case() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("TESTS".into()));
+        app.engine(FromEngine::Ready {
+            re: "ready".into(),
+            version: engine_proto::VERSION,
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            rpc: "publicnode".into(),
+            networks: vec![],
+            payers: vec!["first".into(), "tests".into()],
+            password_set: true,
+            pipeline_reads: true,
+            watchdog: true,
+            tor: true,
+            cancel_due: vec![],
+            flagged: false,
+        });
+        assert_eq!(app.payer.as_deref(), Some("tests"));
+        app.pending.insert("slow-rpc".into(), Kind::Caps);
+        assert!(app.run_command("/help"));
+        assert!(logged(&app, Who::Table, "/help"));
+        assert!(app.pending.contains_key("slow-rpc"));
     }
 
     #[test]

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -45,19 +47,56 @@ type Installer struct {
 	Owner    string
 	Done     atomic.Int64
 
-	aptUpdated bool
-	hosts      []string // native-host registrations written, kept in the record
+	aptUpdated      bool
+	hosts           []string // native-host registrations written, kept in the record
+	installLauncher bool
+	stageDir        string
+	staged          map[string]string
+	downloadTime    atomic.Int64
+	swap            temporarySwap
 }
 
 // Record is what an install leaves in recordPath, so uninstall knows what it wrote.
 type Record struct {
-	Release     string            `json:"release"`
-	Owner       string            `json:"owner"`
-	Privacy     string            `json:"privacy"`
-	Facts       map[string]string `json:"facts"`
-	Components  map[string]string `json:"components"` // id -> version
-	NativeHosts []string          `json:"native_hosts"`
-	Installed   string            `json:"installed"`
+	Release         string            `json:"release"`
+	Owner           string            `json:"owner"`
+	Privacy         string            `json:"privacy"`
+	Facts           map[string]string `json:"facts"`
+	Components      map[string]string `json:"components"` // id -> version
+	NativeHosts     []string          `json:"native_hosts"`
+	Installed       string            `json:"installed"`
+	State           string            `json:"state,omitempty"`
+	LastStep        string            `json:"last_step,omitempty"`
+	ManagedLauncher bool              `json:"managed_launcher,omitempty"`
+}
+
+func (in *Installer) prepare(selected []Component) error {
+	if err := checkDisk(selected); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(downloads, 0o700); err != nil {
+		return err
+	}
+	// Reuse only archives whose contents still match their signed digest.
+	in.stageDir = filepath.Join(downloads, "stage")
+	in.staged = make(map[string]string)
+	for _, c := range selected {
+		if c.URL == "" {
+			continue
+		}
+		directory := filepath.Join(in.stageDir, c.SHA256)
+		file := filepath.Join(directory, path.Base(strings.SplitN(c.URL, "?", 2)[0]))
+		if checkFile(file, c.SHA256) == nil {
+			in.staged[c.ID] = file
+			continue
+		}
+		file, err := in.fetchInto(c, directory)
+		if err != nil {
+			return fmt.Errorf("prepare %s: %w", c.ID, err)
+		}
+		in.staged[c.ID] = file
+	}
+	return nil
 }
 
 // Component installs one component, by its kind.
@@ -69,9 +108,13 @@ func (in *Installer) Component(c Component) error {
 	case len(c.Packages) > 0:
 		return in.packages(c.Packages[in.Family])
 	}
-	file, err := in.fetch(c)
-	if err != nil {
-		return err
+	file := in.staged[c.ID]
+	if file == "" {
+		var err error
+		file, err = in.fetch(c)
+		if err != nil {
+			return err
+		}
 	}
 	if c.Dest != "" {
 		if err := unpack(file, c.Dest); err != nil {
@@ -87,6 +130,9 @@ func (in *Installer) Component(c Component) error {
 			return fmt.Errorf("%s: %w", c.ID, err)
 		}
 	}
+	if in.staged[c.ID] != "" {
+		return nil
+	}
 	return os.Remove(file)
 }
 
@@ -95,13 +141,20 @@ func (in *Installer) Component(c Component) error {
 // that is a file name is copied from the manifest's folder (an offline bundle) and checked the
 // same way; the copy is what gets unpacked and removed, never the bundle's file.
 func (in *Installer) fetch(c Component) (string, error) {
-	if err := os.MkdirAll(downloads, 0o700); err != nil {
+	return in.fetchInto(c, downloads)
+}
+
+func (in *Installer) fetchInto(c Component, directory string) (string, error) {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return "", err
 	}
 	var body io.Reader
 	base := path.Base(c.URL)
 	if remote(c.URL) {
-		resp, err := http.Get(c.URL)
+		started := time.Now()
+		defer func() { in.downloadTime.Add(int64(time.Since(started))) }()
+		client := &http.Client{Timeout: 45 * time.Minute}
+		resp, err := client.Get(c.URL)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", c.ID, err)
 		}
@@ -124,7 +177,7 @@ func (in *Installer) fetch(c Component) (string, error) {
 		defer f.Close()
 		body = f
 	}
-	name := filepath.Join(downloads, base)
+	name := filepath.Join(directory, base)
 	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", err
@@ -155,24 +208,52 @@ func (in *Installer) packages(names string) error {
 	if in.Family != "deb" && in.Family != "rpm" {
 		return fmt.Errorf("no package manager for distribution family %q", in.Family)
 	}
+	var pkgs []string
+	for _, name := range strings.Fields(names) {
+		installed := false
+		for _, candidate := range strings.Split(name, "|") {
+			if in.Family == "deb" {
+				installed = probeOutput("dpkg-query", "-W", "-f=${db:Status-Status}", candidate) == "installed"
+			} else {
+				installed = exec.Command("rpm", "-q", candidate).Run() == nil
+			}
+			if installed {
+				break
+			}
+		}
+		if !installed {
+			pkgs = append(pkgs, name)
+		}
+	}
+	if len(pkgs) == 0 {
+		return nil
+	}
 	if in.Family == "deb" && !in.aptUpdated {
 		if err := run("apt-get", "update", "-q"); err != nil {
 			return err
 		}
 		in.aptUpdated = true
 	}
-	var pkgs []string
-	for _, name := range strings.Fields(names) {
+	for i, name := range pkgs {
 		p, err := pick(in.Family, strings.Split(name, "|"))
 		if err != nil {
 			return err
 		}
-		pkgs = append(pkgs, p)
+		pkgs[i] = p
 	}
 	if in.Family == "deb" {
-		return run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
+		err := run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
+		if err == nil {
+			// The .debs are installed; the cached copies only take disk on a small guest.
+			_ = run("apt-get", "clean")
+		}
+		return err
 	}
-	return run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
+	err := run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
+	if err == nil {
+		_ = run("dnf", "clean", "packages")
+	}
+	return err
 }
 
 func pick(family string, alts []string) (string, error) {
@@ -191,7 +272,9 @@ func pick(family string, alts []string) (string, error) {
 // tests can answer). apt names a pure virtual package without a candidate: that isn't enough.
 var available = func(family, name string) bool {
 	if family == "deb" {
-		out, err := exec.Command("apt-cache", "policy", name).Output()
+		cmd := exec.Command("apt-cache", "policy", name)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
 		return err == nil && strings.Contains(string(out), "Candidate:") && !strings.Contains(string(out), "Candidate: (none)")
 	}
 	out, err := exec.Command("dnf", "-q", "repoquery", name).Output()
@@ -295,18 +378,25 @@ func put(root *os.Root, name string, mode fs.FileMode, link string, r io.Reader)
 		_ = root.Remove(name)
 		return root.Symlink(link, name)
 	case mode.IsRegular():
-		f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+		// Linux rejects writing to a running executable. Replace its directory entry only
+		// after the new file is complete so existing processes can keep using the old inode.
+		tmp := path.Join(path.Dir(name), ".garuda-"+rand.Text())
+		f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
+		defer root.Remove(tmp)
 		_, err = io.Copy(f, r)
+		if err == nil {
+			err = f.Chmod(perm)
+		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
-		if err == nil {
-			err = root.Chmod(name, perm) // an existing file keeps its old mode otherwise
+		if err != nil {
+			return err
 		}
-		return err
+		return root.Rename(tmp, name)
 	}
 	return nil // devices, fifos: never needed, never written
 }
@@ -370,14 +460,81 @@ func tail(b []byte) string {
 }
 
 func (in *Installer) saveRecord(selected []Component) error {
+	prev, _ := loadRecord()
 	r := Record{Release: in.Manifest.Release, Owner: in.Owner, Privacy: in.Plan.Privacy,
-		Facts: in.Plan.Facts(in.Family), Components: map[string]string{}, NativeHosts: in.hosts,
-		Installed: time.Now().UTC().Format(time.RFC3339)}
+		Facts: in.Plan.Facts(in.Family), Components: map[string]string{}, NativeHosts: prev.NativeHosts,
+		ManagedLauncher: prev.ManagedLauncher || in.installLauncher, State: "installing"}
+	if selected != nil {
+		r.State = "onboarding"
+		r.LastStep = "system setup"
+	}
+	r.NativeHosts = mergeNativeHosts(r.NativeHosts, in.hosts)
 	for _, c := range selected {
 		r.Components[c.ID] = c.Version
 	}
-	b, _ := json.MarshalIndent(r, "", "  ")
-	return os.WriteFile(recordPath, append(b, '\n'), 0o644)
+	return writeRecord(r)
+}
+
+func (in *Installer) recordStep(label string, component Component) error {
+	r, err := loadRecord()
+	if err != nil {
+		return err
+	}
+	r.LastStep = label
+	r.NativeHosts = mergeNativeHosts(r.NativeHosts, in.hosts)
+	if component.ID != "" {
+		r.Components[component.ID] = component.Version
+	}
+	return writeRecord(r)
+}
+
+func mergeNativeHosts(previous, current []string) []string {
+	for _, name := range current {
+		if !slices.Contains(previous, name) {
+			previous = append(previous, name)
+		}
+	}
+	return previous
+}
+
+func markInstallComplete() error {
+	r, err := loadRecord()
+	if err != nil {
+		return err
+	}
+	r.State = "complete"
+	r.Installed = time.Now().UTC().Format(time.RFC3339)
+	if err := writeRecord(r); err != nil {
+		return err
+	}
+	return removeStagedArchives()
+}
+
+// removeStagedArchives drops the release files the install staged. They are kept while an
+// interrupted install can still be resumed; once it is complete they only duplicate what is
+// already unpacked.
+func removeStagedArchives() error {
+	if downloads == "" {
+		return nil
+	}
+	return os.RemoveAll(downloads)
+}
+
+func writeRecord(r Record) error {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(InstallRoot, ".install-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(append(b, '\n'))
+	if err := errors.Join(writeErr, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), recordPath)
 }
 
 func loadRecord() (Record, error) {

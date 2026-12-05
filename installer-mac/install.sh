@@ -52,9 +52,9 @@ cd "$(dirname "$0")/.."
 root=$PWD
 uv sync --locked
 INJECTION_MODEL_DIR="$root/pipeline/injection/models/injection_classifier" \
-    uv run --no-sync python -m pipeline.injection.download --anonymous-first
+    uv run --no-sync python -m pipeline.injection.download
 WEB_INJECTION_MODEL_DIR="$root/pipeline/injection/models/web_classifier" \
-    uv run --no-sync python -m pipeline.injection.web_download --anonymous-first
+    uv run --no-sync python -m pipeline.injection.web_download
 
 if [[ $build_only == yes ]]; then
     dist=${GARUDA_BUNDLE_DIST:-$root/installer-mac/dist}

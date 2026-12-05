@@ -1793,3 +1793,43 @@ The Mac builder ignores legacy images in custom asset folders. Garuda also omits
 ### D263. Save a verified macOS bundle from the source installer (`MVP_garuda_mac_parity`) (2026-12-05)
 
 `installer-mac/install.sh --build-only` uses the same prerequisite checks and pinned classifiers as the build-and-install command. It builds in a temporary directory under the destination, then verifies the archive and publishes its checksum before the archive. Both files use their release names, and publication fails if either name already exists. Running the wrapper without arguments still extracts the verified archive and starts Garuda with sudo.
+
+### D264. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
+
+The Linux release uses a signed production manifest embedded in the launcher and a single `.run` handoff. The HTTPS bootstrap verifies the signed release checksum. The release workflow builds from a clean tag and creates a draft for host testing. Garuda requires x86-64, glibc 2.35, systemd and Landlock ABI 4. It verifies and stages selected files before changing system packages, records completed steps, and verifies the setgid wallet, engine connection and sandboxed pipeline hello before completing onboarding. Maximum privacy sets up zkAPI on Sepolia. Non-systemd support requires its own hardened service integration.
+
+### D265. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
+
+Reinstalling Garuda could fail with `text file busy` when a wallet MCP process was using the bundled Python interpreter. Garuda now writes each regular file to a sibling temporary file and renames it into place once the write is complete. Linux keeps the old executable available to running processes and uses the replacement for new launches.
+
+### D266. Keep Garuda onboarding resumable in low-resource guests (`MVP-garuda-installer`) (2026-12-05)
+
+The release artifact is the install path for VirtualBox guests. The local source builder checks tools and storage first and limits Cargo jobs on low-memory builders. The installer defers Chromium and LibreOffice by default and batches distro packages. Tor and zkAPI can remain pending with their selected privacy level intact. `--resume` runs the installed wallet checks again and continues onboarding without unpacking the core components. Garuda accepts a unique case-insensitive keystore match, checks the address before reusing a registered wallet, and clears queued terminal input between sudo and wallet setup.
+
+### D267. Default to the Full Garuda install (`MVP-garuda-installer`) (2026-12-05)
+
+Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web reading. Garuda reuses existing Writer and Calc tools and the exact bundled Chromium revision, including across releases that share that revision. Quick skips both installs and keeps existing copies. This replaces D266's decision to defer both components by default.
+
+### D268. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda limits parallel work and lowers the priority of its own processes on small guests. On low-memory ext4 systems with little or no swap and enough free storage, Garuda can allocate 1 GiB of temporary swap in a root-owned directory. The source builder does this only if already running as root or sudo allows the action without a password prompt. Cleanup removes only Garuda's file after detaching it, and defers when paging it back would put the guest under memory pressure. Garuda leaves the guest's own swap and boot configuration alone.
+
+### D269. Qualify the signed artifact in a fresh desktop guest (`MVP-garuda-installer`) (2026-12-05)
+
+Private test tags produce signed Actions artifacts only after tester access is approved. Public drafts require separate redistribution approval and anonymous access to both classifier pins. Source builds use one in-memory credential session and print exact handoff paths. Qualification records the shipped file's checksum and separate install timings on a fresh, resource-constrained desktop guest.
+
+### D270. Read documents without LibreOffice (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda no longer installs LibreOffice or offers the Full and Quick install profiles. The pipeline reads PDFs, images and text files; Word and Excel files are refused (pipeline D143). The installation map keeps the headless Chromium row for web reading and reuses an installed revision that matches. This supersedes D267.
+
+### D271. Drop the staged release files when an install completes (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda stages each selected archive under `/opt/garuda/.downloads` so an interrupted install can be retried without another download. A completed install kept those archives, and the package manager kept its downloaded packages, although both duplicate what is already installed. Completion now removes the staging directory, and a package install cleans its cache afterwards. An interrupted install keeps them, so `--resume` and a rerun still reuse the files.
+
+### D272. Say how to start Anvil when its provider is unreachable (`MVP-garuda-installer`) (2026-12-05)
+
+The wallet's `/network anvil` check failed with cast's connection error when the local chain wasn't running, which doesn't say that Anvil starts on demand. The network check now adds the `garuda anvil` command when it can't read the anvil provider's chain ID. Other networks keep the plain error.
+
+### D273. Build Garuda without a Hugging Face token (`MVP-garuda-installer`) (2026-12-05)
+
+Both classifier repositories are public (pipeline D146), so `installer/fetch-classifiers.py` downloads them anonymously and has no token, prompt or `--anonymous` mode. `build-bundle.sh` no longer clears token variables, and the release workflow drops `GARUDA_HF_READ_TOKEN`: private test tags and public drafts fetch the classifiers the same way. This replaces D269's one in-memory credential session. The redistribution and tester-access approvals in the workflow are unchanged. Tests: `installer/test_fetch_classifiers.py`.

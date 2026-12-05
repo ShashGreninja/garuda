@@ -155,4 +155,4 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: the document model (D117; v3.3, `goohhhhhhh/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is private: the download takes a Hugging Face token from `$HF_TOKEN_DOCS` (else `$HF_TOKEN`) or asks for one on the terminal (D108).
+Model: the document model (D117; v3.3, `goohhhhhhh/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is public: the download is anonymous (D146).

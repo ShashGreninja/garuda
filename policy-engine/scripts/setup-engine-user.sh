@@ -130,9 +130,7 @@ install_pipeline() {
   if $PACKAGED_BROWSERS && [[ -f $REPO/unpacked-build && ! -d $REPO/classifier ]]; then
     echo "This package has no bundled document classifier. Document reads require an installed classifier."
   else
-    # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
-    # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
-    # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
+    # Both model repositories are public (pipeline D146): the downloads are anonymous, no token.
     INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
     # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
     # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).

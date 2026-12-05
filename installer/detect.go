@@ -53,7 +53,7 @@ func Detect() System {
 		s.Has[name] = err == nil
 	}
 	s.Has["systemd"] = exists("/run/systemd/system")
-	s.Has["browser"] = len(glob(InstallRoot+"/browsers/chromium_headless_shell-*")) > 0
+	s.Has["browser"] = len(glob(pipelineRoot+"/browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")) > 0
 	return s
 }
 

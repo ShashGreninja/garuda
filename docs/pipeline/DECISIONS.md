@@ -874,3 +874,7 @@ A `recurring` request's `caps` is the most one deduction may ever be, and the en
 ### D145. Try anonymous model downloads in the Mac source installer (`MVP_garuda_mac_parity`) (2026-12-05)
 
 The Mac source installer passes `--anonymous-first` to each model download command. Verified local files skip the download. The Hub receives credentials only after it denies anonymous access, and network errors do not trigger a token prompt. The pinned files and the default credential order for other callers stay the same.
+
+### D146. The classifier repositories are public; downloads send no token (`MVP-garuda-installer`) (2026-12-05)
+
+Both pinned classifier repositories, `goohhhhhhh/650` (documents) and `goohhhhhhh/2.9` (web and paste), are public, and both pinned revisions download anonymously. `download.py` and `web_download.py` now call `hf_hub_download` with `token=False`, so no token is read from the environment or a saved login and none is asked for. `injection/hf_token.py`, its tests, the `HF_TOKEN_DOCS`/`HF_TOKEN_WEB` variables and the CI secrets are removed. The SHA-256 pins still check every file, so a public repository changes who can download, not what is accepted. This supersedes the token handling of D108 and D109, and D145's anonymous-first mode for the Mac installer (`installer-mac/install.sh` and `setup-mac.md` no longer pass `--anonymous-first`), and fixes INADEQUACIES 45. Tests: `pipeline/tests/ingest/test_documents.py` (every download is anonymous).

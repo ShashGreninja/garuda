@@ -170,7 +170,7 @@ def unique_object(pairs):
 
 
 def json_settings(raw, agent, wallet, remove, distro=None):
-    config = json.loads(raw, object_pairs_hook=unique_object) if raw is not None else {}
+    config = json.loads(raw, object_pairs_hook=unique_object) if raw and raw.strip() else {}
     if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
         raise ValueError("expected an object for settings and for mcpServers")
     servers = config.get("mcpServers", {})
@@ -361,7 +361,8 @@ def main():
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         # JSON and TOML error objects may echo the user's settings. Report only the file type.
         if isinstance(exc, (json.JSONDecodeError, tomllib.TOMLDecodeError, UnicodeError)):
-            parser.exit(1, "Agent settings are invalid. Fix the config file and try again.\n")
+            config_path = (args.windows_profile or home) / TARGETS[args.agent][0]
+            parser.exit(1, f"Agent settings are invalid in {config_path}. Fix the file and retry.\n")
         parser.exit(1, f"{exc}\n")
     if not args.remove and not args.no_instructions:
         print("Restart your agent and use the garuda skill. Use wallet --agent to start the wallet manually.")

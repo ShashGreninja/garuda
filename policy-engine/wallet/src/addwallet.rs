@@ -23,8 +23,84 @@ pub enum Registration {
     Existing(String),
 }
 
+/// `false` means the selected file decrypts to a different address from the registered name.
+pub fn ensure_registered(mut stream: UnixStream, name: &str, path: &str) -> Result<bool> {
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    stream.write_all(&engine_proto::line(&ToEngine::Hello {
+        id: "garuda-hello".into(),
+        version: engine_proto::VERSION,
+    }))?;
+    stream.write_all(&engine_proto::line(&ToEngine::Query {
+        id: "garuda-directory".into(),
+        query: Query::Directory,
+    }))?;
+    let mut directory = None;
+    for line in BufReader::new(&stream).lines() {
+        if let FromEngine::Done {
+            re,
+            ok,
+            message,
+            data,
+            ..
+        } = serde_json::from_str(&line?)?
+            && re == "garuda-directory"
+        {
+            anyhow::ensure!(ok, "could not check registered wallets: {message}");
+            directory = Some(data);
+            break;
+        }
+    }
+    stream.set_read_timeout(None)?;
+    let directory = directory.context("policy engine did not return registered wallets")?;
+    let payers = directory["payers"]
+        .as_array()
+        .context("invalid wallet directory")?;
+    if let Some(wallet) = payers.iter().find(|w| {
+        w["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }) {
+        eprintln!(
+            "Wallet {name} is already registered. Enter the selected Foundry keystore password to confirm it is the same wallet."
+        );
+        let output = std::process::Command::new("/opt/garuda/foundry/cast")
+            .args(["wallet", "address", "--keystore", path])
+            .stdin(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .context("check the Foundry keystore address")?;
+        let address = std::str::from_utf8(&output.stdout)?.trim();
+        anyhow::ensure!(
+            output.status.success() && !address.is_empty(),
+            "could not unlock the selected keystore"
+        );
+        let registered = wallet["address"]
+            .as_str()
+            .context("registered wallet has no address")?;
+        return Ok(registered.eq_ignore_ascii_case(address));
+    }
+    let keystore = crate::read_keystore(path)?;
+    submit(stream, name, &keystore, None, &mut ask_terminal)?;
+    Ok(true)
+}
+
 /// Adds `name` with `keystore`, answering each prompt through `ask`; returns the address and whether a registration was added.
 pub fn drive(
+    stream: UnixStream,
+    name: &str,
+    keystore: &Value,
+    derive_existing_address: Option<&mut dyn FnMut() -> Result<String>>,
+    ask: &mut dyn FnMut(&Prompt) -> Result<Answer>,
+) -> Result<Registration> {
+    let mut out = stream.try_clone()?;
+    out.write_all(&engine_proto::line(&ToEngine::Hello {
+        id: "hello".into(),
+        version: engine_proto::VERSION,
+    }))?;
+    submit(stream, name, keystore, derive_existing_address, ask)
+}
+
+fn submit(
     stream: UnixStream,
     name: &str,
     keystore: &Value,
@@ -33,10 +109,6 @@ pub fn drive(
 ) -> Result<Registration> {
     let mut out = stream.try_clone()?;
     let mut send = |m: &ToEngine| out.write_all(&engine_proto::line(m));
-    send(&ToEngine::Hello {
-        id: "hello".into(),
-        version: engine_proto::VERSION,
-    })?;
     let request =
         json!({"intent": "wallet", "action": "add", "name": name, "requested_at": crate::now()});
     send(&ToEngine::Submit {

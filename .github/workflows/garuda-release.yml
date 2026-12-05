@@ -1,0 +1,139 @@
+name: Build Garuda Linux release
+
+on:
+  push:
+    tags:
+      - 'garuda-v*'
+      - 'garuda-test-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing garuda-v or garuda-test-v tag to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  GARUDA_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    environment: ${{ startsWith(inputs.tag || github.ref_name, 'garuda-test-v') && 'garuda-test' || 'garuda-release' }}
+    outputs:
+      release_repo: ${{ steps.destination.outputs.repo }}
+      private: ${{ steps.policy.outputs.private }}
+    steps:
+      - name: Check artifact access policy
+        id: policy
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          PRIVATE_APPROVED: ${{ vars.GARUDA_PRIVATE_ARTIFACT_APPROVED }}
+          PUBLIC_APPROVED: ${{ vars.GARUDA_REDISTRIBUTION_APPROVED }}
+        run: |
+          [[ $GARUDA_RELEASE_TAG =~ ^garuda-(test-)?v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          if [[ $GARUDA_RELEASE_TAG == garuda-test-* ]]; then
+            [[ $REPO_PRIVATE == true && $PRIVATE_APPROVED == true ]] || { echo 'Private classifier artifacts require a private repository and approved tester access.' >&2; exit 1; }
+            echo 'private=true' >> "$GITHUB_OUTPUT"
+          else
+            [[ $PUBLIC_APPROVED == true ]] || { echo 'Classifier redistribution must be approved before building a public draft.' >&2; exit 1; }
+            echo 'private=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.GARUDA_RELEASE_TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+          cache-dependency-path: installer/go.sum
+      - uses: astral-sh/setup-uv@v6
+      - name: Select the public release repository
+        if: steps.policy.outputs.private == 'false'
+        id: destination
+        env:
+          CONFIGURED_REPO: ${{ vars.GARUDA_PUBLIC_RELEASE_REPOSITORY }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          repo=${CONFIGURED_REPO:-$SOURCE_REPO}
+          [[ $repo =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          if ! curl -fsS "https://api.github.com/repos/$repo" | jq -e '.private == false' >/dev/null; then
+            echo "::error::Set GARUDA_PUBLIC_RELEASE_REPOSITORY to an anonymously accessible GitHub repository"
+            exit 1
+          fi
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+      - name: Check installer
+        working-directory: installer
+        run: go vet ./... && go test ./... && bash ./test-release.sh
+      - name: Fetch pinned classifiers (public repositories, anonymous; policy-engine D273)
+        run: |
+          uv sync --frozen
+          uv run --no-sync python -I installer/fetch-classifiers.py
+      - name: Build and sign the bundle
+        env:
+          ENGINE: docker
+          GARUDA_RELEASE_REPOSITORY: ${{ steps.destination.outputs.repo }}
+          GARUDA_SIGNING_PEM: ${{ secrets.GARUDA_RELEASE_SIGNING_KEY }}
+          GARUDA_PRIVATE_BUILD: ${{ steps.policy.outputs.private }}
+          GARUDA_CLASSIFIERS_PREFETCHED: '1'
+        run: |
+          if [ -z "$GARUDA_SIGNING_PEM" ]; then
+            echo "::error::Configure an Ed25519 signing key in the garuda-release environment"
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$GARUDA_SIGNING_PEM" >"$key"
+          unset GARUDA_SIGNING_PEM
+          GARUDA_RELEASE_SIGNING_KEY="$key" installer/build-bundle.sh
+      - name: Verify the shipped file
+        working-directory: installer/dist
+        run: |
+          openssl pkeyutl -verify -pubin -rawin -inkey garuda-release.pub \
+            -in garuda-linux-amd64.run.sha256 -sigfile garuda-linux-amd64.run.sha256.sig
+          sha256sum --strict -c garuda-linux-amd64.run.sha256
+          sh ./garuda-linux-amd64.run --check-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.policy.outputs.private == 'true' && 'garuda-private-test-linux-amd64' || 'garuda-linux-amd64' }}
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            installer/dist/install.sh
+            installer/dist/garuda-release.pub
+            installer/dist/garuda-linux-amd64.run*
+
+  draft-release:
+    needs: build
+    if: needs.build.outputs.private == 'false'
+    runs-on: ubuntu-24.04
+    environment: garuda-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: garuda-linux-amd64
+      - name: Create a draft release for compatibility testing
+        env:
+          GH_TOKEN: ${{ needs.build.outputs.release_repo == github.repository && github.token || secrets.GARUDA_PUBLIC_RELEASE_TOKEN }}
+          GH_REPO: ${{ needs.build.outputs.release_repo }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          verify_tag=()
+          if [[ $GH_REPO == "$SOURCE_REPO" ]]; then
+            verify_tag=(--verify-tag)
+          elif [[ -z $GH_TOKEN ]]; then
+            echo "::error::Set GARUDA_PUBLIC_RELEASE_TOKEN with Contents write access to the public release repository"
+            exit 1
+          fi
+          gh release create "$GARUDA_RELEASE_TAG" "${verify_tag[@]}" --draft \
+            --title "Garuda $GARUDA_RELEASE_TAG" \
+            --notes "Verify the release on the Linux and WSL 2 targets before publishing." \
+            install.sh garuda-release.pub garuda-linux-amd64.run \
+            garuda-linux-amd64.run.sha256 garuda-linux-amd64.run.sha256.sig
