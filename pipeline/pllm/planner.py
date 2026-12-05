@@ -72,7 +72,7 @@ def payment_support(assets: list[str]) -> str:
 
 
 def capabilities(assets: list[str]) -> str:
-    return ("rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
+    return ("Market reference rates cover ETH, USDC, and USDT on any supported testnet. "
             f"{payment_support(assets)} A supported rate does not imply that an asset can be paid or sent.")
 
 

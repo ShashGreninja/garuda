@@ -202,6 +202,23 @@ def test_detach_forgets_document_handles_without_reusing_them(tmp_path, monkeypa
     assert list(srv.session.documents) == ["$doc2"]
 
 
+def test_detach_one_handle_keeps_the_other_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    path = tmp_path / "invoice.txt"
+    path.write_bytes((DOCS / "invoice_clean.txt").read_bytes())
+    w = FakeWallet().send(hello())
+    for rid in ("a", "b", "c"):
+        w.send({"type": "attach", "id": rid, "path": str(path)})
+    w.send({"type": "detach", "id": "remove", "handle": "$doc2"})
+    w.send({"type": "detach", "id": "bad", "handle": "$web1"})
+    _, srv = run(w)
+
+    assert w.of("ok", re="remove") == [{"type": "ok", "re": "remove"}]
+    assert list(srv.session.documents) == ["$doc1", "$doc3"]
+    [err] = w.of("error", re="bad")
+    assert err["code"] == "bad_message" and "handle" in err["message"]
+
+
 def test_attach_outside_the_session_dir_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path / "session"))
     (tmp_path / "session").mkdir()

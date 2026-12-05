@@ -19,6 +19,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Assistant reads | Live | Preferences, `/allow reads`, `/deny reads` | On by default. Off blocks assistant reads while the wallet can still show history and Home stats (D210) |
 | Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D210) |
 | Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D211) |
+| Detach one file, Esc cancels a request | Live | Ctrl+O popup rows, `/detach <$docN or name>`, Esc while working | Remove any attached file and keep the rest. Esc cancels a request before the pipeline replies (never a payment card) by restarting the pipeline; attached files are re-checked and kept, the chat memory is not (D249, pipeline D142) |
+| File paths suggested as you type | Live | Ctrl+O popup, the prompt box after `/attach` or a `~/`, `./`, `../` or absolute path | A scrollable list of matching paths: ↑/↓ choose, Tab fills in, a folder opens, Esc hides it (D250) |
 
 ## Payments
 
@@ -100,7 +102,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 ## Rates and swaps
 
-In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
+In the browser extension, ask “How much USDC is 0.01 ETH worth?” The market reference card shows the input, estimated output, rate, source and fetch time.
 
 **Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
@@ -108,7 +110,7 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |
+| Exchange rate | Live | `/rate <base> <quote> [amount]`, `rate` intent, `engine/src/daemon/market.rs` | ETH, USDC and USDT on any supported testnet. Market reference from Kraken USD tickers, cached for 15 s (D247). |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC

@@ -852,3 +852,11 @@ The terminal wallet sends the `clear` and `detach` messages defined in [PIPELINE
 - **Rejected:** one line threshold for every level (medium 4.2% clean / 90.6% caught; the owner preferred fewer interruptions on medium); D117's thresholds with W asking instead of blocking (the 0.08 chunk threshold still fires on clean documents); hiding the whole W chunk (a short document is one chunk, so it would be blocked on easy); P3 for web pages and pastes too (not measured).
 - **Release:** only `calibration.json` changes, same model and tokenizer. `download.py` pins its new SHA-256 (`8b8203d7...`); its `REVISION` stays D117's commit until the file is uploaded to `goohhhhhhh/650` (`training/document_injection/train/upload.py --existing` on `MVP_doc_injection`, after `data/export/calibration.json` is replaced), so a fresh download fails the pin and documents stay blocked (fail closed) until then (ISSUES I72). `doc_model.py` refuses a calibration without a valid `level_line_threshold` (easy, medium and hard, each in (0, 1]).
 - **Tests:** `pipeline/tests/ingest/test_doc_model.py` (each level's threshold, the blamed line, an unknown level and a bad `level_line_threshold` fail closed; integration: the document path passes its level and W rule, a handed-in verdict keeps W = block; regression pipeline D140), `test_documents.py` (W per level for documents and a block otherwise, a blamed line withheld and not counted, a line both flagged and blamed counted once; regression pipeline D140).
+
+### D141. Describe rate requests as market reference conversions (`fixes`) (2026-12-05)
+
+The catalog and planner prompt describe the existing `rate` intent as a market reference conversion. The base, quote and optional amount fields stay the same. See policy engine D247.
+
+### D142. Detach one attached file by handle (`fixes`) (2026-12-05)
+
+`detach` takes an optional `handle` (`$docN`). With it, the pipeline removes that one document and keeps the others; without it, every attached file goes, as in D134. Handles are still never reused, so `$doc3` keeps its handle after `$doc2` is removed. Any other handle form is `bad_message`. The wallet's per-file removal uses it (policy engine D249).

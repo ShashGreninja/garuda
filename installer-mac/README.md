@@ -16,6 +16,8 @@ go build -o garuda .              # for this Mac; GOARCH=amd64 builds the Intel 
 ./garuda --manifest real.json     # a real install (asks sudo)
 ```
 
+After installation, run `garuda` from a new terminal to open the wallet.
+
 Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested model, `r` resets the map to the recommendation, `enter` goes on, `q` quits.
 
 ## What it reads

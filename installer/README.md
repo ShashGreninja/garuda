@@ -36,6 +36,8 @@ The 1.1 GB bundle includes `garuda`, `manifest.json`, the policy engine, the wal
 tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 ```
 
+After installation, run `garuda` from a new terminal to open the wallet. Run `garuda --agent` to open it with agent access.
+
 Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models, distribution packages and any selected coding clients that are missing.
 
 To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's stock cast against the publishers' checksums and checks the wheels against `uv.lock`. It compiles the Rust binaries in Ubuntu 22.04 and selects wheels for glibc 2.35. The bundle runs on glibc 2.35 and newer, including Ubuntu 22.04, Debian 12, and Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
