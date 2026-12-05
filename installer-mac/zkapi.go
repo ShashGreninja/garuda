@@ -75,6 +75,17 @@ func approvedZKAPIProfile(status string) bool {
 	return saved && sepolia && socks
 }
 
+// The pinned client saves this file after Sepolia accepts the password.
+// Inspect its metadata without reading the credential.
+func hasSepoliaPassword(dir string, uid int) bool {
+	info, err := os.Lstat(filepath.Join(dir, "sepolia-password"))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() == 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(uid)
+}
+
 func configureZKAPI(owner string, stdin io.Reader, out io.Writer) error {
 	home, uid, gid, err := ownerHome(owner)
 	if err != nil {
@@ -97,10 +108,14 @@ func configureZKAPI(owner string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("checking the zkAPI profile: %w", err)
 	}
-	if strings.TrimSpace(string(status)) == "Configuration: not configured." {
+	fresh := strings.TrimSpace(string(status)) == "Configuration: not configured."
+	if fresh || approvedZKAPIProfile(string(status)) && !hasSepoliaPassword(dir, uid) {
 		fmt.Fprintln(out, "zkAPI may ask for the Sepolia access password and guide you through funding. You can defer funding and use F7 in the wallet later.")
-		cmd := command("--network", network, "--relay-url", "socks5://"+torAddr,
-			"--zkapi-binary", zkapiWallet, "--proof-setup-dir", zkapiProofs)
+		cmd := command()
+		if fresh {
+			cmd = command("--network", network, "--relay-url", "socks5://"+torAddr,
+				"--zkapi-binary", zkapiWallet, "--proof-setup-dir", zkapiProofs)
+		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, out
 		// Let the client handle Ctrl+C at its funding prompt, then check what it saved.
 		interrupt := make(chan os.Signal, 1)
@@ -117,6 +132,9 @@ func configureZKAPI(owner string, stdin io.Reader, out io.Writer) error {
 	}
 	if !approvedZKAPIProfile(string(status)) {
 		return fmt.Errorf("Maximum requires a saved Sepolia profile using SOCKS5. The existing profile was left as-is")
+	}
+	if !hasSepoliaPassword(dir, uid) {
+		return errors.New("Sepolia access setup is incomplete. Rerun Garuda with Maximum when you have the shared password")
 	}
 	return setZKAPIMode(owner, true)
 }

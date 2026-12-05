@@ -564,7 +564,7 @@ func (m model) viewDone() string {
 		b.WriteString(sText.Render("  zkAPI setup follows in this terminal once Tor connects.") + "\n")
 	}
 	if m.manifest.ExtensionUnpacked {
-		b.WriteString(sAccent.Render("› ") + sText.Render("In Chrome, open chrome://extensions and turn on Developer mode.") + "\n")
+		b.WriteString(sAccent.Render("› ") + sText.Render("Open chrome://extensions or brave://extensions.") + "\n")
 		folder := "the Garuda extension folder"
 		for _, component := range m.selected() {
 			if component.ID == "chrome-extension" {
@@ -572,14 +572,17 @@ func (m model) viewDone() string {
 				break
 			}
 		}
-		b.WriteString(sText.Render("  Click Load unpacked and select "+folder+".") + "\n")
+		b.WriteString(sText.Render("  Turn on Developer mode, click Load unpacked and select "+folder+".") + "\n")
 	} else {
 		b.WriteString(sAccent.Render("› ") + sText.Render("Add the Garuda extension from the Chrome Web Store for the side panel.") + "\n")
 	}
 	if m.inst != nil && len(m.inst.skippedHosts) > 0 {
 		skipped := hostBrowsers(m.inst.skippedHosts)
 		if slices.Contains(m.inst.hosts, chromeHostPath) {
-			skipped = slices.DeleteFunc(skipped, func(browser string) bool { return browser == "Chrome" })
+			// Brave uses Chrome's system native messaging directory on macOS.
+			skipped = slices.DeleteFunc(skipped, func(browser string) bool {
+				return browser == "Chrome" || browser == "Brave"
+			})
 		}
 		if len(skipped) > 0 {
 			b.WriteString(sWarn.Render("! macOS blocked profile registration for "+strings.Join(skipped, ", ")+".") + "\n")

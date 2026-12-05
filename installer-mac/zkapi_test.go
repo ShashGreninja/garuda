@@ -36,6 +36,27 @@ func TestZKAPIInstallerChecksProfileBeforeEnablingMode(t *testing.T) {
 	}
 }
 
+// regression: policy-engine D248
+func TestSavedProfileWithoutSepoliaCredentialCanResume(t *testing.T) {
+	dir := t.TempDir()
+	if hasSepoliaPassword(dir, os.Getuid()) {
+		t.Fatal("accepted a profile with no saved Sepolia credential")
+	}
+	path := filepath.Join(dir, "sepolia-password")
+	if err := os.WriteFile(path, []byte("test fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !hasSepoliaPassword(dir, os.Getuid()) {
+		t.Fatal("rejected the owner-only credential")
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hasSepoliaPassword(dir, os.Getuid()) {
+		t.Fatal("accepted a credential readable by other users")
+	}
+}
+
 func TestZKAPIBundleRequiresExecutableProgramsAndProofFiles(t *testing.T) {
 	root := t.TempDir()
 	proofs := filepath.Join(root, "share", "zkapi-clientd", "proof-setup")

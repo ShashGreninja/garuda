@@ -116,16 +116,21 @@ func ownerWallet(owner string, in *bufio.Reader, out io.Writer) (string, error) 
 		case "3":
 			err = importKeystore(as, ask("Path to the keystore file: "), filepath.Join(dir, n), home)
 		}
-		if err == nil { // cast leaves 644 under the usual umask; the folder is 700, the file 600 too
-			err = as("/bin/chmod", "600", "--", filepath.Join(dir, n)).Run()
-		}
 		if err != nil {
 			fmt.Fprintf(out, "That didn't work (%v). Try again.\n", err)
 			continue
 		}
 		name = n
 	}
-	return name, register(as, name, filepath.Join(dir, name), out)
+	path := filepath.Join(dir, name)
+	if err := restrictKeystore(as, path); err != nil {
+		return "", fmt.Errorf("setting permissions on %s: %w", path, err)
+	}
+	return name, register(as, name, path, out)
+}
+
+func restrictKeystore(as func(string, ...string) *exec.Cmd, path string) error {
+	return as("/bin/chmod", "600", path).Run()
 }
 
 // asOwner makes commands that run as the owner, in their home, on the terminal (cast and
@@ -176,8 +181,8 @@ func register(as func(string, ...string) *exec.Cmd, name, path string, out io.Wr
 	if _, err := os.Stat(engineSocket); err != nil {
 		return errors.New("the policy engine isn't running yet. " + later)
 	}
-	fmt.Fprintf(out, "\nAdding %s to the policy engine: it asks for your policy password, then this wallet's password.\n", name)
-	if err := as(binDir+"/wallet", "add-wallet", name, path).Run(); err != nil {
+	fmt.Fprintf(out, "\nChecking %s in the policy engine. A new registration asks for your policy and keystore passwords.\n", name)
+	if err := as(binDir+"/wallet", "add-wallet", name, path, "--reuse-existing").Run(); err != nil {
 		return fmt.Errorf("the engine didn't add it: %w. %s", err, later)
 	}
 	return nil

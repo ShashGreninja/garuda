@@ -80,7 +80,7 @@ git archive HEAD pipeline schemas pipeline-outputs agent-skill agent-config pypr
 install -m 0644 installer/connect-agent.py "$work/app/installer/connect-agent.py"
 tar --exclude='pipeline/injection/models' -czf "$out/pipeline.tar.gz" -C "$work/app" .
 mkdir "$work/chrome"
-git ls-files extension | awk '/^extension\/(manifest\.json|[^/]+\.(html|js|css)|design\/tokens\.css|icons\/|fonts\/)/' |
+git ls-files extension | grep -E '^extension/(manifest\.json$|[^/]+\.(html|js|css)$|design/tokens\.css$|icons/|fonts/)' |
     tar -cf - -T - | tar -xf - -C "$work/chrome"
 tar -czf "$out/extension.tar.gz" -C "$work/chrome/extension" .
 

@@ -151,7 +151,7 @@ func TestMaximumIncludesZKAPIOnlyOnEligibleMacs(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D246
+// regression: policy-engine D247
 func TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers(t *testing.T) {
 	m := model{
 		manifest: Manifest{ExtensionUnpacked: true},
@@ -160,16 +160,17 @@ func TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers(t *testing.T)
 			skippedHosts: []string{
 				"/profile/Google/Chrome/NativeMessagingHosts",
 				"/profile/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+				"/profile/Chromium/NativeMessagingHosts",
 			},
 		},
 	}
 	view := m.viewDone()
-	for _, want := range []string{"chrome://extensions", "Developer mode", "Load unpacked", "profile registration for Brave"} {
+	for _, want := range []string{"chrome://extensions", "brave://extensions", "Developer mode", "Load unpacked", "profile registration for Chromium"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q from completion screen", want)
 		}
 	}
-	for _, stale := range []string{"Chrome Web Store", "Full Disk Access", "registration for Chrome"} {
+	for _, stale := range []string{"Chrome Web Store", "Full Disk Access", "registration for Chrome", "registration for Brave"} {
 		if strings.Contains(view, stale) {
 			t.Errorf("completion screen still shows %q", stale)
 		}

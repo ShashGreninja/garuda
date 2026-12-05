@@ -1712,3 +1712,15 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 The native build packages checked release assets, locked Python wheels and the Chrome extension beside Garuda. Garuda reads the adjacent manifest and verifies every component before installation. The owner registers a Foundry keystore after launchd starts the engine and can then connect coding agents through the shared setup helper.
 
 Chrome uses a system manifest pinned to the bundled extension's ID. Garuda records that manifest for uninstall and refreshes accessible browser profiles. Maximum privacy requires Apple Silicon, Seatbelt, Tor and a verified zkAPI bundle. The installer enables zkAPI mode only after it verifies a saved Sepolia profile using SOCKS5.
+
+### D247. Recognize Brave's system host registration and secure the selected keystore on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Brave reads the same system native-messaging directory as Chrome on macOS. Once Garuda writes that manifest, the completion screen gives the extension loading steps for both browsers and only warns about blocked profiles that still need registration.
+
+Garuda sets the selected Foundry keystore to mode `0600` as its owner before it registers the wallet. It passes the absolute path directly to macOS `chmod`, which treats a `--` after the mode as a filename. This also lets the owner select a keystore saved during a previous installation attempt.
+
+### D248. Resume wallet registration and Sepolia access on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Garuda opts in to reusing an existing wallet registration. When the engine returns a duplicate-name error, the wallet client queries the directory and accepts the existing registration only if its name and address match the selected keystore. This requires no wallet or policy password and leaves the existing engine registration in place.
+
+The zkAPI client saves its configuration before it prompts for the shared Sepolia password. Garuda resumes setup for a saved Sepolia-over-SOCKS5 profile that lacks the credential. It checks the saved credential's metadata and enables zkAPI after that file exists. Funding can still be deferred.

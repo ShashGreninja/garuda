@@ -8,19 +8,27 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
 use anyhow::{Context, Result, bail};
-use engine_proto::{Answer, FromEngine, Prompt, ToEngine};
+use engine_proto::{Answer, FromEngine, Prompt, Query, ToEngine};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
 
 const SUBMIT: &str = "add-wallet";
+const LOOKUP: &str = "existing-wallet";
+
+#[derive(Debug)]
+pub enum Registration {
+    Added(String),
+    Existing(String),
+}
 
 /// Adds `name` with `keystore`, answering each prompt through `ask`; the address on success.
 pub fn drive(
     stream: UnixStream,
     name: &str,
     keystore: &Value,
+    reuse_existing: bool,
     ask: &mut dyn FnMut(&Prompt) -> Result<Answer>,
-) -> Result<String> {
+) -> Result<Registration> {
     let mut out = stream.try_clone()?;
     let mut send = |m: &ToEngine| out.write_all(&engine_proto::line(m));
     send(&ToEngine::Hello {
@@ -62,9 +70,49 @@ pub fn drive(
                 data,
             }) if re == SUBMIT => {
                 if ok {
-                    return Ok(data["address"].as_str().unwrap_or_default().to_string());
+                    return Ok(Registration::Added(
+                        data["address"].as_str().unwrap_or_default().to_string(),
+                    ));
                 }
-                bail!("the engine didn't add {name}: {message} ({code})");
+                if !reuse_existing || code != "exists" {
+                    bail!("the engine didn't add {name}: {message} ({code})");
+                }
+                send(&ToEngine::Query {
+                    id: LOOKUP.into(),
+                    query: Query::Directory,
+                })?;
+            }
+            Ok(FromEngine::Done {
+                re,
+                ok,
+                message,
+                data,
+                ..
+            }) if reuse_existing && re == LOOKUP => {
+                if !ok {
+                    bail!("couldn't verify the already registered wallet {name}: {message}");
+                }
+                let existing = data["payers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|wallet| {
+                        wallet["name"]
+                            .as_str()
+                            .is_some_and(|registered| registered.eq_ignore_ascii_case(name))
+                    })
+                    .and_then(|wallet| wallet["address"].as_str());
+                if let (Some(registered), Some(local)) = (existing, keystore["address"].as_str())
+                    && let Some(hex) = registered.strip_prefix("0x")
+                    && hex.len() == 40
+                    && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && hex.eq_ignore_ascii_case(local.strip_prefix("0x").unwrap_or(local))
+                {
+                    return Ok(Registration::Existing(registered.into()));
+                }
+                bail!(
+                    "the selected keystore's address could not be matched to the already registered wallet {name}"
+                );
             }
             _ => {}
         }
@@ -194,8 +242,8 @@ mod tests {
                 },
             })
         };
-        let address = drive(client, "savings", &keystore, &mut ask).unwrap();
-        assert_eq!(address, "0x7099");
+        let result = drive(client, "savings", &keystore, false, &mut ask).unwrap();
+        assert!(matches!(result, Registration::Added(address) if address == "0x7099"));
         let seen = fake.join().unwrap();
         assert_eq!(seen[0], json!({"kind": "yes"}));
         assert_eq!(seen[1], json!({"kind": "secret", "secret": "policy-pass"}));
@@ -224,7 +272,73 @@ mod tests {
             };
             out.write_all(&engine_proto::line(&done)).unwrap();
         });
-        let err = drive(client, "savings", &json!({}), &mut |_| Ok(Answer::Cancel)).unwrap_err();
+        let err = drive(client, "savings", &json!({}), false, &mut |_| {
+            Ok(Answer::Cancel)
+        })
+        .unwrap_err();
         assert!(err.to_string().contains("exists"), "{err}");
+    }
+
+    // tier: unit
+    // regression: policy-engine D248
+    #[test]
+    fn rerun_reuses_only_a_registrations_matching_address() {
+        const ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+        for (local, matches) in [
+            ("1111111111111111111111111111111111111111", true),
+            ("2222222222222222222222222222222222222222", false),
+        ] {
+            let (client, engine) = UnixStream::pair().unwrap();
+            let fake = std::thread::spawn(move || {
+                let mut out = engine.try_clone().unwrap();
+                let mut lines = BufReader::new(engine).lines();
+                let mut next =
+                    || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+                assert_eq!(next()["type"], "hello");
+                assert_eq!(next()["id"], SUBMIT);
+                let done = FromEngine::Done {
+                    re: SUBMIT.into(),
+                    ok: false,
+                    code: "exists".into(),
+                    message: "savings is already a wallet".into(),
+                    data: Value::Null,
+                };
+                out.write_all(&engine_proto::line(&done)).unwrap();
+                let query = next();
+                assert_eq!(query["type"], "query");
+                assert_eq!(query["id"], LOOKUP);
+                assert_eq!(query["query"]["what"], "directory");
+                let done = FromEngine::Done {
+                    re: LOOKUP.into(),
+                    ok: true,
+                    code: "ok".into(),
+                    message: String::new(),
+                    data: json!({"payers": [{"name": "savings", "address": ADDRESS}]}),
+                };
+                out.write_all(&engine_proto::line(&done)).unwrap();
+            });
+            let result = drive(
+                client,
+                "Savings",
+                &json!({"address": local}),
+                true,
+                &mut |_| {
+                    panic!("an existing registration should not prompt for passwords");
+                },
+            );
+            fake.join().unwrap();
+            if matches {
+                assert!(
+                    matches!(result.unwrap(), Registration::Existing(address) if address == ADDRESS)
+                );
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("could not be matched")
+                );
+            }
+        }
     }
 }
