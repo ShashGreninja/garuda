@@ -1,8 +1,8 @@
 """Opens the user's wallet in its own terminal window when an agent needs it and none is listening
 (pipeline D128).
 
-The wallet is never this process's child: the OS opens a terminal (Terminal.app on macOS, the
-desktop's terminal on Linux) and the terminal runs one fixed script, `<wallet> --agent
+The wallet is never this process's child: the OS opens a terminal (Terminal.app on macOS, Windows
+Terminal under WSL, the desktop's terminal on Linux) and the terminal runs one fixed script, `<wallet> --agent
 --agent-socket <path>`. Nothing in the command comes from the agent: the wallet's path is
 `PIPELINE_WALLET_BIN` (else `/usr/local/bin/wallet`), the socket is the one this server connects
 to, and the terminal is `PIPELINE_WALLET_TERMINAL` or the first one found. The user answers every
@@ -128,6 +128,14 @@ def terminal_command(script: Path, system: str, env: Mapping[str, str] = os.envi
         return ["open", "-a", "Terminal", str(script)]
     if system != "Linux":
         raise LaunchError(f"opening a wallet window isn't supported on {system or 'this system'}")
+    if distro := env.get("WSL_DISTRO_NAME", "").strip():
+        # WSL: a Windows window running this same distro; most WSL installs have no Linux terminal.
+        run = ["wsl.exe", "-d", distro, "-e", str(script)]
+        if found := which("wt.exe"):
+            return [found, *run]
+        if found := which("cmd.exe"):
+            return [found, "/c", "start", "", *run]
+        raise LaunchError("neither wt.exe nor cmd.exe was found (set PIPELINE_WALLET_TERMINAL)")
     if not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
         raise LaunchError("there is no screen to open a wallet window on")
     if (term := env.get("TERMINAL", "").strip()) and (found := which(term)):
