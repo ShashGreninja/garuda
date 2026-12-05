@@ -201,7 +201,7 @@ def test_an_agent_cant_change_the_rules_or_the_wallet(script):
     assert not w.of("reply") and not w.of("ui", kind="confirm")
 
 
-@pytest.mark.regression("pipeline D130")
+@pytest.mark.regression("pipeline D130", "pipeline D145")
 def test_an_agents_catalog_lists_only_what_it_may_ask_for():
     from pipeline.catalog.spec import AGENT_INTENTS, render
     text = render(only=AGENT_INTENTS)
@@ -210,7 +210,12 @@ def test_an_agents_catalog_lists_only_what_it_may_ask_for():
     for name in ("settings", "preferences", "directory", "network", "wallet", "deposit", "tx_control", "swap", "insight"):
         assert f"- {name} (" not in text, name
     assert "directory change objects" not in text
+    # No documents, pages or `if` for an agent (D89), so none of their tools or handles either.
+    for refused in ("parse_document", "qllm_extract", "fetch_web", "CONDITIONS", "read_balance", "SCHEMA FIELD TYPES"):
+        assert refused not in text, refused
+    assert "- today() ->" in text
     assert "- directory (" in render(), "the wallet's own planner still sees everything"
+    assert "CONDITIONS" in render() and "fetch_web" in render()
 
 
 @pytest.mark.regression("pipeline D130", "policy engine D221")

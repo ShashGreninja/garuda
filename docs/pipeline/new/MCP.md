@@ -53,7 +53,7 @@ The wallet is the terminal's child, not this server's: closing the agent leaves 
 
 ## Garuda skill (D116)
 
-`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. Use `/garuda` in Claude Code, Antigravity, and Gemini CLI after setup. The agent calls `wallet_context`, writes the script, calls `check_script` and sends `submit_script` with the user's wallet request verbatim. It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
+`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. Use `/garuda` in Claude Code, Antigravity, and Gemini CLI after setup. The agent calls `wallet_context` once per chat, writes the script and sends `submit_script` with the user's wallet request verbatim; `submit_script` runs `check_script`'s checks first, so a separate check would only cost a model turn. The agent's catalog lists only what it may use: no document, web or condition tools (D130, D89). It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
 
 Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 
