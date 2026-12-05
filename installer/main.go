@@ -125,7 +125,7 @@ func main() {
 		if connected {
 			fmt.Println("Done.")
 		} else {
-			fmt.Println("Done. Open a new terminal and run: wallet")
+			fmt.Println("Done. Open a new terminal and run: garuda")
 		}
 	}
 }
@@ -166,7 +166,7 @@ func uninstallPlan(demo bool) string {
 	for _, s := range []string{
 		InstallRoot + " (Ollama, its models, zkAPI)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
-		"/usr/local/bin/policy-engine, wallet, wallet-host, wallet-mcp, cast, zkapi-clientd, zkapi-walletd",
+		"/usr/local/bin/garuda, policy-engine, wallet, wallet-host, wallet-mcp, cast, zkapi-clientd, zkapi-walletd",
 		"the policy-engine service",
 		"the extension's native-host registrations",
 	} {

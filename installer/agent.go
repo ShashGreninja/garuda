@@ -150,7 +150,7 @@ func connectAgents(owner, wallet string, agents []harness, out io.Writer) (bool,
 
 func printAgentInstructions(out io.Writer, agents []harness) {
 	fmt.Fprintln(out, "\nUse Garuda in your coding agent")
-	fmt.Fprintln(out, "1. In a new terminal, run wallet --agent. Complete wallet onboarding if prompted.")
+	fmt.Fprintln(out, "1. In a new terminal, run garuda --agent. Complete wallet onboarding if prompted.")
 	fmt.Fprintln(out, "   Keep that terminal open for agent requests and approvals.")
 	fmt.Fprintln(out, "2. Open or restart your client as the wallet owner and sign in.")
 	fmt.Fprintln(out, "   Open a project you trust and accept the client's workspace trust prompt if asked.")

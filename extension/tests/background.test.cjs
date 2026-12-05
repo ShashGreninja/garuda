@@ -12,7 +12,7 @@ function event() {
 async function worker() {
     const messages = [];
     const native = { onMessage: event(), onDisconnect: event(), sent: [], postMessage(m) { this.sent.push(m); } };
-    const runtime = { id: "wallet", onConnect: event(), connectNative: () => native,
+    const runtime = { id: "wallet", onConnect: event(), onMessage: event(), connectNative: () => native,
         getURL: p => `chrome-extension://wallet/${p}` };
     const area = () => ({ get: async () => ({}), set: async () => {}, remove: async () => {} });
     const chrome = { runtime, storage: { local: area(), session: area() },

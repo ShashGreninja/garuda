@@ -13,9 +13,9 @@ const { title } = Astro.props;
     <meta name="theme-color" content="#bafa15" />
     <meta
       name="description"
-      content="Explore Ownrail, a self-custody Ethereum testnet wallet with local approvals, spending limits, and your own RPC."
+      content="Explore Garuda, a self-custody Ethereum testnet wallet with local approvals, spending limits, and your own RPC."
     />
-    <title>{title} · Ownrail</title>
+    <title>{title} · Garuda</title>
     <link rel="icon" href="/assets/mark.svg" />
     <link
       rel="preload"
@@ -36,9 +36,6 @@ const { title } = Astro.props;
       <slot />
     </main>
     <Footer />
-    <button class="sound" hidden aria-pressed="false" type="button">
-      Sound off
-    </button>
     <script src="../scripts/site.js"></script>
   </body>
 </html>

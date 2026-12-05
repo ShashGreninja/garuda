@@ -39,7 +39,6 @@ const background = [
   document.querySelector('main'),
   document.querySelector('footer'),
   document.querySelector('.corner'),
-  document.querySelector('.sound'),
   document.querySelector('.skip'),
 ];
 menu.addEventListener('toggle', () => {
@@ -58,37 +57,8 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-const sound = document.querySelector('.sound');
-let audio;
-let audible = false;
-function chime(hz = 440) {
-  if (!audible || audio?.state !== 'running') return;
-  const tone = audio.createOscillator();
-  const gain = audio.createGain();
-  tone.frequency.setValueAtTime(hz, audio.currentTime);
-  tone.frequency.exponentialRampToValueAtTime(
-    hz * 0.72,
-    audio.currentTime + 0.1,
-  );
-  gain.gain.setValueAtTime(0.045, audio.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.14);
-  tone.connect(gain).connect(audio.destination);
-  tone.start();
-  tone.stop(audio.currentTime + 0.15);
-}
-if (window.AudioContext) {
-  sound.hidden = false;
-  sound.addEventListener('click', async () => {
-    audio ??= new AudioContext();
-    await audio.resume();
-    audible = !audible;
-    sound.textContent = audible ? 'Sound on' : 'Sound off';
-    sound.setAttribute('aria-pressed', String(audible));
-    chime(550);
-  });
-}
 initHero(reduced);
-initCoinTray(reduced, chime);
+initCoinTray(reduced);
 
 const picker = document.querySelector('.picker');
 if (picker) {
@@ -138,7 +108,6 @@ if (picker) {
       );
     }
     index = next;
-    chime(380 + index * 45);
   }
   picker.addEventListener('animationend', (e) => {
     if (e.animationName === 'curtain') picker.classList.remove('wiping');
@@ -189,23 +158,32 @@ document.querySelectorAll('[data-filter]').forEach((button) =>
       );
   }),
 );
-const copy = document.querySelector('.copy-button');
-if (copy) {
+for (const action of document.querySelectorAll('[data-copy-command]')) {
+  const copy = action.querySelector('.copy-button');
+  const command = document.getElementById(action.dataset.copyCommand);
+  const status = action.querySelector('.copy-status');
+  let statusTimer;
+
   copy.hidden = false;
   copy.addEventListener('click', async () => {
-    const command = document.querySelector('#demo-command');
-    const status = document.querySelector('.copy-status');
     try {
       await navigator.clipboard.writeText(command.textContent);
-      status.textContent = 'Commands copied.';
     } catch {
+      clearTimeout(statusTimer);
       const range = document.createRange();
       range.selectNodeContents(command);
       const selection = getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
       status.textContent = 'Commands selected. Use your copy shortcut.';
+      return;
     }
+
+    clearTimeout(statusTimer);
+    status.textContent = 'Commands copied.';
+    statusTimer = setTimeout(() => {
+      status.textContent = '';
+    }, 3000);
   });
 }
 const arrival = new IntersectionObserver(

@@ -19,6 +19,8 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Assistant reads | Live | Preferences, `/allow reads`, `/deny reads` | On by default. Off blocks assistant reads while the wallet can still show history and Home stats (D210) |
 | Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D210) |
 | Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D211) |
+| Detach one file, Esc cancels a request | Live | Ctrl+O popup rows, `/detach <$docN or name>`, Esc while working | Remove any attached file and keep the rest. Esc cancels a request before the pipeline replies (never a payment card) by restarting the pipeline; attached files are re-checked and kept, the chat memory is not (D249, pipeline D142) |
+| File paths suggested as you type | Live | Ctrl+O popup, the prompt box after `/attach` or a `~/`, `./`, `../` or absolute path | A scrollable list of matching paths: ↑/↓ choose, Tab fills in, a folder opens, Esc hides it (D250) |
 
 ## Payments
 
@@ -100,7 +102,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 ## Rates and swaps
 
-In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
+In the browser extension, ask “How much USDC is 0.01 ETH worth?” The market reference card shows the input, estimated output, rate, source and fetch time.
 
 **Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
@@ -108,7 +110,7 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |
+| Exchange rate | Live | `/rate <base> <quote> [amount]`, `rate` intent, `engine/src/daemon/market.rs` | ETH, USDC and USDT on any supported testnet. Market reference from Kraken USD tickers, cached for 15 s (D247). |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC
@@ -131,6 +133,7 @@ Tor for remote chain traffic and normal remote model calls is controlled in wall
 | Setgid wallet, root-owned pipeline install, dev mode | Live | `scripts/setup-engine-user.sh --mode`, `policy-engine access-mode` (D93) | The wallet drops `pe-clients` right after connecting |
 | Chrome side panel and approval window | Live | `extension/`; `policy-engine/bridge/src/bin/wallet-host.rs`, `bridge/src/camel.rs`; [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md) | A second front end. Chat thread from engine fields, a separate approval window with the only password fields, tag edits on the card. The host allow-lists browser messages, binds answers to open prompts, stamps `requested_at` and meta, and runs the same `pipeline.serve` child as the wallet, in the same Landlock sandbox (`wallet/src/helper.rs`; Extension D162), with its own Planner and Extractor settings (`wallet-extension/models.json`). Menu buttons send fixed-template `submit` intents; a raw `admin` from the page is refused. Several saved chats with pinning, rename, search and date groups (Extension D152); a step-by-step working indicator from the real stages of a request; light and dark themes. Attach-a-document button (up to 8 files, 600 KB): the pipeline checks and reads the files, and the request the reply maps them to carries them (Extension D151, D162). Record choices use the approval window. The panel tracks pasted text and supports document safety settings, local model fallback, transaction inspection and history export. |
 | Extension zkAPI and direct controls | Branch | Privacy and Settings tabs; `bridge/src/zk.rs` | zkAPI uses a separate inference route and quote-based policy-password approval. For first funding, keep the authorized setup terminal open so its management API remains available (D170). The panel also exposes partial recurring deposit withdrawal and session-flag clearing (D171–D172). Connected inference and reserved withdrawal recovery passed on Anvil. |
+| Open Chrome wallet from Garuda | Branch | [Local launch guide](policy-engine/EXTENSION-RELEASE.md#open-from-the-local-garuda-site) (D247) | The local demo page opens the installed Chrome wallet. Hosted copies point users to the Chrome Extensions menu. |
 | Private unpacked Chrome build | Branch | [User guide](policy-engine/EXTENSION-RELEASE.md), `scripts/package-extension.sh --unpacked` (D196) | Chrome loads the extension folder using its manifest key. The companion registers the matching ID on Ubuntu and Windows with Ubuntu WSL. Document and web reading require the pinned classifier. |
 | Built-in Anvil network | Branch | [User guide](policy-engine/EXTENSION-RELEASE.md), `ef-wallet-anvil.service` (D241) | The Ubuntu companion ships and starts a loopback-only test chain, including on Windows with Ubuntu WSL. Choose Anvil from the extension network menu. Local balances and chain state persist across clean restarts. |
 | Pipeline behind the front end, queries relayed | Live | D94, D110, `wallet/src/helper.rs` | Landlock by port, not host (INADEQUACIES 66) |

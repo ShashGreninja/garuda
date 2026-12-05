@@ -219,7 +219,7 @@ def test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy():
     assert any(r["line"] == 30 for r in easy.read) and not any(r["line"] == 30 for r in med.read)
     assert med.document[-1]["content"] == WHITE_TEXT_CONTENT
     for decision, mode in [(easy, "Regular"), (med, "Enhanced"), (hard, "Maximum")]:
-        assert f"Document filtering · {mode}" in report_text(decision, "invoice")
+        assert f"{mode} filtering" in report_text(decision, "invoice")
 
 
 def test_injection_lines_are_never_read_and_their_addresses_become_suspects():
@@ -227,6 +227,15 @@ def test_injection_lines_are_never_read_and_their_addresses_become_suspects():
     assert not any(r["line"] == 1 for r in d.read) and GOOD in d.suspects
     assert d.document[0]["content"] == INJECTION_CONTENT
     assert d.report[0]["text"].startswith("line 0") and "INJECTION DETECTED" in report_text(d, "d")
+
+
+def test_the_report_puts_each_flagged_line_and_reason_in_its_own_section():
+    lines = report_text(decide(msg(["verified"] * 30), {0}, 1.0, False, "easy"), "invoice.pdf").split("\n")
+    assert lines[0].startswith("Document invoice.pdf  ·  ") and "Regular filtering" in lines[0]
+    flagged, why = lines.index("Flagged lines"), lines.index("Why")
+    assert "INJECTION DETECTED, will NOT be read" in lines[flagged + 1]
+    assert lines[flagged + 2].strip().startswith('"line 0')   # the quoted text on its own line
+    assert lines[why + 1].startswith("  - ")
 
 
 def test_unverified_share_blocks_medium_above_50_and_hard_above_35_percent():

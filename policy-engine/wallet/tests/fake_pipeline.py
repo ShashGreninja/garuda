@@ -2,6 +2,7 @@
 docs/PIPELINE-STDIO.md and answers each turn by its text. Run by main.rs's tests."""
 import json
 import sys
+import time
 
 
 def out(o):
@@ -35,6 +36,7 @@ def reply(re, r, **extra):
 
 
 cfg = {}
+docs = 0       # handles count up and are never reused, as in the real pipeline (D134)
 while True:
     m = read()
     t = m["type"]
@@ -56,7 +58,8 @@ while True:
     elif t == "attach":
         with open(m["path"], "rb") as f:
             say(f"read {len(f.read())} bytes of {m['name']}")
-        out({"type": "attached", "re": m["id"], "handle": "$doc1", "band": "proceed"})
+        docs += 1
+        out({"type": "attached", "re": m["id"], "handle": f"$doc{docs}", "band": "proceed"})
     elif t == "turn":
         text = "".join(s["text"] for s in m["segments"])
         re = m["id"]
@@ -83,11 +86,13 @@ while True:
         elif text == "pay the invoice":
             req = {"intent": "pay", "payer": None, "payees": ["vinay"], "amounts": ["0.01"],
                    "requested_at": 123, "meta": {"105": "pipeline text"}}
-            reply(re, req, attach={"0": ["$doc1"]})
+            reply(re, req, attach={"0": [f"$doc{docs}"]})
         elif text == "bad line":
             print("garbage", flush=True)
         elif text == "big line":
             print("x" * (2 << 20), flush=True)
+        elif text == "slow":
+            time.sleep(60)     # a model call that takes long: the wallet cancels it
         elif text == "die now":
             sys.exit(3)
         else:

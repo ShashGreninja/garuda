@@ -1077,17 +1077,11 @@ fn draw_choices(
 ) -> Rect {
     let mut controls = crate::key_buttons(width.saturating_sub(4), keys);
     let screen_height = f.area().height as usize;
-    if !controls.0.is_empty() && screen_height > controls.0.len() + 3 {
-        // Keep the gap with the footer so it stays visible while the settings scroll.
-        controls.0.insert(0, Line::default());
-        for (area, _) in &mut controls.1 {
-            area.y += 1;
-        }
-        if screen_height > lines.len() + controls.0.len() + 2 {
-            controls.0.push(Line::default());
-        }
+    // `draw_popup` keeps the blank row above the actions (D217); this one is below them.
+    if !controls.0.is_empty() && screen_height > lines.len() + controls.0.len() + 3 {
+        controls.0.push(Line::default());
     }
-    let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize;
+    let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize;
     let offset = app.popup_offset(kind, selected.saturating_sub(visible));
     let mut hits = app.hits.borrow_mut();
     let (body, scroll) =

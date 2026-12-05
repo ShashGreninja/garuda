@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// ownrail's palette (frontend/ownrail/src/styles/site.css): lime, ink, green, paper, sky.
+// Garuda's palette (frontend/src/styles/site.css): lime, ink, green, paper, sky.
 const (
 	lime  = "#bafa15"
 	ink   = "#083d26"
@@ -43,7 +43,7 @@ var (
 	sCardOn = sCard.BorderForeground(cAccent).Border(lipgloss.ThickBorder())
 )
 
-// The wordmark, drawn in the spirit of ownrail's block display face.
+// The wordmark, drawn in the spirit of Garuda's block display face.
 var glyphs = map[rune][5]string{
 	'G': {".####", "#....", "#..##", "#...#", ".####"},
 	'A': {".###.", "#...#", "#####", "#...#", "#...#"},

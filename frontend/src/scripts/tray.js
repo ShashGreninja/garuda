@@ -1,4 +1,4 @@
-export function initCoinTray(reduced, chime) {
+export function initCoinTray(reduced) {
   const tray = document.querySelector('.tray');
   const coins = [...tray.querySelectorAll('button')].map((element, i) => {
     element.style.setProperty('--n', i);
@@ -162,7 +162,6 @@ export function initCoinTray(reduced, chime) {
       if (!moved || e.detail === 0) {
         c.vy = -10;
         c.vx = (c.i % 2 ? 1 : -1) * 4;
-        chime(420 + c.i * 24);
         wake();
       }
       moved = false;
