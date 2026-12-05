@@ -1789,3 +1789,7 @@ Foundry can create keystores that omit the public address. On a duplicate regist
 ### D262. Omit LibreOffice from macOS bundles (`MVP_garuda_mac_parity`) (2026-12-05)
 
 The Mac builder ignores legacy images in custom asset folders. Garuda also omits LibreOffice from the installation map and leaves existing copies on disk during uninstall. Custom manifests can still use signed disk images for other apps. Word and Excel attachments are unsupported (pipeline D143).
+
+### D263. Save a verified macOS bundle from the source installer (`MVP_garuda_mac_parity`) (2026-12-05)
+
+`installer-mac/install.sh --build-only` uses the same prerequisite checks and pinned classifiers as the build-and-install command. It builds in a temporary directory under the destination, then verifies the archive and publishes its checksum before the archive. Both files use their release names, and publication fails if either name already exists. Running the wrapper without arguments still extracts the verified archive and starts Garuda with sudo.

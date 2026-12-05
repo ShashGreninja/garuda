@@ -148,7 +148,7 @@ Tor for remote chain traffic and normal remote model calls is controlled in wall
 | Feature | Status | Where | Notes |
 |---|---|---|---|
 | Wallet, engine and `wallet-host` on macOS | Live | PR #115 (D195) | Built and tested natively on Apple Silicon; the pipeline runs in a Seatbelt sandbox with the Landlock rules; `getpeereid`, `PT_DENY_ATTACH` |
-| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195, D252) | Native bundle builder, first wallet registration, optional coding agents and unpacked Chrome extension. Regular and Enhanced, plus Maximum on Apple Silicon with Seatbelt and a bundled zkAPI client. |
+| Garuda for macOS (detection, installation map, install, system setup) | Branch | `installer-mac/` (D195, D252, D263) | Native bundle builder with a build-only command, first wallet registration, optional coding agents and unpacked Chrome extension. Regular and Enhanced, plus Maximum on Apple Silicon with Seatbelt and a bundled zkAPI client. |
 
 ## Observability
 

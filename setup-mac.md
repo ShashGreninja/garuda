@@ -15,7 +15,21 @@ The archive includes Python, locked dependencies, and the private document and w
 
 ## Build a bundle from a fresh clone
 
-Build on a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`. From the repo root, run `installer-mac/install.sh` to build and install on this Mac. To build a bundle for someone else, first download the pinned classifiers:
+Build on a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`. Run this from the repo root to build a bundle without sudo.
+
+```sh
+installer-mac/install.sh --build-only
+```
+
+The script downloads the pinned classifiers, builds for this Mac, and checks the archive's SHA-256. It prints the paths to the archive and its checksum in `installer-mac/dist/`. Set `GARUDA_BUNDLE_DIST` to use a different directory. The script leaves any existing files with the same release name in place. Send both files to the recipient. The archive contains copies of the private classifiers.
+
+To build and install on this Mac, run `installer-mac/install.sh`.
+
+The classifier downloads try anonymous access first. If Hugging Face denies access, they try `HF_TOKEN_DOCS` or `HF_TOKEN_WEB` for the corresponding classifier, followed by `HF_TOKEN` or your saved login. In an interactive terminal, the commands prompt for a token with hidden input if those credentials do not work.
+
+## Build with custom assets
+
+Use `installer-mac/build-bundle.sh` to supply your own release archives or a local zkAPI checkout. Run these commands from the repo root to prepare the pinned classifiers.
 
 ```sh
 uv sync --locked
@@ -23,11 +37,9 @@ uv run python -m pipeline.injection.download --anonymous-first
 uv run python -m pipeline.injection.web_download --anonymous-first
 ```
 
-The downloads try anonymous access first. If Hugging Face denies access, they try `HF_TOKEN_DOCS` or `HF_TOKEN_WEB` for the corresponding classifier, followed by `HF_TOKEN` or your saved login. In an interactive terminal, the commands prompt for a token with hidden input if those credentials do not work.
-
 The builder checks that both classifiers are on disk and match the checksums pinned in the repo. If it reports that a file `is missing or differs from its pin`, run the download command named in the error, then retry the build. A token without read permission for the corresponding repository cannot download that model.
 
-Run `installer-mac/build-bundle.sh` from the repo root. It downloads the verified release archives for your Mac. On Apple Silicon it also fetches the pinned zkAPI source. To supply your own release archives, put the following files for your Mac's architecture in one folder. Each file needs a `<filename>.sha256` sidecar with the trusted release digest in the first field.
+By default, the builder downloads the verified release archives for your Mac. On Apple Silicon it also fetches the pinned zkAPI source. To supply your own release archives, put the following files for your Mac's architecture in one folder. Each file needs a `<filename>.sha256` sidecar with the trusted release digest in the first field.
 
 | File | Contents |
 |---|---|
@@ -46,7 +58,7 @@ To build with a local checkout of the pinned zkAPI source on Apple Silicon, pass
 bash installer-mac/build-bundle.sh /path/to/verified-assets /path/to/zkapi-source
 ```
 
-The builder compiles Garuda and the wallet components, downloads the locked Python wheels and Chromium headless shell, and packages them with the classifiers and Chrome extension. The archive and its SHA-256 file go in `installer-mac/dist/`. Send the complete archive and its checksum to the recipient. The bundle contains copies of the private classifiers.
+The builder compiles Garuda and the wallet components, downloads the locked Python wheels and Chromium headless shell, and packages them with the classifiers and Chrome extension. The archive and its SHA-256 file go in `installer-mac/dist/` or the directory set by `GARUDA_BUNDLE_DIST`.
 
 ## Connect a coding client
 

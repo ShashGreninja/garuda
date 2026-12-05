@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 544 | 27 | 3 | — | 119 | 8 | 574 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 62 | — | — | — | 9 | — | 62 |
-| **all** | 1175 | 210 | 4 | — | 270 | 25 | 1389 |
+| **all** | 1176 | 210 | 4 | — | 270 | 25 | 1390 |
 
 ## Blocks × tiers
 
@@ -49,7 +49,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 44 | 1 | — | — | 12 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 50 | — | — | — | 22 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 51 | — | — | — | 22 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1653,7 +1653,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | TestDsclIDsAndFreeID | `installer-mac/detect_test.go:27` | unit |  | go |  |
 | TestHostDirsUseApplicationSupport | `installer-mac/detect_test.go:45` | unit |  | go |  |
 | TestLaunchdPlist | `installer-mac/detect_test.go:57` | unit |  | go |  |
-| TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo | `installer-mac/install_script_test.go:13` | unit | policy-engine D257 | go |  |
+| TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo | `installer-mac/install_script_test.go:104` | unit | policy-engine D257 | go |  |
+| TestInstallScriptBuildOnly | `installer-mac/install_script_test.go:131` | unit |  | go |  |
 | TestInstallBundleComponentChecksChecksumAndKeepsSource | `installer-mac/install_test.go:61` | unit | policy-engine D252 | go |  |
 | TestOllamaComponentReusesMatchingAppAndRepairsDifferences | `installer-mac/install_test.go:95` | unit | policy-engine D259 | go |  |
 | TestUnpackTarGz | `installer-mac/install_test.go:195` | unit |  | go |  |
@@ -1836,7 +1837,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | policy-engine D254 | TestSavedProfileWithoutSepoliaCredentialCanResume (`installer-mac/zkapi_test.go:40`)<br>rerun_reuses_only_a_registration_with_a_matching_address (`policy-engine/wallet/src/addwallet.rs:325`) |
 | policy-engine D255 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache (`installer-mac/release_assets_test.go:13`) |
 | policy-engine D256 | TestDefaultBundleIncludesMaximumOnAppleSilicon (`installer-mac/release_assets_test.go:60`) |
-| policy-engine D257 | TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo (`installer-mac/install_script_test.go:13`) |
+| policy-engine D257 | TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo (`installer-mac/install_script_test.go:104`) |
 | policy-engine D258 | TestSecureInstallEntryOnlyWritesChanges (`installer-mac/setup_test.go:19`) |
 | policy-engine D259 | TestOllamaComponentReusesMatchingAppAndRepairsDifferences (`installer-mac/install_test.go:95`) |
 | policy-engine D260 | TestChooseWalletKeystoreUsesSeparateNameForUUID (`installer-mac/wallet_test.go:15`) |
