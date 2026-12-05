@@ -95,6 +95,8 @@ powershell -ExecutionPolicy Bypass -File extension\native-host\install.ps1 -Mode
 
 Reload the extension and open the side panel. If it stays disconnected, the host log says why: `~/.local/state/ef-wallet/wallet-host.log` (inside WSL on Windows).
 
+![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](../docs/images/extension-side-panel.png)
+
 ## Talking to it
 
 Write what you want in plain words, for example:
@@ -124,6 +126,12 @@ The theme button in the chat header cycles through Dark, Light and System. The *
 In **Privacy**, Regular uses direct connections for chain traffic and remote models. Enhanced routes both through Tor. Maximum routes chain traffic through Tor and uses zkAPI for inference. Move the slider to compare modes, then select **Apply** to change routing. Turning off Chain Tor requires the policy password.
 
 In Maximum, expand the client or funding section to check the client or review a quote. For a withdrawal or return, enter an address or choose a saved wallet or payee. For first funding, open setup in the terminal and leave it open while using its client from the panel. Handle one funding operation at a time. The policy password is required to open setup or recovery and to approve a quote. Top-up withdraws first. Review and approve the deposit separately. Returning all public ETH shows the amount after the estimated fees on the approval card.
+
+The screenshots show a balance check and payment approval with demo Anvil data.
+
+![Garuda chat showing a savings wallet balance of 100 test ETH](../docs/images/extension-balance.png)
+
+![Extension approval window for a 0.01 ETH test payment](../docs/images/extension-approval.png)
 
 ## How it is built
 

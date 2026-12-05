@@ -6322,7 +6322,7 @@ fn card_display(
         Style::new().fg(Color::DarkGray),
     ));
     if c.total_eth != "0" || c.tokens.is_empty() {
-        d.row("Sending", format!("{} ETH", c.total_eth), None);
+        d.value("Sending", &c.total_eth, "ETH", 4);
     }
     for (i, t) in c.tokens.iter().enumerate() {
         let label = if c.total_eth == "0" && i == 0 {
@@ -6411,8 +6411,8 @@ fn card_display(
         }
     }
     d.lines.push(Line::raw(""));
-    for n in &c.notes {
-        let label = Span::styled("How      ", bold);
+    for (k, n) in c.notes.iter().enumerate() {
+        let label = Span::styled(if k == 0 { "How      " } else { "         " }, bold);
         let from = d.tips.len();
         let mut line = prompt_detail(n, Style::new(), d.lines.len(), &mut d.tips);
         for tip in &mut d.tips[from..] {
@@ -8490,7 +8490,7 @@ mod tests {
             max_fee_eth: "0.0002".into(),
             tags: vec![],
             files: vec![],
-            notes: vec![],
+            notes: vec!["first".into(), "second".into(), "third".into()],
             // regression: D223
             simulation: vec![
                 "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
@@ -8516,6 +8516,11 @@ mod tests {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
         assert!(!all.contains("20 ETH"), "{all}");
+        // One "How" label; the later notes are indented under it.
+        assert_eq!(all.matches("How").count(), 1, "{all}");
+        for want in ["How      first", "\n         second", "\n         third"] {
+            assert!(all.contains(want), "{want:?} missing from:\n{all}");
+        }
     }
 
     #[test]
