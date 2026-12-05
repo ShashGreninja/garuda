@@ -438,14 +438,42 @@ struct Modal {
     speed_focus: bool,
 }
 
-/// Ctrl+O: the attach popup's typed path, the names Tab found, a problem to show, and the
-/// attached file ↑/↓ picked for Delete.
+/// Ctrl+O: the attach popup's typed path, the paths it can grow into (`pick` highlighted),
+/// a problem to show, and the attached file ↑/↓ picked for Delete while nothing is typed.
 #[derive(Default)]
 struct AttachBox {
     path: String,
     found: Vec<String>,
+    pick: usize,
     note: Option<String>,
     sel: Option<usize>,
+}
+
+impl AttachBox {
+    /// The suggestions for what is typed now (after any `--private`).
+    fn refresh(&mut self) {
+        let (_, typed) = private_flag(&self.path);
+        self.found = if typed.is_empty() {
+            Vec::new()
+        } else {
+            path_matches(typed)
+        };
+        self.pick = 0;
+        self.note = None;
+    }
+
+    /// Put suggestion `i` in the path, keeping any `--private`; a folder then lists its
+    /// contents. False when there is no such suggestion.
+    fn fill(&mut self, i: usize) -> bool {
+        let Some(choice) = self.found.get(i).cloned() else {
+            return false;
+        };
+        let keep = self.path.len() - private_flag(&self.path).1.len();
+        self.path.truncate(keep);
+        self.path.push_str(&choice);
+        self.refresh();
+        true
+    }
 }
 
 /// What a mouse click on a spot does.
@@ -458,6 +486,8 @@ enum Click {
     Attach,
     Detach,
     AttachChoice(usize),
+    /// A path suggestion above the prompt box.
+    PathChoice(usize),
     /// An attached file's row in the attach popup: detach that one file.
     AttachRemove(usize),
     Back,
@@ -618,6 +648,10 @@ struct App {
     keys_help: bool,
     /// Ctrl+O: the attach popup is open.
     attach: Option<AttachBox>,
+    /// The paths the word being typed in the prompt box can grow into (`path_word`), shown
+    /// above the box; `path_pick` is highlighted. Empty once Esc hides them.
+    paths: Vec<String>,
+    path_pick: usize,
     /// Filled by `draw`, read by the mouse.
     hits: std::cell::RefCell<Hits>,
     /// Every address and tx hash the engine has sent, so a short one in a table can be
@@ -799,6 +833,8 @@ impl App {
             flash: None,
             keys_help: false,
             attach: None,
+            paths: Vec::new(),
+            path_pick: 0,
             hits: Default::default(),
             seen: Default::default(),
             mandates: Value::Null,
@@ -1272,7 +1308,17 @@ impl App {
         }
         let e = &mut self.editor;
         let mut edited = false;
+        let suggesting = !self.paths.is_empty();
         match k.code {
+            // The path suggestions above the box take ↑/↓, Tab and Esc while they show.
+            KeyCode::Up if suggesting && !shift => {
+                self.path_pick = self.path_pick.saturating_sub(1)
+            }
+            KeyCode::Down if suggesting && !shift => {
+                self.path_pick = (self.path_pick + 1).min(self.paths.len() - 1);
+            }
+            KeyCode::Tab if suggesting => edited = self.fill_path(self.path_pick),
+            KeyCode::Esc if suggesting => self.paths.clear(),
             KeyCode::Char('o') if ctrl => self.attach = Some(AttachBox::default()),
             KeyCode::Char('d') if ctrl => self.detach(),
             // Only on an empty box, so "what's my balance?" still types its `?`.
@@ -1351,13 +1397,42 @@ impl App {
                     self.nav.go(Screen::Chat);
                 }
             }
-            KeyCode::Enter => return Ok(self.enter()),
+            KeyCode::Enter => {
+                self.paths.clear();
+                return Ok(self.enter());
+            }
             _ => {}
+        }
+        if edited {
+            self.refresh_paths();
+        } else if !self.editor.at_end() {
+            self.paths.clear();
         }
         if edited && !self.editor.is_empty() && self.look.color {
             self.effects.get_mut().typed(Instant::now());
         }
         Ok(true)
+    }
+
+    /// Path suggestion `i` replaces the word it grew from; a folder then lists its contents.
+    fn fill_path(&mut self, i: usize) -> bool {
+        let text = self.editor.text();
+        let (Some((start, _)), Some(path)) = (path_word(&text), self.paths.get(i)) else {
+            return false;
+        };
+        self.editor.set(&format!("{}{path}", &text[..start]));
+        true
+    }
+
+    /// The prompt box's path suggestions for what it holds now: only while the cursor is at
+    /// the end of a word that looks like a path.
+    fn refresh_paths(&mut self) {
+        let text = self.editor.text();
+        self.paths = match path_word(&text) {
+            Some((_, word)) if self.editor.at_end() => path_matches(word),
+            _ => Vec::new(),
+        };
+        self.path_pick = 0;
     }
 
     /// A key in the attach popup: a path is typed, pasted or dragged in; Tab completes it.
@@ -1369,6 +1444,8 @@ impl App {
         };
         match k.code {
             KeyCode::Esc => self.attach = None,
+            // Enter on a part-typed path or a folder takes the highlighted suggestion first.
+            KeyCode::Enter if !is_file(private_flag(&b.path).1) && b.fill(b.pick) => {}
             KeyCode::Enter => {
                 let path = b.path.trim().to_string();
                 match self.attach_file(&path) {
@@ -1381,8 +1458,16 @@ impl App {
                 }
             }
             KeyCode::Tab => {
-                (b.path, b.found) = complete_path(&b.path);
+                if !b.fill(b.pick) {
+                    // Nothing typed yet: list where the wallet is running.
+                    b.found = path_matches(private_flag(&b.path).1);
+                    b.pick = 0;
+                }
                 b.note = b.found.is_empty().then(|| "nothing matches".into());
+            }
+            KeyCode::Up if !b.found.is_empty() => b.pick = b.pick.saturating_sub(1),
+            KeyCode::Down if !b.found.is_empty() => {
+                b.pick = (b.pick + 1).min(b.found.len() - 1);
             }
             KeyCode::Up => b.sel = Some(b.sel.map_or(last, |i| i.saturating_sub(1))),
             KeyCode::Down => b.sel = b.sel.map(|i| (i + 1).min(last)),
@@ -1393,11 +1478,11 @@ impl App {
             }
             KeyCode::Backspace => {
                 b.path.pop();
-                b.found.clear();
+                b.refresh();
             }
             KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
                 b.path.push(c);
-                b.found.clear();
+                b.refresh();
             }
             _ => {}
         }
@@ -1548,6 +1633,7 @@ impl App {
         }
         if let Some(b) = &mut self.attach {
             b.path.push_str(text.trim());
+            b.refresh();
             return;
         }
         if self.prefs.is_some() {
@@ -1783,11 +1869,8 @@ impl App {
         }
         if let Some(box_) = &mut self.attach {
             if let Some(Click::AttachChoice(i)) = hit
-                && let Some(name) = box_.found.get(i)
+                && box_.fill(i)
             {
-                box_.path = name.clone();
-                box_.found.clear();
-                box_.note = None;
                 self.popup_scroll.set(None);
             } else if let Some(Click::AttachRemove(i)) = hit {
                 box_.sel = None;
@@ -1802,6 +1885,11 @@ impl App {
             Some(Click::Screen(s)) => self.nav.go(s),
             Some(Click::Help) => self.keys_help = true,
             Some(Click::Attach) => self.attach = Some(AttachBox::default()),
+            Some(Click::PathChoice(i)) => {
+                if self.fill_path(i) {
+                    self.refresh_paths();
+                }
+            }
             Some(Click::Detach) => self.detach(),
             Some(Click::Back) => {
                 self.nav.back();
@@ -4702,6 +4790,9 @@ impl App {
         }
         let field = block.inner(input);
         f.render_widget(Paragraph::new(typed).style(style).block(block), input);
+        if !locked {
+            self.draw_paths(f, input);
+        }
         if !locked && !field.is_empty() {
             f.set_cursor_position((
                 (field.x + col as u16).min(field.right() - 1),
@@ -4778,14 +4869,75 @@ impl App {
         }
     }
 
+    /// The prompt's path suggestions as a list just above the box: at most `PATH_ROWS`
+    /// rows, scrolled so the highlighted one shows; a click fills it in.
+    fn draw_paths(&self, f: &mut Frame, input: Rect) {
+        const PATH_ROWS: usize = 8;
+        let total = self.paths.len();
+        let rows = total.min(PATH_ROWS).min(input.y.saturating_sub(2) as usize);
+        if rows == 0 || input.width < 12 {
+            return;
+        }
+        let area = Rect::new(
+            input.x,
+            input.y - rows as u16 - 2,
+            input.width,
+            rows as u16 + 2,
+        );
+        let first = self.path_pick.saturating_sub(rows - 1).min(total - rows);
+        let width = area.width as usize - 2;
+        let lines: Vec<Line> = (first..first + rows)
+            .map(|i| {
+                let text = format!(
+                    " {:<w$}",
+                    look::clip(&self.paths[i], width - 1),
+                    w = width - 1
+                );
+                if i == self.path_pick {
+                    Line::styled(text, look::button_style(true))
+                } else {
+                    Line::raw(text)
+                }
+            })
+            .collect();
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(look::MUTED))
+            .style(Style::new().bg(look::SURFACE))
+            .title(format!(" Files {}/{total} ", self.path_pick + 1))
+            .title_bottom(Line::raw(" ↑/↓ choose · Tab fill in · Esc hide ").right_aligned());
+        let inner = block.inner(area);
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines).block(block), area);
+        self.hits.borrow_mut().buttons(
+            inner,
+            (0..rows).map(|r| {
+                (
+                    Rect::new(0, r as u16, inner.width, 1),
+                    Click::PathChoice(first + r),
+                )
+            }),
+        );
+    }
+
     fn composer_hint(&self) -> Option<Line<'static>> {
         let bold = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
         if let Some(modal) = &self.modal {
             return Some(Line::styled(format!(" {}", modal_keys(modal)), bold));
         }
-        if self.attach.is_some() {
+        if let Some(b) = &self.attach {
             return Some(Line::styled(
-                " Type a path · Tab completes · Enter attach · ↑/↓ Delete remove a file · Esc close",
+                if b.found.is_empty() {
+                    " Type a path · Enter attach · ↑/↓ Delete remove a file · Esc close"
+                } else {
+                    " ↑/↓ choose · Tab fill in · Enter attach · Esc close"
+                },
+                bold,
+            ));
+        }
+        if !self.paths.is_empty() {
+            return Some(Line::styled(
+                " ↑/↓ choose a path · Tab fill in · Esc hide · Enter send",
                 bold,
             ));
         }
@@ -5015,7 +5167,7 @@ impl App {
             ],
         );
         let auto = selected
-            .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+            .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize);
         let offset = self.popup_offset("tags", auto);
         let mut hits = self.hits.borrow_mut();
         let (area, scroll) = draw_popup(
@@ -5440,38 +5592,31 @@ impl App {
 }
 
 /// One mode's cost on its prompt (D133), from the engine's numbers only, e.g.
-/// `≈ 52,140 gas in 1 transaction · at most 0.000104 ETH`.
-fn estimate_text(e: &ModeEstimate) -> String {
+/// `≈ 52,140 gas in 1 transaction · at most 0.000104 ETH`. The one-time BatchPayer setup,
+/// when there is one, gets a line of its own so the card isn't one long run-on.
+fn estimate_text(e: &ModeEstimate) -> Vec<String> {
     let txs = |n: u32| format!("{n} transaction{}", if n == 1 { "" } else { "s" });
     let about = if e.live { "≈" } else { "about" };
-    let mut s = match (e.gas, &e.max_fee_eth) {
+    let mut first = match (e.gas, &e.max_fee_eth) {
         (Some(g), Some(eth)) => format!(
             "{about} {} gas in {} · at most {eth} ETH",
             grouped(g),
             txs(e.transactions)
         ),
         (Some(g), None) => format!("{about} {} gas in {}", grouped(g), txs(e.transactions)),
-        (None, _) => {
-            return match e.setup_gas {
-                Some(setup) => format!(
-                    "{}: a one-time BatchPayer setup ({} gas), then the batch, estimated on the card",
-                    txs(e.transactions),
-                    grouped(setup)
-                ),
-                None => format!("{}: estimated on the card", txs(e.transactions)),
-            };
-        }
+        (None, _) => format!("{}: estimated on the card", txs(e.transactions)),
     };
+    if !e.live && e.gas.is_some() {
+        first.push_str(" · batch from the saved gas profile");
+    }
+    let mut out = vec![first];
     if let Some(setup) = e.setup_gas {
-        s.push_str(&format!(
-            " (includes a one-time BatchPayer setup, {} gas)",
+        out.push(format!(
+            "includes a one-time BatchPayer setup: {} gas",
             grouped(setup)
         ));
     }
-    if !e.live && e.gas.is_some() {
-        s.push_str(", batch from the saved gas profile");
-    }
-    s
+    out
 }
 
 /// 52140 → `52,140`.
@@ -5503,22 +5648,26 @@ fn mode_lines(
     let mut lines = vec![Line::styled(title.to_string(), bold), Line::raw("")];
     let mut actions = Vec::new();
     for (i, o) in options.iter().enumerate() {
-        for row in look::choice(&format!("{}. {}", i + 1, o.label), i == m.pick, width) {
+        let rows = look::choice(&format!("{}. {}", i + 1, o.label), i == m.pick, width);
+        let last = rows.len() - 1;
+        for (r, mut row) in rows.into_iter().enumerate() {
             actions.push((lines.len(), 0, row.width() as u16, Click::ModeOption(i)));
+            if r == last && saved == Some(o.code.as_str()) {
+                row.spans.push(Span::styled(
+                    "  · Your default",
+                    Style::new().fg(look::SAGE),
+                ));
+            }
             lines.push(row);
         }
-        if saved == Some(o.code.as_str()) {
-            lines.push(Line::styled("  Your default", Style::new().fg(look::SAGE)));
-        }
+        // Two spaces: under the label, inside the button's padding (the caller wraps).
         lines.push(Line::styled(format!("  {}", o.example), dim));
-        if let Some(e) = &o.estimate {
-            lines.push(Line::styled(
-                format!("  {}", estimate_text(e)),
-                Style::new().fg(look::SKY),
-            ));
+        for e in o.estimate.iter().flat_map(estimate_text) {
+            lines.push(Line::styled(format!("  {e}"), Style::new().fg(look::SKY)));
         }
         lines.push(Line::raw(""));
     }
+    lines.push(Line::raw(""));
     lines.push(Line::styled(
         "Saving a default requires the policy password.",
         dim,
@@ -5648,7 +5797,7 @@ fn draw_ask(f: &mut Frame, a: &Ask, app: &App) {
     };
     let controls = key_buttons(inner, &buttons);
     let auto = selected
-        .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+        .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize);
     let offset = app.popup_offset("ask", auto);
     let mut hits = app.hits.borrow_mut();
     let (area, scroll) = draw_popup(
@@ -6444,7 +6593,7 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
     let width = centered(f.area(), 0).width;
     let inner = width.saturating_sub(4);
     let mut lines = vec![
-        Line::raw("Type, paste or drag in a file's path. Tab completes it."),
+        Line::raw("Type, paste or drag in a file's path. Matches show as you type."),
         Line::styled(
             "If a payment uses the file, the wallet stores it with that payment.",
             dim,
@@ -6480,16 +6629,24 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
         }
     }
     if !b.found.is_empty() {
-        lines.push(Line::from("Matching paths"));
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::styled("Matching paths  ", bold),
+            Span::styled(format!("{} of {}", b.pick + 1, b.found.len()), dim),
+        ]));
     }
-    const PATH_CHOICES: usize = 32;
+    const PATH_CHOICES: usize = 100;
+    let mut picked = 0;
     for (i, path) in b.found.iter().take(PATH_CHOICES).enumerate() {
-        for row in look::choice(path, false, inner) {
+        for row in look::choice(path, i == b.pick, inner) {
             choices.push((
                 Rect::new(0, lines.len() as u16, row.width() as u16, 1),
                 Click::AttachChoice(i),
             ));
             lines.push(row);
+        }
+        if i == b.pick {
+            picked = lines.len();
         }
     }
     if b.found.len() > PATH_CHOICES {
@@ -6499,15 +6656,17 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
             0,
         ));
     }
-    let offset = app.popup_offset("attach", 0);
     let controls = key_buttons(
         inner,
         &[
             ("Attach", KeyCode::Enter),
-            ("Complete path", KeyCode::Tab),
+            ("Fill in", KeyCode::Tab),
             ("Cancel", KeyCode::Esc),
         ],
     );
+    // Keep the highlighted suggestion in view: border, gap and buttons take the rest.
+    let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize;
+    let offset = app.popup_offset("attach", picked.saturating_sub(visible));
     let mut hits = app.hits.borrow_mut();
     let (body, scroll) = draw_popup(
         f,
@@ -6551,7 +6710,8 @@ fn draw_popup(
     (kind, width, offset): (&'static str, u16, usize),
 ) -> (Rect, usize) {
     let screen = f.area();
-    let height = (lines.len() + controls.0.len() + 2).min(screen.height as usize) as u16;
+    // +1: a blank row between the body and the buttons.
+    let height = (lines.len() + controls.0.len() + 3).min(screen.height as usize) as u16;
     let area = Rect::new(
         screen.x + (screen.width - width) / 2,
         screen.y + (screen.height - height) / 2,
@@ -6565,8 +6725,10 @@ fn draw_popup(
         .border_style(Style::new().fg(look::MUTED))
         .title(title);
     let content = block.inner(area);
-    let [body, footer] = Layout::vertical([
+    let gap = u16::from(!controls.0.is_empty() && content.height > controls.0.len() as u16 + 1);
+    let [body, _, footer] = Layout::vertical([
         Constraint::Min(0),
+        Constraint::Length(gap),
         Constraint::Length((controls.0.len() as u16).min(content.height)),
     ])
     .areas(content);
@@ -6669,44 +6831,57 @@ fn read_attachment(path: &str) -> Result<Attachment> {
     Ok(Attachment { filename, content })
 }
 
-/// Tab in the attach popup: `typed` completed as far as the names it can mean agree, and
-/// those names (a folder ends in `/`). Hidden files only when `.` is typed.
-fn complete_path(typed: &str) -> (String, Vec<String>) {
+/// The last word of the prompt box when it reads as a file path: its byte offset and text.
+/// `~/`, `./`, `../`, an absolute path with a second `/` (so `/balance` stays a command), or
+/// anything after `/attach` (and `--private`).
+fn path_word(text: &str) -> Option<(usize, &str)> {
+    let start = text
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let word = &text[start..];
+    let looks = ["~/", "./", "../"].iter().any(|p| word.starts_with(p))
+        || word.strip_prefix('/').is_some_and(|w| w.contains('/'));
+    let after_attach = matches!(
+        text[..start].trim().to_ascii_lowercase().as_str(),
+        "/attach" | "/attach --private"
+    );
+    (!word.is_empty() && (looks || after_attach)).then_some((start, word))
+}
+
+/// Whether a typed, pasted or dragged path names a file (read as `read_attachment` reads it).
+fn is_file(typed: &str) -> bool {
+    expand(typed.trim().trim_matches(|c| c == '\'' || c == '"')).is_ok_and(|p| p.is_file())
+}
+
+/// The paths `typed` can grow into, as it is typed: the entries of its folder that start
+/// with its last part, sorted, folders first and ending in `/`. Hidden files only when `.`
+/// is typed. shortcut: at most PATH_SCAN entries are read per folder; page if folders get huge.
+fn path_matches(typed: &str) -> Vec<String> {
+    const PATH_SCAN: usize = 2000;
     let typed = typed.trim_start_matches(['\'', '"']);
-    let (dir, prefix) = typed.rsplit_once('/').map_or(("", typed), |(d, p)| (d, p));
-    let dir = if typed.contains('/') {
-        format!("{dir}/")
-    } else {
-        String::new()
+    let (dir, prefix) = match typed.rsplit_once('/') {
+        Some((d, p)) => (format!("{d}/"), p),
+        None => (String::new(), typed),
     };
     let on_disk = match dir.as_str() {
         "" => PathBuf::from("."),
         d => expand(d).unwrap_or_default(),
     };
-    let mut found: Vec<String> = (std::fs::read_dir(on_disk).into_iter().flatten().flatten())
+    let mut found: Vec<(bool, String)> = (std::fs::read_dir(on_disk).into_iter().flatten())
+        .take(PATH_SCAN)
+        .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let shown = !name.starts_with('.') || prefix.starts_with('.');
-            (shown && name.starts_with(prefix))
-                .then(|| if e.path().is_dir() { name + "/" } else { name })
+            (shown && name.starts_with(prefix)).then(|| (!e.path().is_dir(), name))
         })
         .collect();
     found.sort();
-    let Some(first) = found.first() else {
-        return (typed.to_string(), found);
-    };
-    let common = found.iter().fold(first.clone(), |acc, n| {
-        acc.chars()
-            .zip(n.chars())
-            .take_while(|(a, b)| a == b)
-            .map(|(a, _)| a)
-            .collect()
-    });
-    let paths = found
+    found
         .into_iter()
-        .map(|name| format!("{dir}{name}"))
-        .collect();
-    (format!("{dir}{common}"), paths)
+        .map(|(file, name)| format!("{dir}{name}{}", if file { "" } else { "/" }))
+        .collect()
 }
 
 fn expand(path: &str) -> Result<PathBuf> {
@@ -8072,15 +8247,21 @@ mod tests {
         assert_eq!(grouped(1_000_000), "1,000,000");
         assert_eq!(
             estimate_text(&e(Some(63_000), Some("0.000126"), None, true, 3)),
-            "≈ 63,000 gas in 3 transactions · at most 0.000126 ETH"
+            ["≈ 63,000 gas in 3 transactions · at most 0.000126 ETH"]
         );
         assert_eq!(
             estimate_text(&e(Some(400_000), Some("0.0008"), Some(287_757), false, 2)),
-            "about 400,000 gas in 2 transactions · at most 0.0008 ETH (includes a one-time BatchPayer setup, 287,757 gas), batch from the saved gas profile"
+            [
+                "about 400,000 gas in 2 transactions · at most 0.0008 ETH · batch from the saved gas profile",
+                "includes a one-time BatchPayer setup: 287,757 gas"
+            ]
         );
         assert_eq!(
             estimate_text(&e(None, None, Some(287_757), false, 2)),
-            "2 transactions: a one-time BatchPayer setup (287,757 gas), then the batch, estimated on the card"
+            [
+                "2 transactions: estimated on the card",
+                "includes a one-time BatchPayer setup: 287,757 gas"
+            ]
         );
     }
 
@@ -8603,6 +8784,94 @@ code: rpc_failed",
         assert_eq!(fmt::short_addr(lookalike), short);
         app.rows = json!([{"payeeAddress": lookalike}]);
         assert_eq!(app.full_address(&short), None);
+    }
+
+    #[test]
+    fn path_words_are_only_paths() {
+        assert_eq!(path_word("~/Do"), Some((0, "~/Do")));
+        assert_eq!(path_word("/attach ./a"), Some((8, "./a")));
+        assert_eq!(path_word("/attach --private inv"), Some((18, "inv")));
+        assert_eq!(path_word("read /home/me/x"), Some((5, "/home/me/x")));
+        assert_eq!(path_word("/balance"), None);
+        assert_eq!(path_word("/attach "), None);
+        assert_eq!(path_word("pay bob 1"), None);
+    }
+
+    #[test]
+    fn paths_are_suggested_as_they_are_typed() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.nav.go(Screen::Chat);
+        let dir = std::env::temp_dir().join(format!("wallet-paths-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("ab")).unwrap();
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        std::fs::write(dir.join("ab/inner.csv"), "x").unwrap();
+        std::fs::write(dir.join(".hidden"), "x").unwrap();
+        let d = dir.display().to_string();
+        let key = |app: &mut App, k| app.key(KeyEvent::from(k)).unwrap();
+        let typed = |app: &mut App, s: &str| {
+            for c in s.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+        };
+        let screen = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            (t.backend().buffer().content().iter())
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+
+        // The attach popup: matches with no Tab, folders first, hidden files left out.
+        app.attach = Some(AttachBox::default());
+        typed(&mut app, &format!("{d}/a"));
+        let b = app.attach.as_ref().unwrap();
+        assert_eq!(b.found, [format!("{d}/ab/"), format!("{d}/a.txt")]);
+        assert!(screen(&app).contains("1 of 2"));
+        // ↓ then Tab fills in the file; Enter on a folder opens it instead of attaching.
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.attach.as_ref().unwrap().path, format!("{d}/a.txt"));
+        for _ in 0.."a.txt".len() {
+            key(&mut app, KeyCode::Backspace);
+        }
+        typed(&mut app, "ab");
+        key(&mut app, KeyCode::Enter);
+        let b = app.attach.as_ref().unwrap();
+        assert_eq!(b.path, format!("{d}/ab/"));
+        assert_eq!(b.found, [format!("{d}/ab/inner.csv")]);
+        key(&mut app, KeyCode::Esc);
+        assert!(app.attach.is_none());
+
+        // The prompt box: a list above it while the last word is a path.
+        typed(&mut app, &format!("/attach {d}/a"));
+        assert_eq!(app.paths.len(), 2);
+        let s = screen(&app);
+        assert!(
+            s.contains(" Files 1/2 ") && s.contains("Tab fill in"),
+            "{s}"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/"));
+        assert_eq!(app.paths, [format!("{d}/ab/inner.csv")]);
+        // Esc hides it and keeps the text; the next key brings it back.
+        key(&mut app, KeyCode::Esc);
+        assert!(app.paths.is_empty());
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/"));
+        typed(&mut app, "i");
+        assert_eq!(app.paths.len(), 1);
+        // ↑/↓ belong to the list, not prompt history, while it shows; Left hides it.
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/i"));
+        key(&mut app, KeyCode::Left);
+        assert!(app.paths.is_empty());
+        // Not a path: no list.
+        app.editor.clear();
+        typed(&mut app, "pay bob 1");
+        assert!(app.paths.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

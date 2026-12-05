@@ -20,6 +20,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 | Payment review and compact history | Live | Approval and override cards, right panel, `/history` | Exact Sending totals, hover details, cap percentages, tag picker, and history rows that fit the chat width (D210) |
 | Mouse controls and card layout | Live | Wallet cards, menus and composer | Aligned continuation lines, visible buttons with hover feedback, and scrollable card details with actions kept in view (D211) |
 | Detach one file, Esc cancels a request | Live | Ctrl+O popup rows, `/detach <$docN or name>`, Esc while working | Remove any attached file and keep the rest. Esc cancels a request before the pipeline replies (never a payment card) by restarting the pipeline; attached files are re-checked and kept, the chat memory is not (D249, pipeline D142) |
+| File paths suggested as you type | Live | Ctrl+O popup, the prompt box after `/attach` or a `~/`, `./`, `../` or absolute path | A scrollable list of matching paths: ↑/↓ choose, Tab fills in, a folder opens, Esc hides it (D250) |
 
 ## Payments
 
