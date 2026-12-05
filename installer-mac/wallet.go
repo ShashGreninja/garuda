@@ -22,7 +22,8 @@ import (
 // and so does `wallet add-wallet`. A seed phrase is never asked for: cast takes one only on its
 // command line or from a file, so the owner exports the account's private key instead.
 
-var walletName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,31}$`)
+// The engine's wallet name and account rules both apply to the registration name.
+var walletName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 const engineSocket = sockDir + "/engine.sock"
 
@@ -52,6 +53,19 @@ func ownerWallet(owner string, in *bufio.Reader, out io.Writer) (string, error) 
 	if err := as("/bin/sh", "-c", `umask 077 && mkdir -p "$0"`, dir).Run(); err != nil {
 		return "", fmt.Errorf("creating %s: %w", dir, err)
 	}
+	name, path, err := chooseWalletKeystore(dir, home, in, out, as)
+	if err != nil {
+		return "", err
+	}
+	if err := restrictKeystore(as, path); err != nil {
+		return "", fmt.Errorf("setting permissions on %s: %w", path, err)
+	}
+	return name, register(as, name, path, out)
+}
+
+func chooseWalletKeystore(dir, home string, in *bufio.Reader, out io.Writer,
+	as func(string, ...string) *exec.Cmd,
+) (string, string, error) {
 	closed := false // the input ended: stop instead of asking forever
 	ask := func(q string) string {
 		fmt.Fprint(out, q)
@@ -60,35 +74,59 @@ func ownerWallet(owner string, in *bufio.Reader, out io.Writer) (string, error) 
 		return strings.TrimSpace(line)
 	}
 	stopped := errors.New("no wallet chosen: the input ended. Add one later in the wallet: add wallet <name> <keystore file>")
-	name := ""
 	if have := keystores(dir); len(have) > 0 {
 		fmt.Fprintf(out, "\nYour cast wallets: %s\n", strings.Join(have, ", "))
 		for {
-			name = ask("Type the one the wallet should use, or press Enter to make or import another: ")
+			file := ask("Type the one the wallet should use, or press Enter to make or import another: ")
 			if closed {
-				return "", stopped
+				return "", "", stopped
 			}
-			if name == "" || slices.Contains(have, name) {
+			if file == "" {
 				break
 			}
-			fmt.Fprintf(out, "There's no cast wallet called %q.\n", name)
+			if !slices.Contains(have, file) {
+				fmt.Fprintf(out, "There's no cast wallet called %q.\n", file)
+				continue
+			}
+			name := file
+			if !walletName.MatchString(name) {
+				fmt.Fprintf(out, "The engine needs a separate wallet name for %q. The keystore filename stays the same.\n", file)
+				for {
+					name = ask("Wallet name (1–32 letters, digits, - or _), or Enter to go back: ")
+					if closed {
+						return "", "", stopped
+					}
+					if name == "" {
+						break
+					}
+					if walletName.MatchString(name) {
+						return name, filepath.Join(dir, file), nil
+					}
+					fmt.Fprintln(out, "Use 1–32 letters, digits, '-' or '_'.")
+				}
+				continue
+			}
+			return name, filepath.Join(dir, file), nil
 		}
 	}
-	for name == "" {
+	for {
 		fmt.Fprint(out, "\nThe wallet pays from a cast (Foundry) wallet. Which do you want?\n"+
 			"  1. Make a new wallet\n"+
 			"  2. Import a wallet from its private key (MetaMask and others)\n"+
 			"  3. Import a keystore file (geth, MyEtherWallet, another machine)\n")
 		choice := ask("Choose 1, 2 or 3: ")
 		if closed {
-			return "", stopped
+			return "", "", stopped
 		}
 		if choice != "1" && choice != "2" && choice != "3" {
 			continue
 		}
-		n := ask("A name for it (letters, digits, - or _), e.g. savings: ")
+		n := ask("A name for it (1–32 letters, digits, - or _), e.g. savings: ")
+		if closed {
+			return "", "", stopped
+		}
 		if !walletName.MatchString(n) || slices.Contains(keystores(dir), n) {
-			fmt.Fprintln(out, "Use a new name of letters, digits, '-' or '_'.")
+			fmt.Fprintln(out, "Use an unused name with 1–32 letters, digits, '-' or '_'.")
 			continue
 		}
 		var err error
@@ -114,19 +152,18 @@ func ownerWallet(owner string, in *bufio.Reader, out io.Writer) (string, error) 
 				"neither is shown or kept anywhere but the encrypted keystore.")
 			err = as(binDir+"/cast", "wallet", "import", n, "-i", "-k", dir).Run()
 		case "3":
-			err = importKeystore(as, ask("Path to the keystore file: "), filepath.Join(dir, n), home)
+			src := ask("Path to the keystore file: ")
+			if closed {
+				return "", "", stopped
+			}
+			err = importKeystore(as, src, filepath.Join(dir, n), home)
 		}
 		if err != nil {
 			fmt.Fprintf(out, "That didn't work (%v). Try again.\n", err)
 			continue
 		}
-		name = n
+		return n, filepath.Join(dir, n), nil
 	}
-	path := filepath.Join(dir, name)
-	if err := restrictKeystore(as, path); err != nil {
-		return "", fmt.Errorf("setting permissions on %s: %w", path, err)
-	}
-	return name, register(as, name, path, out)
 }
 
 func restrictKeystore(as func(string, ...string) *exec.Cmd, path string) error {

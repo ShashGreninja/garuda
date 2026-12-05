@@ -125,11 +125,15 @@ fn main() -> Result<()> {
     drop_group()?;
     if let Some((name, path)) = add_wallet {
         let keystore = read_keystore(&path)?;
+        let path = expand(&path)?;
+        let mut derive_address = || addwallet::derive_address(&path, &name);
+        let derive =
+            reuse_existing.then_some(&mut derive_address as &mut dyn FnMut() -> Result<String>);
         match addwallet::drive(
             stream,
             &name,
             &keystore,
-            reuse_existing,
+            derive,
             &mut addwallet::ask_terminal,
         )? {
             addwallet::Registration::Added(address) => println!("Added wallet {name} ({address})."),

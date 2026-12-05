@@ -1742,3 +1742,11 @@ macOS denied an ownership write to Garuda's bundled Ollama app even though the b
 ### D253. Reuse a matching bundled Ollama app on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
 
 macOS App Management can also block writes while the installer extracts Ollama over an existing app. After checking the ZIP digest, Garuda compares the installed app's files and symlink targets against the archive. It reuses an app only if its contents match and its ownership and mode prevent other users from changing it. This works even when the Garuda release label changes. A new or changed app is unpacked in a temporary directory and moved into place as a unit. If macOS denies an exchange, the existing app stays in place. The model store sits beside the app and is kept during replacement.
+
+### D254. Ask for a wallet name when a Foundry filename is too long (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS installer lists existing Foundry keystores by filename. When the selected filename cannot serve as an engine wallet name, Garuda asks for a name that meets the engine's length and character rules. It registers the original keystore under that name without copying or renaming the file. Coding-agent setup uses the registered name.
+
+### D255. Verify existing Foundry keystores without a stored address (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Foundry can create keystores that omit the public address. On a duplicate registration, when the keystore has no usable address metadata, Garuda's wallet client runs the installed Cast address command as the wallet owner. Cast reads the keystore password directly and returns the public address for comparison against the engine's existing registration. Garuda proceeds to coding-agent setup only after the addresses match.
