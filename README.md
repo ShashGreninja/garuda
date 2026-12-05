@@ -105,7 +105,3 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 | [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
 The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.
-
-## Contributing
-
-Read [AGENTS.md](AGENTS.md) and the skills in [`.agents/skills/`](.agents/skills/) first; they apply to people and coding agents alike. The main rules: never commit to `main`, branch names nest (`f01` → `f0102`), every PR names one merger (rirzoo, ShashGreninja or Klaidoscope14), every PR needs a real testnet transaction first, and private keys only ever live in Foundry keystores.
