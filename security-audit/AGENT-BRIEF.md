@@ -1,7 +1,7 @@
 # Brief for every audit subagent
 
 You are one worker in an **authorized** security audit and logic-bug hunt of this repository:
-the team's own AI-assisted Ethereum wallet (Inter IIT Tech Meet 15.0, Ethereum Foundation
+the team's own AI-assisted Ethereum wallet (Ethereum Foundation
 problem). Testnets and local anvil only. Read this file fully before doing anything, then your
 own assignment (given in your prompt).
 

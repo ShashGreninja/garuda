@@ -19,7 +19,7 @@ description: How to open pull requests in the EthereumFoundation repo. Use whene
 
 > **THE ASSIGNEE MUST DECLARE THE PR'S MERGER. NO DECLARED MERGER, NO PR.**
 > - **The opener is the assignee** (`--assignee @me`). They own the PR until it merges: answering review comments, pushing fixes and keeping the title and body true.
-> - **They declare exactly one merger**, who reviews and merges the PR: `rirzoo`, `ShashGreninja` (Shashwat) or `Klaidoscope14` (Chaitanya). Nobody else can be declared.
+> - **They declare exactly one merger**, who reviews and merges the PR: a maintainer of the repository (`gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .role_name` is `maintain` or `admin`). Nobody else can be declared.
 > - **A merger may declare themselves** and merge their own PR.
 > - **Ask, don't pick.** If the user hasn't declared the merger, ask them before drafting. Never default to all three, never choose for them, and never open the PR without one.
 > - **Where it's declared:** the last line of the body is `Merger: <login>` (no `@`). If the merger isn't the opener, they're also the requested reviewer (`--reviewer <login>`), so GitHub notifies them. GitHub can't request a review from the PR's author, so a self-declared merger gets the body line only.
@@ -38,7 +38,7 @@ Branches nest by code, the part of the name before any `_`: `f01_pay` → `f0102
 - **Never open a PR from `main`.**
 
 ## Opening a PR
-1. **Confirm a merge is being requested** (see the box above) and **get the declared merger** from the user: one of `rirzoo`, `ShashGreninja`, `Klaidoscope14`. Check who is opening it with `gh api user --jq .login`; only a merger may declare themselves.
+1. **Confirm a merge is being requested** (see the box above) and **get the declared merger** from the user: a maintainer (see the box above). Check who is opening it with `gh api user --jq .login`; only a merger may declare themselves.
 2. **Bring the branch up to date with its base** (`git fetch origin && git merge origin/<base>`). Resolve conflicts by hand and show the user the result before committing it.
 3. **Check before opening:**
    - The docs cover the change, following the `updating-docs` skill: the component's ARCHITECTURE, DECISIONS, ISSUES, INADEQUACIES and the branch's PLAN file.

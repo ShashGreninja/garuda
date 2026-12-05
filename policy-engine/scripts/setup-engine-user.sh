@@ -76,7 +76,7 @@ read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSW
 if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
   ZKAPI_SOURCE=${ZKAPI_SOURCE_URL:-}
   if $PACKAGED_BROWSERS && [[ -z $ZKAPI_SOURCE ]]; then
-    ZKAPI_SOURCE=https://github.com/ShashGreninja/EthereumFoundation.git
+    ZKAPI_SOURCE=$(git -C "$REPO" remote get-url origin 2>/dev/null || true)
   fi
   sudo -u "$HUMAN" env HOME="$HUMAN_HOME" ZKAPI_SOURCE_URL="$ZKAPI_SOURCE" \
     "$HERE/install-zkapi-clientd.sh" "$REPO" ||

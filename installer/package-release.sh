@@ -5,7 +5,8 @@ tag=$2
 name=garuda-linux-amd64.run
 dest=$(dirname "$bundle")
 key=${GARUDA_RELEASE_SIGNING_KEY:?An Ed25519 release signing key is required}
-repo=${GARUDA_RELEASE_REPOSITORY:-ShashGreninja/EthereumFoundation}
+repo=${GARUDA_RELEASE_REPOSITORY:-$(git -C "$(dirname "$0")" remote get-url origin | sed -E 's#\.git$##; s#^.*github\.com[:/]##')}
+[[ $repo =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Set GARUDA_RELEASE_REPOSITORY to OWNER/REPO: origin is not a GitHub repository" >&2; exit 1; }
 [[ $tag =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $repo =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

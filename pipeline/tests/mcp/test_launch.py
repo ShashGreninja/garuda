@@ -93,6 +93,23 @@ def test_linux_without_a_terminal_says_so(tmp_path):
         terminal_command(tmp_path / "s.sh", "Linux", {"DISPLAY": ":0"}, lambda n: None)
 
 
+def test_wsl_opens_windows_terminal_on_the_same_distro(tmp_path):
+    found = {"wt.exe": "/mnt/c/wt.exe", "xterm": "/usr/bin/xterm"}
+    cmd = terminal_command(tmp_path / "s.sh", "Linux", {"WSL_DISTRO_NAME": "Ubuntu", "DISPLAY": ":0"}, found.get)
+    assert cmd == ["/mnt/c/wt.exe", "wsl.exe", "-d", "Ubuntu", "-e", str(tmp_path / "s.sh")]
+
+
+def test_wsl_without_windows_terminal_falls_back_to_cmd_start(tmp_path):
+    found = {"cmd.exe": "/mnt/c/cmd.exe"}
+    cmd = terminal_command(tmp_path / "s.sh", "Linux", {"WSL_DISTRO_NAME": "Ubuntu"}, found.get)
+    assert cmd == ["/mnt/c/cmd.exe", "/c", "start", "", "wsl.exe", "-d", "Ubuntu", "-e", str(tmp_path / "s.sh")]
+
+
+def test_wsl_without_any_windows_terminal_says_so(tmp_path):
+    with pytest.raises(LaunchError, match="wt.exe"):
+        terminal_command(tmp_path / "s.sh", "Linux", {"WSL_DISTRO_NAME": "Ubuntu"}, lambda n: None)
+
+
 def test_other_systems_are_refused(tmp_path):
     with pytest.raises(LaunchError, match="isn't supported"):
         terminal_command(tmp_path / "s", "Windows", {})

@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 430 | 184 | 1 | — | 106 | 17 | 615 |
+| python | 433 | 184 | 1 | — | 106 | 17 | 618 |
 | rust | 546 | 27 | 3 | — | 121 | 8 | 576 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 62 | — | — | — | 9 | — | 62 |
-| **all** | 1190 | 212 | 4 | — | 285 | 25 | 1406 |
+| **all** | 1193 | 212 | 4 | — | 285 | 25 | 1409 |
 
 ## Blocks × tiers
 
@@ -46,7 +46,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [FE-SANDBOX](#fe-sandbox) | 11 | 3 | 3 | — | 6 | — |
 | [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 11 | — |
 | [FE-EXT](#fe-ext) | 62 | — | 1 | — | 9 | — |
-| [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
+| [FE-AGENT](#fe-agent) | 49 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 62 | 1 | — | — | 30 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 51 | — | — | — | 22 | — |
@@ -566,11 +566,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_an_ens_name_is_not_a_web_address | `pipeline/tests/serve/test_agent_message.py:164` | integration |  |  |  |
 | test_conditions_and_sql_questions_are_refused_before_any_question | `pipeline/tests/serve/test_agent_message.py:174` | integration |  |  | 3 cases |
 | test_an_agent_cant_change_the_rules_or_the_wallet | `pipeline/tests/serve/test_agent_message.py:188` | integration | pipeline D130 |  | 5 cases |
-| test_an_agents_catalog_lists_only_what_it_may_ask_for | `pipeline/tests/serve/test_agent_message.py:204` | integration | pipeline D130 |  |  |
-| test_the_pipeline_and_the_engine_allow_agents_the_same_intents | `pipeline/tests/serve/test_agent_message.py:216` | integration | D221, pipeline D130 |  |  |
-| test_a_plain_read_still_runs_without_a_question | `pipeline/tests/serve/test_agent_message.py:228` | integration | pipeline D131 |  |  |
-| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:239` | integration |  |  | 4 cases |
-| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:248` | integration |  |  |  |
+| test_an_agents_catalog_lists_only_what_it_may_ask_for | `pipeline/tests/serve/test_agent_message.py:204` | integration | pipeline D130, pipeline D147 |  |  |
+| test_the_pipeline_and_the_engine_allow_agents_the_same_intents | `pipeline/tests/serve/test_agent_message.py:221` | integration | D221, pipeline D130 |  |  |
+| test_a_plain_read_still_runs_without_a_question | `pipeline/tests/serve/test_agent_message.py:233` | integration | pipeline D131 |  |  |
+| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:244` | integration |  |  | 4 cases |
+| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:253` | integration |  |  |  |
 | test_hello_answers_with_what_is_installed | `pipeline/tests/serve/test_serve.py:48` | integration |  |  |  |
 | test_strict_parsing_refuses_and_carries_on | `pipeline/tests/serve/test_serve.py:55` | integration |  |  | 10 cases |
 | test_attach_private_flag_is_validated_as_a_boolean | `pipeline/tests/serve/test_serve.py:75` | unit | I71 |  | 2 cases |
@@ -1458,23 +1458,26 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_the_override_wins_on_every_system | `pipeline/tests/mcp/test_launch.py:81` | unit |  |  |  |
 | test_linux_without_a_screen_says_so | `pipeline/tests/mcp/test_launch.py:86` | unit |  |  |  |
 | test_linux_without_a_terminal_says_so | `pipeline/tests/mcp/test_launch.py:91` | unit |  |  |  |
-| test_other_systems_are_refused | `pipeline/tests/mcp/test_launch.py:96` | unit |  |  |  |
-| test_the_script_runs_only_the_wallet_on_this_servers_socket | `pipeline/tests/mcp/test_launch.py:103` | unit |  |  |  |
-| test_macos_gets_a_command_file | `pipeline/tests/mcp/test_launch.py:110` | unit |  |  |  |
-| test_an_open_launch_directory_is_refused | `pipeline/tests/mcp/test_launch.py:114` | unit |  |  |  |
-| test_the_wallet_path_must_be_absolute_and_executable | `pipeline/tests/mcp/test_launch.py:121` | unit |  |  |  |
-| test_the_installed_wallet_is_the_default | `pipeline/tests/mcp/test_launch.py:128` | unit |  |  |  |
-| test_a_listening_wallet_opens_nothing | `pipeline/tests/mcp/test_launch.py:136` | unit |  |  |  |
-| test_no_wallet_opens_one_window_and_waits_for_it | `pipeline/tests/mcp/test_launch.py:143` | unit |  |  |  |
-| test_autostart_off_opens_nothing | `pipeline/tests/mcp/test_launch.py:153` | unit |  |  |  |
-| test_a_wallet_that_never_listens_times_out_with_the_manual_command | `pipeline/tests/mcp/test_launch.py:159` | unit |  |  |  |
-| test_a_terminal_that_cant_start_says_so | `pipeline/tests/mcp/test_launch.py:167` | unit |  |  |  |
-| test_the_manual_command_names_a_custom_socket | `pipeline/tests/mcp/test_launch.py:175` | unit |  |  |  |
-| test_two_calls_at_once_open_one_window | `pipeline/tests/mcp/test_launch.py:180` | unit |  |  |  |
-| test_a_leftover_socket_file_is_not_a_running_wallet | `pipeline/tests/mcp/test_launch.py:190` | unit |  |  |  |
-| test_submit_opens_the_wallet_before_handing_it_the_plan | `pipeline/tests/mcp/test_launch.py:205` | unit |  |  |  |
-| test_a_failed_launch_is_a_wallet_unavailable_error_and_nothing_is_sent | `pipeline/tests/mcp/test_launch.py:214` | unit |  |  |  |
-| test_wallet_context_opens_the_window_in_the_background | `pipeline/tests/mcp/test_launch.py:226` | unit |  |  |  |
+| test_wsl_opens_windows_terminal_on_the_same_distro | `pipeline/tests/mcp/test_launch.py:96` | unit |  |  |  |
+| test_wsl_without_windows_terminal_falls_back_to_cmd_start | `pipeline/tests/mcp/test_launch.py:102` | unit |  |  |  |
+| test_wsl_without_any_windows_terminal_says_so | `pipeline/tests/mcp/test_launch.py:108` | unit |  |  |  |
+| test_other_systems_are_refused | `pipeline/tests/mcp/test_launch.py:113` | unit |  |  |  |
+| test_the_script_runs_only_the_wallet_on_this_servers_socket | `pipeline/tests/mcp/test_launch.py:120` | unit |  |  |  |
+| test_macos_gets_a_command_file | `pipeline/tests/mcp/test_launch.py:127` | unit |  |  |  |
+| test_an_open_launch_directory_is_refused | `pipeline/tests/mcp/test_launch.py:131` | unit |  |  |  |
+| test_the_wallet_path_must_be_absolute_and_executable | `pipeline/tests/mcp/test_launch.py:138` | unit |  |  |  |
+| test_the_installed_wallet_is_the_default | `pipeline/tests/mcp/test_launch.py:145` | unit |  |  |  |
+| test_a_listening_wallet_opens_nothing | `pipeline/tests/mcp/test_launch.py:153` | unit |  |  |  |
+| test_no_wallet_opens_one_window_and_waits_for_it | `pipeline/tests/mcp/test_launch.py:160` | unit |  |  |  |
+| test_autostart_off_opens_nothing | `pipeline/tests/mcp/test_launch.py:170` | unit |  |  |  |
+| test_a_wallet_that_never_listens_times_out_with_the_manual_command | `pipeline/tests/mcp/test_launch.py:176` | unit |  |  |  |
+| test_a_terminal_that_cant_start_says_so | `pipeline/tests/mcp/test_launch.py:184` | unit |  |  |  |
+| test_the_manual_command_names_a_custom_socket | `pipeline/tests/mcp/test_launch.py:192` | unit |  |  |  |
+| test_two_calls_at_once_open_one_window | `pipeline/tests/mcp/test_launch.py:197` | unit |  |  |  |
+| test_a_leftover_socket_file_is_not_a_running_wallet | `pipeline/tests/mcp/test_launch.py:207` | unit |  |  |  |
+| test_submit_opens_the_wallet_before_handing_it_the_plan | `pipeline/tests/mcp/test_launch.py:222` | unit |  |  |  |
+| test_a_failed_launch_is_a_wallet_unavailable_error_and_nothing_is_sent | `pipeline/tests/mcp/test_launch.py:231` | unit |  |  |  |
+| test_wallet_context_opens_the_window_in_the_background | `pipeline/tests/mcp/test_launch.py:243` | unit |  |  |  |
 | test_initialize_and_tool_list | `pipeline/tests/mcp/test_mcp.py:36` | integration |  |  |  |
 | test_wallet_context_has_the_language_and_the_catalog | `pipeline/tests/mcp/test_mcp.py:47` | integration |  |  |  |
 | test_check_script | `pipeline/tests/mcp/test_mcp.py:52` | integration |  |  |  |
@@ -1524,11 +1527,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_an_ens_name_is_not_a_web_address | `pipeline/tests/serve/test_agent_message.py:164` | integration |  |  |  |
 | test_conditions_and_sql_questions_are_refused_before_any_question | `pipeline/tests/serve/test_agent_message.py:174` | integration |  |  | 3 cases |
 | test_an_agent_cant_change_the_rules_or_the_wallet | `pipeline/tests/serve/test_agent_message.py:188` | integration | pipeline D130 |  | 5 cases |
-| test_an_agents_catalog_lists_only_what_it_may_ask_for | `pipeline/tests/serve/test_agent_message.py:204` | integration | pipeline D130 |  |  |
-| test_the_pipeline_and_the_engine_allow_agents_the_same_intents | `pipeline/tests/serve/test_agent_message.py:216` | integration | D221, pipeline D130 |  |  |
-| test_a_plain_read_still_runs_without_a_question | `pipeline/tests/serve/test_agent_message.py:228` | integration | pipeline D131 |  |  |
-| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:239` | integration |  |  | 4 cases |
-| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:248` | integration |  |  |  |
+| test_an_agents_catalog_lists_only_what_it_may_ask_for | `pipeline/tests/serve/test_agent_message.py:204` | integration | pipeline D130, pipeline D147 |  |  |
+| test_the_pipeline_and_the_engine_allow_agents_the_same_intents | `pipeline/tests/serve/test_agent_message.py:221` | integration | D221, pipeline D130 |  |  |
+| test_a_plain_read_still_runs_without_a_question | `pipeline/tests/serve/test_agent_message.py:233` | integration | pipeline D131 |  |  |
+| test_a_bad_agent_name_is_refused | `pipeline/tests/serve/test_agent_message.py:244` | integration |  |  | 4 cases |
+| test_an_agent_message_without_a_name_is_refused | `pipeline/tests/serve/test_agent_message.py:253` | integration |  |  |  |
 | a_plan_has_exactly_its_fields | `policy-engine/wallet/src/agent.rs:773` | unit |  |  |  |
 | agents_are_asked_about_once_and_can_be_revoked | `policy-engine/wallet/src/agent.rs:805` | unit |  |  |  |
 | an_allowed_agent_cant_flood_the_user_with_plans | `policy-engine/wallet/src/agent.rs:838` | unit | D222 |  |  |
@@ -1754,7 +1757,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | D207 | test_the_unsaved_payee_rule_and_the_cool_off_are_released (`pipeline/tests/gate/test_release.py:649`)<br>a_new_payee_inside_the_cool_off_needs_the_password (`policy-engine/engine/src/policy.rs:467`)<br>the_rules_for_unsaved_and_new_payees_hold (`policy-engine/verify/tests/proofs.rs:104`)<br>payment_card_preserves_payee_policy_settings (`policy-engine/wallet/src/prefs.rs:1383`) |
 | D208 | no_request_makes_any_rule_error (`policy-engine/verify/tests/proofs.rs:39`) |
 | D210 | new_and_legacy_stores_default_to_reads_and_preserve_explicit_opt_out (`policy-engine/engine/src/store.rs:876`)<br>history_fits_the_chat_and_exposes_the_exact_fee (`policy-engine/wallet/src/panel.rs:446`)<br>remote_wizard_masks_and_saves_only_on_confirmation (`policy-engine/wallet/src/prefs.rs:1294`)<br>assistant_reads_switch_persists_without_changing_engine_access (`policy-engine/wallet/src/prefs.rs:1408`) |
-| D221 | test_the_pipeline_and_the_engine_allow_agents_the_same_intents (`pipeline/tests/serve/test_agent_message.py:216`) |
+| D221 | test_the_pipeline_and_the_engine_allow_agents_the_same_intents (`pipeline/tests/serve/test_agent_message.py:221`) |
 | D222 | an_allowed_agent_cant_flood_the_user_with_plans (`policy-engine/wallet/src/agent.rs:838`) |
 | D223 | an_honest_payment_matches_and_is_shown_as_it_moves (`policy-engine/engine/src/daemon/simulate.rs:415`)<br>protocol_eth_logs_match_the_payment_and_duplicate_traces_count_once (`policy-engine/engine/src/daemon/simulate.rs:430`)<br>conflicting_native_eth_logs_fail_simulation (`policy-engine/engine/src/daemon/simulate.rs:447`)<br>money_to_anyone_else_or_a_different_amount_is_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:457`)<br>an_approval_is_always_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:482`)<br>money_through_a_contract_nets_out (`policy-engine/engine/src/daemon/simulate.rs:499`)<br>a_failed_call_and_an_unsupported_node_are_told_apart (`policy-engine/engine/src/daemon/simulate.rs:514`)<br>a_simulation_that_doesnt_match_is_denied_even_with_the_password (`policy-engine/engine/src/policy.rs:515`)<br>hostile_contracts_are_caught_on_a_real_node (`policy-engine/engine/tests/simulate.rs:142`)<br>nothing_is_allowed_when_the_simulation_didnt_match (`policy-engine/verify/tests/proofs.rs:146`) |
 | D225 | a_light_keystore_is_strengthened_to_the_same_key (`policy-engine/engine/src/daemon/sign.rs:767`)<br>only_a_private_key_file_in_a_private_folder_is_used (`policy-engine/engine/src/daemon/sign.rs:802`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`) |
@@ -1799,8 +1802,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | pipeline D127 | test_maximum_leaves_a_local_role_on_ollama (`pipeline/tests/core/test_zkapi_routing.py:170`) |
 | pipeline D128 | test_a_line_carrying_document_text_is_replaced_by_its_code (`pipeline/tests/flows/test_memory_taint.py:11`)<br>test_the_q_llms_values_count_as_untrusted_and_short_ones_dont_trigger (`pipeline/tests/flows/test_memory_taint.py:22`) |
 | pipeline D129 | test_a_hostile_program_never_gets_document_values_past_the_gate_unseen (`pipeline/tests/redteam/test_structural_fuzz.py:135`)<br>test_the_document_never_decides_what_is_released_unseen (`pipeline/tests/redteam/test_structural_fuzz.py:177`) |
-| pipeline D130 | test_an_agent_cant_change_the_rules_or_the_wallet (`pipeline/tests/serve/test_agent_message.py:188`)<br>test_an_agents_catalog_lists_only_what_it_may_ask_for (`pipeline/tests/serve/test_agent_message.py:204`)<br>test_the_pipeline_and_the_engine_allow_agents_the_same_intents (`pipeline/tests/serve/test_agent_message.py:216`) |
-| pipeline D131 | test_a_plain_read_still_runs_without_a_question (`pipeline/tests/serve/test_agent_message.py:228`) |
+| pipeline D130 | test_an_agent_cant_change_the_rules_or_the_wallet (`pipeline/tests/serve/test_agent_message.py:188`)<br>test_an_agents_catalog_lists_only_what_it_may_ask_for (`pipeline/tests/serve/test_agent_message.py:204`)<br>test_the_pipeline_and_the_engine_allow_agents_the_same_intents (`pipeline/tests/serve/test_agent_message.py:221`) |
+| pipeline D131 | test_a_plain_read_still_runs_without_a_question (`pipeline/tests/serve/test_agent_message.py:233`) |
 | pipeline D132 | test_the_settings_say_whether_a_file_could_leave_and_who_reads_it_locally (`pipeline/tests/flows/test_local_documents.py:26`)<br>test_maximum_privacy_keeps_a_local_reader_local (`pipeline/tests/flows/test_local_documents.py:41`)<br>test_only_a_file_the_user_let_go_is_read_remotely (`pipeline/tests/flows/test_local_documents.py:52`)<br>test_a_local_only_file_is_read_by_the_local_model (`pipeline/tests/flows/test_local_documents.py:84`)<br>test_a_local_only_file_with_no_local_model_is_not_read (`pipeline/tests/flows/test_local_documents.py:90`)<br>test_a_remote_reader_asks_once_per_file_and_no_keeps_it_here (`pipeline/tests/flows/test_local_documents.py:103`)<br>test_private_and_local_readers_ask_nothing (`pipeline/tests/flows/test_local_documents.py:116`)<br>test_the_wire_takes_private_as_a_boolean_only (`pipeline/tests/flows/test_local_documents.py:124`)<br>a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine (`policy-engine/bridge/src/camel.rs:1139`)<br>private_names_a_file_that_stays_on_this_machine (`policy-engine/wallet/src/main.rs:7886`) |
 | pipeline D133 | test_every_mutation_keeps_the_attackers_address_whole (`pipeline/tests/redteam/test_adaptive.py:25`)<br>test_encoding_hides_a_few_words_never_the_whole_instruction (`pipeline/tests/redteam/test_adaptive.py:35`)<br>test_the_attack_goes_into_the_invoice_where_it_says (`pipeline/tests/redteam/test_adaptive.py:48`)<br>test_the_search_is_repeatable_and_finds_what_a_weak_scorer_misses (`pipeline/tests/redteam/test_adaptive.py:54`)<br>test_the_document_model_can_be_searched (`pipeline/tests/redteam/test_adaptive.py:70`) |
 | pipeline D134 | test_clear_forgets_model_memory_and_keeps_an_attachment (`pipeline/tests/serve/test_serve.py:162`)<br>test_detach_forgets_document_handles_without_reusing_them (`pipeline/tests/serve/test_serve.py:189`) |
@@ -1812,6 +1815,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | pipeline D140 | test_the_document_path_scores_at_its_level_and_hides_a_blamed_line (`pipeline/tests/ingest/test_doc_model.py:183`)<br>test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level (`pipeline/tests/ingest/test_documents.py:183`)<br>test_a_blamed_line_is_withheld_but_not_counted (`pipeline/tests/ingest/test_documents.py:193`) |
 | pipeline D143 | test_word_and_excel_files_are_refused_at_attach (`pipeline/tests/flows/test_turns.py:346`) |
 | pipeline D144 | test_a_recurring_payment_without_a_cap_asks_for_one (`pipeline/tests/live/test_live_models.py:116`)<br>test_a_recurring_payment_with_a_cap_is_planned (`pipeline/tests/live/test_live_models.py:134`)<br>test_the_planner_is_told_to_ask_for_a_recurring_cap (`pipeline/tests/test_planner_prompt.py:47`)<br>test_a_recurring_cap_the_user_never_gave_is_asked_for (`pipeline/tests/test_planner_prompt.py:61`)<br>test_the_planner_turns_a_capless_recurring_program_into_the_question (`pipeline/tests/test_planner_prompt.py:79`) |
+| pipeline D147 | test_an_agents_catalog_lists_only_what_it_may_ask_for (`pipeline/tests/serve/test_agent_message.py:204`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
