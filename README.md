@@ -50,6 +50,14 @@ policy-engine/scripts/demo.sh
 
 This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, `/` commands still work.
 
+![Garuda terminal wallet on the demo chain, showing the first-run checklist and a savings wallet](docs/images/wallet-home.png)
+
+A payment stops at an approval card first, and the wallet reports the result once the engine has signed and sent it.
+
+![Approval card for a 0.01 ETH transfer from savings to Rahul](docs/images/wallet-approval.png)
+
+![Terminal wallet reporting the sent payment and its transaction hash](docs/images/wallet-anvil-result.png)
+
 To send one real payment on Sepolia from a funded Foundry keystore:
 
 ```sh
