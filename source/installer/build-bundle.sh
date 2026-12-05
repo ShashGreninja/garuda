@@ -177,7 +177,7 @@ fetch "$PY_URL" "$PY" SHA256SUMS
 cp "$CACHE/$PY" "$OUT/python.tar.gz"
 
 step "pipeline, from HEAD, and its locked packages as wheels (no PyTorch, D236)"
-mkdir -p "$W/app" && git -C "$GIT_ROOT" archive HEAD:source pipeline schemas pipeline-outputs agent-skill agent-config pyproject.toml README.md | tar -x -C "$W/app"
+mkdir -p "$W/app" && git -C "$GIT_ROOT" archive HEAD:source pipeline schemas pipeline-outputs agent-skill agent-config pyproject.toml | tar -x -C "$W/app"
 install -D -m 0644 "$R/installer/connect-agent.py" "$W/app/installer/connect-agent.py"
 rm -rf "$W/app/pipeline/injection/models" && tar czf "$OUT/pipeline.tar.gz" -C "$W/app" .
 mkdir -p "$W/wheels/wheels" "$W/py" && tar xzf "$CACHE/$PY" -C "$W/py"

@@ -79,7 +79,7 @@ cp -a "$src/policy-engine/scripts" "$companion/policy-engine/"
 cp -a "$src/vendor" "$companion/"
 cp -a "$src/extension/native-host" "$companion/extension/"
 cp "$src/extension/native-host/companion.sh" "$companion/"
-cp -a "$src/"{pipeline,schemas,pipeline-outputs,uv.lock,pyproject.toml,README.md} "$companion/"
+cp -a "$src/"{pipeline,schemas,pipeline-outputs,uv.lock,pyproject.toml} "$companion/"
 rm -rf -- "$companion/pipeline/tests"
 cp "$src/reference/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
 

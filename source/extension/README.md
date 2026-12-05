@@ -20,7 +20,7 @@ The [user guide](../reference/policy-engine/EXTENSION-RELEASE.md) covers install
 
 ## Setup (Linux, or Windows + WSL)
 
-You need the engine set up as for the terminal wallet. See `SETUP.md`. On Windows, run every command below inside WSL.
+Set up the engine as you would for the terminal wallet. See the [service setup guide](../../docs/README.md#5-path-b-the-service). On Windows, run the commands below inside WSL.
 
 ### 1. Build the host and the pipeline
 

@@ -118,7 +118,7 @@ for name, expected in importlib.import_module(module).SHA256.items():
 ' "$module" "$model_dir"
     tar -czf "$out/$file.tar.gz" -C "$model_dir" model_int8.onnx tokenizer.json calibration.json
 done
-git -C "$(git rev-parse --show-toplevel)" archive HEAD:source pipeline schemas pipeline-outputs agent-skill agent-config pyproject.toml README.md |
+git -C "$(git rev-parse --show-toplevel)" archive HEAD:source pipeline schemas pipeline-outputs agent-skill agent-config pyproject.toml |
     tar -x -C "$work/app"
 install -m 0644 installer/connect-agent.py "$work/app/installer/connect-agent.py"
 tar --exclude='pipeline/injection/models' -czf "$out/pipeline.tar.gz" -C "$work/app" .

@@ -4,11 +4,11 @@ Garuda is an AI-assisted Ethereum wallet. Type a request in the terminal wallet 
 
 ## Install Garuda
 
-For this checkout, use the [Linux or WSL setup guide](../source/SETUP.md). The demo runs without root. For a persistent wallet, the [service installer](../source/SETUP.md#5-path-b-the-service) sets up the engine under its own OS account. On WSL, keep the checkout on the Linux filesystem.
+For this checkout, use the [Linux or WSL setup guide](../docs/README.md). The demo runs without root. For a persistent wallet, the [service installer](../docs/README.md#5-path-b-the-service) sets up the engine under its own OS account. On WSL, keep the checkout on the Linux filesystem.
 
 The Go installers have a `--demo` mode for trying the install screens and need a release manifest to install the wallet. See [Garuda for Linux](../source/installer/README.md) and [Garuda for macOS](../source/installer-mac/README.md). If you have the matching extension ZIP, Ubuntu companion archive, and checksums, follow the [packaged Chrome install guide](../source/reference/policy-engine/EXTENSION-RELEASE.md).
 
-The default pipeline environment uses about 420 MB of disk space. The injection classifiers run on ONNX Runtime. Classifier weights and Ollama models take additional space. PDF and image OCR require Tesseract. Word and Excel files (docx, xlsx) can't be attached. Web reading requires Playwright Chromium. See the [setup guide](../source/SETUP.md#the-pipeline).
+The default pipeline environment uses about 420 MB of disk space. The injection classifiers run on ONNX Runtime. Classifier weights and Ollama models take additional space. PDF and image OCR require Tesseract. Word and Excel files (docx, xlsx) can't be attached. Web reading requires Playwright Chromium. See the [setup guide](../docs/README.md#the-pipeline).
 
 ## Choose how to use Garuda
 
@@ -18,7 +18,7 @@ The default pipeline environment uses about 420 MB of disk space. The injection 
 
 ### 1. Terminal wallet (TUI)
 
-Install a C toolchain, Rust, Foundry, `uv`, and Ollama on Linux or WSL with Landlock support. See the [setup prerequisites](../source/SETUP.md#1-what-you-need).
+Install a C toolchain, Rust, Foundry, `uv`, and Ollama on Linux or WSL with Landlock support. See the [setup prerequisites](../docs/README.md#1-what-you-need).
 
 Start Ollama and run these commands from the repository root.
 
@@ -35,7 +35,7 @@ Type `Pay rahul from savings`. When Garuda asks how much, enter `0.01 ETH`. Chec
 - **Try the spending cap.** Type `/pay parth 0.06`. That exceeds Parth’s seeded `0.05 ETH` per-payment cap. Cancel at the policy password prompt. If you override a cap, the transfer still needs its own keystore approval.
 - **Try an invoice.** Run `uv run python -m pipeline.injection.download` to install the document classifier (about 680 MB). Its Hugging Face repository is public, so no token is needed. In a fresh session, enter `/attach pipeline/tests/fixtures/documents/invoice_clean.txt`, then `pay the invoice in $doc1`. Check the extracted address and amount, then review the signing card. See [more walkthroughs](../source/reference/pipeline/new/RUN-E2E.md#things-to-type).
 
-For an installed wallet, follow the [service setup](../source/SETUP.md#5-path-b-the-service), then run `wallet`. Configure the models in **F6** and type `/onboard` to add an encrypted test keystore and a saved payee, set spending caps, and choose a pinned testnet. Fund the wallet on that network before sending and use `/balance` to check it. See [adding a wallet](../source/SETUP.md#add-a-wallet) and [getting test ETH](../source/policy-engine/README.md#get-test-eth).
+For an installed wallet, follow the [service setup](../docs/README.md#5-path-b-the-service), then run `wallet`. Configure the models in **F6** and type `/onboard` to add an encrypted test keystore and a saved payee, set spending caps, and choose a pinned testnet. Fund the wallet on that network before sending and use `/balance` to check it. See [adding a wallet](../docs/README.md#add-a-wallet) and [getting test ETH](../source/policy-engine/README.md#get-test-eth).
 
 ### 2. Chrome extension
 
@@ -84,7 +84,7 @@ The harness returns outcome codes to the agent. Read balances and history in the
 | Send ETH or request a payment | Use `/pay` or `/request`. Anvil and Sepolia also support one-off USDC and USDT payments in the test tokens configured for those networks. See [payments](../source/reference/FEATURES.md#payments) and [wallet commands](../source/policy-engine/README.md#use-the-wallet). |
 | Pay several people or set up a recurring payment | See [batching modes](../source/policy-engine/README.md#batching-mode) and [recurring payments](../source/policy-engine/README.md#recurring-payments). Batching and recurring payments use ETH. |
 | Check history, export it, or manage a pending payment | Use `/history`, `/export history`, or `/pending`. Chrome collects transaction controls under **Activity**. See [wallet commands](../source/policy-engine/README.md#use-the-wallet) and [reads and insights](../source/reference/FEATURES.md#reads-and-insights). |
-| Read a document, web page, or pasted text | Documents use the document classifier. Pages and pastes use a separate model installed with `uv run python -m pipeline.injection.web_download`. Both models download from public Hugging Face repositories and need no token. Web reading also needs Playwright Chromium. See [document setup](../source/SETUP.md#the-pipeline), [web reading](../source/reference/pipeline/new/WEB.md), and [paste handling](../source/reference/pipeline/new/PASTE.md). |
+| Read a document, web page, or pasted text | Documents use the document classifier. Pages and pastes use a separate model installed with `uv run python -m pipeline.injection.web_download`. Both models download from public Hugging Face repositories and need no token. Web reading also needs Playwright Chromium. See [document setup](../docs/README.md#the-pipeline), [web reading](../source/reference/pipeline/new/WEB.md), and [paste handling](../source/reference/pipeline/new/PASTE.md). |
 | Change privacy or model routing | See [Chain Tor and Model Tor](../docs/components.md#tor-routing) and [zkAPI’s separate funding account](../docs/components.md#who-can-sign-or-move-funds). |
 
 ## How a payment works
