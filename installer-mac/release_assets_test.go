@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D249
+// regression: policy-engine D255
 func TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache(t *testing.T) {
 	cmd := exec.Command("/bin/bash", "-euo", "pipefail", "-c", `
 source ./release-assets.sh
@@ -56,7 +56,7 @@ fi
 	}
 }
 
-// regression: policy-engine D250
+// regression: policy-engine D256
 func TestDefaultBundleIncludesMaximumOnAppleSilicon(t *testing.T) {
 	dir := t.TempDir()
 	for name, script := range map[string]string{
@@ -88,5 +88,62 @@ func TestDefaultBundleIncludesMaximumOnAppleSilicon(t *testing.T) {
 				t.Fatalf("unexpected default build: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// regression: policy-engine D262
+func TestBundleIgnoresAnOldOfficeImage(t *testing.T) {
+	root := t.TempDir()
+	assets := filepath.Join(root, "assets")
+	if err := os.Mkdir(assets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Four supported assets have valid sidecars. The legacy image deliberately has none.
+	const digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	for _, name := range []string{"python.tar.gz", "foundry.tar.gz", "tor.tar.gz", "Ollama-darwin.zip"} {
+		if err := os.WriteFile(filepath.Join(assets, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(assets, name+".sha256"), []byte(digest+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(assets, "LibreOffice.dmg"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{
+		"uname": `case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac`,
+		"git":   `echo test`,
+		"tar": `
+set -eu
+test "$1" = -xzf
+test "$2" = "$GARUDA_BUNDLE_DIST/assets/foundry.tar.gz"
+set -- "$GARUDA_BUNDLE_DIST"/.build.*/garuda-*
+test "$#" -eq 1
+test -f "$1/python.tar.gz"
+test -f "$1/Ollama-darwin.zip"
+test ! -e "$1/LibreOffice.dmg"
+echo "staged known archives only"
+exit 23
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("./build-bundle.sh", assets)
+	cmd.Env = append(os.Environ(), "PATH="+root+":"+os.Getenv("PATH"), "GARUDA_BUNDLE_DIST="+root)
+	out, err := cmd.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 23 || !strings.Contains(string(out), "staged known archives only") {
+		t.Fatalf("unexpected build: %v\n%s", err, out)
+	}
+
+	cmd = exec.Command("./build-bundle.sh", "--with-libreoffice")
+	cmd.Env = append(os.Environ(), "PATH="+root+":"+os.Getenv("PATH"), "GARUDA_BUNDLE_DIST="+root)
+	out, err = cmd.CombinedOutput()
+	exit, ok = err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 2 || strings.Contains(string(out), "--with-libreoffice") {
+		t.Fatalf("unexpected result from removed flag: %v\n%s", err, out)
 	}
 }

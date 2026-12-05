@@ -55,7 +55,7 @@ def ask_token(repo: str) -> str | None:
     """Ask for a Hugging Face token on the terminal (hidden); None when there is no terminal."""
     if not sys.stdin.isatty():
         return None
-    print(f"Hugging Face denied access to {repo}. Enter a token with read access.",
+    print(f"{repo} is a private Hugging Face repository; a token with read access is needed.",
           file=sys.stderr)
     token = getpass.getpass("Hugging Face token (input hidden): ").strip()
     return token or None

@@ -44,8 +44,6 @@ def main():
     file("web-model", "Web injection model", "web-model.tar.gz", f"{pipeline}/web_models")
     file("browser", "Chromium headless shell", "browsers.tar.gz", f"{pipeline}/browsers",
          when={"browser": "install"})
-    if (bundle / "LibreOffice.dmg").is_file():
-        file("libreoffice", "LibreOffice", "LibreOffice.dmg", "/Applications", when={"office": "install"})
     file("chrome-extension", "Garuda for Chrome", "extension.tar.gz", f"{install}/chrome")
     file("ollama", "Ollama", "Ollama-darwin.zip", f"{install}/ollama", when={"ollama": "yes"})
     for id, model, size in (("qllm-9b", "qwen3.5:9b", 6600), ("qllm-4b", "qwen3.5:4b", 3400),

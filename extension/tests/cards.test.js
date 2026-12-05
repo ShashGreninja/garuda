@@ -115,6 +115,24 @@ test("refused local Anvil connections explain how to recover", () => {
     assert.doesNotMatch(c.codeWords({ code: "bad_rpc", message: local.replace("127.0.0.1", "rpc.example") }), /reinstall the wallet companion/);
 });
 
+// regression: policy engine D247
+test("market reference is labeled in direct and sequence results", () => {
+    const c = ui();
+    const result = {
+        ok: true,
+        data: {
+            base: "USDT", quote: "USDC", amount_in: "10", amount_out: "9.8",
+            effective_rate: "0.98", source: "kraken", rate_kind: "market_reference",
+            fetched_at: "2026-12-05T00:00:00Z",
+        },
+    };
+    for (const card of [c.resultCard(result), c.resultCard({ ok: true, data: { steps: [result] } })]) {
+        assert.match(card.card.textContent, /Market reference/);
+        assert.match(card.card.textContent, /10 USDT ≈ 9\.8 USDC/);
+        assert.match(card.card.textContent, /Kraken/);
+    }
+});
+
 // regression: policy engine D184
 test("refused rates show a highlighted warning and all pool quotes", () => {
     const c = ui();

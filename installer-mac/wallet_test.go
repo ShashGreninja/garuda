@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D254
+// regression: policy-engine D260
 func TestChooseWalletKeystoreUsesSeparateNameForUUID(t *testing.T) {
 	const uuid = "12345678-1234-1234-1234-123456789abc"
 	dir := t.TempDir()
@@ -50,7 +50,7 @@ func TestChooseWalletKeystoreUsesSeparateNameForUUID(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D247
+// regression: policy-engine D253
 func TestRestrictKeystoreUsesMacOSChmod(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "existing wallet")
 	if err := os.WriteFile(path, nil, 0o644); err != nil {

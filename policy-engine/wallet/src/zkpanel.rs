@@ -1280,37 +1280,47 @@ impl App {
         let s = &self.zk.status;
         let width = crate::centered(f.area(), 0).width.min(80);
         let inner = width.saturating_sub(4);
+        // The popup already pads by one column; the padded label makes wraps hang under the value.
         let row = |label: &str, value: String| {
             Line::from(vec![
-                Span::styled(format!(" {label:<17}"), bold),
+                Span::styled(format!("{label:<16}"), bold),
                 Span::raw(value),
             ])
+        };
+        let rule = |title: &str| {
+            let rest = (inner as usize).saturating_sub(title.chars().count());
+            Line::styled(format!("{title}{}", "─".repeat(rest)), dim)
         };
         let network = admin()
             .map(|a| a.network)
             .unwrap_or_else(|_| "not configured".into());
-        let mut lines = vec![row(
-            "Status",
-            format!(
-                "{}    network {}    mode {}",
+        let mut lines = vec![
+            row(
+                "Status",
                 if self.zk_running() {
                     "● running"
                 } else {
                     "○ stopped"
-                },
-                network,
+                }
+                .into(),
+            ),
+            row("Network", network.clone()),
+            row(
+                "Mode",
                 if self.zkapi_mode.enabled() {
                     "ON"
                 } else {
                     "OFF"
                 }
+                .into(),
             ),
-        )];
+        ];
         if self.zk_running() {
             let private = s.withdrawal["private_balance"].as_u64().unwrap_or(0);
             let deposited = s.funding["amount"].as_u64().unwrap_or(0);
             let low = private > 0 && deposited > 0 && private < deposited / 10;
             let note = note_id(&s.withdrawal);
+            lines.push(Line::raw(""));
             lines.push(row(
                 "Private balance",
                 format!(
@@ -1362,58 +1372,69 @@ impl App {
                 }
             };
             let (p, q) = (model("pllm"), model("qllm"));
-            lines.push(row(
-                "Models",
-                format!("planner {p} {}   extractor {q} {}", mark(&p), mark(&q)),
-            ));
+            lines.push(Line::raw(""));
+            lines.push(row("Planner", format!("{p} {}", mark(&p))));
+            lines.push(row("Extractor", format!("{q} {}", mark(&q))));
             if let Some(e) = &s.error {
-                lines.push(Line::styled(format!(" ⚠ {e}"), Style::new().fg(Color::Red)));
+                lines.push(Line::raw(""));
+                lines.push(Line::styled(format!("⚠ {e}"), Style::new().fg(Color::Red)));
             }
         } else if let Ok(paths) = RuntimePaths::resolve()
             && let Some(last) = server_manager::last_log_line(&paths.config_dir)
         {
             lines.push(row("Last client line", last));
         }
-        lines.push(Line::styled(" ─".repeat(34), dim));
+        lines.push(Line::raw(""));
+        lines.push(rule(""));
+        lines.push(Line::raw(""));
         if let Some((field, text)) = &self.zk.input {
-            lines.push(Line::raw(format!(" {}", field.prompt())));
+            lines.push(Line::raw(field.prompt().to_string()));
             if matches!(field, Field::WithdrawTo | Field::TopUpAmount) {
                 lines.push(Line::styled(
-                    " Quoting reserves the whole private balance and pauses zkAPI inference \
+                    "Quoting reserves the whole private balance and pauses zkAPI inference \
                     until the withdrawal is done (no cancel; [F] resumes it).",
                     Style::new().fg(Color::Yellow),
                 ));
             }
+            lines.push(Line::raw(""));
             lines.push(Line::styled(
-                format!(" {}▌ ", crate::input_tail(text, inner.saturating_sub(3))),
+                format!("{}▌ ", crate::input_tail(text, inner.saturating_sub(2))),
                 Style::new().bg(crate::look::FOCUS),
             ));
         } else if let Some(flow) = &self.zk.flow {
             lines.extend(self.flow_lines(flow, &network));
         } else if self.zk.menu_approved {
             lines.push(Line::styled(
-                " The policy password was accepted.",
+                "The policy password was accepted.",
                 Style::new().fg(Color::Green),
             ));
         }
+        let mut status = Vec::new();
         if let Some(b) = &self.zk.busy {
-            lines.push(Line::styled(
-                format!(" ⏳ {b}"),
+            status.push(Line::styled(
+                format!("⏳ {b}"),
                 Style::new().fg(Color::Yellow),
             ));
         }
         if self.zk.authorizing {
-            lines.push(Line::styled(
-                " Waiting for the policy password…",
+            status.push(Line::styled(
+                "Waiting for the policy password…",
                 Style::new().fg(Color::Yellow),
             ));
         }
         if let Some((ok, text)) = &self.zk.note {
             let color = if *ok { Color::Green } else { Color::Red };
-            lines.push(Line::styled(format!(" {text}"), Style::new().fg(color)));
+            status.push(Line::styled(text.clone(), Style::new().fg(color)));
+        }
+        if !status.is_empty() {
+            if lines.last().is_some_and(|l| l.width() > 0) {
+                lines.push(Line::raw(""));
+            }
+            lines.extend(status);
         }
         if self.zk.show_log {
-            lines.push(Line::styled(" ─ log".to_string() + &" ─".repeat(31), dim));
+            lines.push(Line::raw(""));
+            lines.push(rule("─ log "));
             let mut tail: Vec<String> = self.zk.log.iter().rev().take(6).cloned().collect();
             if let Ok(paths) = RuntimePaths::resolve()
                 && let Some(last) = server_manager::last_log_line(&paths.config_dir)
@@ -1421,7 +1442,7 @@ impl App {
                 tail.push(format!("client: {last}"));
             }
             for l in tail.into_iter().rev() {
-                lines.push(Line::styled(format!(" {l}"), dim));
+                lines.push(Line::styled(l, dim));
             }
         }
         let idle = self.zk.busy.is_none() && !self.zk.authorizing;
@@ -1440,20 +1461,12 @@ impl App {
                 ),
                 ("Cancel", KeyCode::Esc),
             ]);
-        } else {
-            buttons.push(("Close", KeyCode::Esc));
+        }
+        // The idle panel's buttons in two rows: money moves, then the client's upkeep.
+        let mut upkeep = Vec::new();
+        if buttons.is_empty() {
             if idle {
-                buttons.extend([
-                    (
-                        if self.zkapi_mode.enabled() {
-                            "Retry Maximum mode"
-                        } else {
-                            "Select Maximum mode"
-                        },
-                        KeyCode::Char('o'),
-                    ),
-                    (self.zk_fund_label(), KeyCode::Char('f')),
-                ]);
+                buttons.push((self.zk_fund_label(), KeyCode::Char('f')));
                 if self.zk_running() {
                     buttons.extend([
                         ("Withdraw", KeyCode::Char('w')),
@@ -1463,13 +1476,21 @@ impl App {
                         buttons.push(("Return public ETH", KeyCode::Char('r')));
                     }
                 }
-                buttons.extend([
-                    ("Network settings", KeyCode::Char('n')),
-                    ("Advanced menu", KeyCode::Char('m')),
+                buttons.push((
+                    if self.zkapi_mode.enabled() {
+                        "Retry Maximum mode"
+                    } else {
+                        "Select Maximum mode"
+                    },
+                    KeyCode::Char('o'),
+                ));
+                upkeep.extend([
+                    ("Network", KeyCode::Char('n')),
+                    ("Advanced", KeyCode::Char('m')),
                     ("Restart client", KeyCode::Char('s')),
                 ]);
             }
-            buttons.push((
+            upkeep.push((
                 if self.zk.show_log {
                     "Hide log"
                 } else {
@@ -1477,10 +1498,26 @@ impl App {
                 },
                 KeyCode::Char('l'),
             ));
+            upkeep.push(("Close", KeyCode::Esc));
         }
         let body = crate::look::wrap_lines(&lines, inner);
-        let controls = crate::key_buttons(inner, &buttons);
-        let available = f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize;
+        let mut controls = crate::key_buttons(inner, &buttons);
+        if !upkeep.is_empty() {
+            let row = controls.0.len() as u16;
+            let (more, targets) = crate::look::buttons(
+                inner,
+                upkeep
+                    .iter()
+                    .map(|&(l, k)| (crate::Click::Key(k), l, false)),
+            );
+            controls.0.extend(more);
+            controls.1.extend(targets.into_iter().map(|(mut r, c)| {
+                r.y += row;
+                (r, c)
+            }));
+        }
+        // Border (2) and the gap above the buttons (1), as `draw_popup` lays them out.
+        let available = f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize;
         let offset = self.popup_offset("zkapi", body.len().saturating_sub(available));
         let (body, _) = crate::draw_popup(
             f,
@@ -1531,7 +1568,7 @@ impl App {
         };
         Some(Line::from(vec![
             Span::styled(
-                format!(" {:<17}", "Expires"),
+                format!("{:<16}", "Expires"),
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::styled(text, style),
@@ -1544,9 +1581,10 @@ impl App {
         let mut out = Vec::new();
         let send = |q: &Quote, out: &mut Vec<Line<'static>>| {
             if q.short() {
+                out.push(Line::raw(""));
                 out.push(Line::styled(
                     format!(
-                        " Send {} ETH to {}, then Enter.",
+                        "Send {} ETH to {}, then Enter.",
                         eth_shown(&q.shortfall_wei),
                         q.address
                     ),
@@ -1554,7 +1592,7 @@ impl App {
                 ));
                 out.push(Line::styled(
                     format!(
-                        " (needed in total: {} ETH, including the network fee)",
+                        "(needed in total: {} ETH, including the network fee)",
                         eth_wei(&q.required_total_wei)
                     ),
                     dim,
@@ -1563,51 +1601,49 @@ impl App {
         };
         match flow {
             Flow::Fund(q) | Flow::Withdraw(q) | Flow::Return(q, _) => {
-                out.extend(
-                    quote_lines(q, network)
-                        .into_iter()
-                        .map(|l| Line::raw(format!(" {l}"))),
-                );
+                out.extend(quote_lines(q, network).into_iter().map(Line::raw));
                 send(q, &mut out);
                 if !q.short() {
+                    out.push(Line::raw(""));
                     out.push(Line::styled(
-                        " Enter: approve with the policy password · Esc cancel",
+                        "Enter: approve with the policy password · Esc cancel",
                         dim,
                     ));
                 }
             }
             Flow::TopUp { withdraw, add } => {
-                out.push(Line::raw(" Top up: an active note can't take more, so:"));
+                out.push(Line::raw("Top up: an active note can't take more, so:"));
                 out.push(Line::raw(format!(
-                    " 1. Withdraw all {} ETH to the payment address (fee about {} ETH)",
+                    "1. Withdraw all {} ETH to the payment address (fee about {} ETH)",
                     eth_gwei(withdraw.amount),
                     eth_wei(&withdraw.expected_fee_wei)
                 )));
                 out.push(Line::raw(format!(
-                    " 2. You send {} ETH (+ fees); deposit {} ETH as a new note",
+                    "2. You send {} ETH (+ fees); deposit {} ETH as a new note",
                     eth_gwei(*add),
                     eth_gwei(withdraw.amount + add)
                 )));
                 out.push(Line::styled(
-                    " zkAPI inference pauses between the two steps.",
+                    "zkAPI inference pauses between the two steps.",
                     dim,
                 ));
                 send(withdraw, &mut out);
                 if !withdraw.short() {
+                    out.push(Line::raw(""));
                     out.push(Line::styled(
-                        " Enter: approve the plan with the policy password · Esc cancel",
+                        "Enter: approve the plan with the policy password · Esc cancel",
                         dim,
                     ));
                 }
             }
             Flow::TopUpDeposit { amount, quote } => {
                 out.push(Line::raw(format!(
-                    " Top up step 2: deposit {} ETH (approved).",
+                    "Top up step 2: deposit {} ETH (approved).",
                     eth_gwei(*amount)
                 )));
                 match quote {
                     Some(q) if q.short() => send(q, &mut out),
-                    Some(_) => out.push(Line::styled(" The ETH is there. Enter: deposit.", dim)),
+                    Some(_) => out.push(Line::styled("The ETH is there. Enter: deposit.", dim)),
                     None => {}
                 }
             }

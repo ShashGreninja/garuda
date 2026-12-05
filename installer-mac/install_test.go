@@ -57,7 +57,7 @@ func writeTemp(t *testing.T, name string, b []byte) string {
 	return p
 }
 
-// regression: policy-engine D246
+// regression: policy-engine D252
 func TestInstallBundleComponentChecksChecksumAndKeepsSource(t *testing.T) {
 	bundle := t.TempDir()
 	oldDownloads := downloads
@@ -91,7 +91,7 @@ func TestInstallBundleComponentChecksChecksumAndKeepsSource(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D253
+// regression: policy-engine D259
 func TestOllamaComponentReusesMatchingAppAndRepairsDifferences(t *testing.T) {
 	bundle := t.TempDir()
 	dest := t.TempDir()

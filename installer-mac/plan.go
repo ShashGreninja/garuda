@@ -37,7 +37,6 @@ type Plan struct {
 	PLLM    string // "remote" or "local"
 	PLocal  bool   // the machine can run the P-LLM locally (64 GB of unified memory)
 	Accel   string // Ollama runner: "metal" or "cpu"
-	Office  string // "install", "skip" or "present"
 	Browser string // "install" or "present"
 	Privacy string // "regular", "enhanced" (Tor) or "maximum" (Tor and zkAPI), as on Linux (D221)
 	ZKAPI   bool   // maximum privacy is available on this machine
@@ -46,10 +45,7 @@ type Plan struct {
 
 func Recommend(s System) Plan {
 	p := Plan{QLLM: "remote", PLLM: "remote", Accel: "cpu",
-		Office: "install", Browser: "install", Privacy: "enhanced"}
-	if s.Has["soffice"] {
-		p.Office = "present"
-	}
+		Browser: "install", Privacy: "enhanced"}
 	if s.Has["browser"] {
 		p.Browser = "present"
 	}
@@ -93,7 +89,7 @@ func (p Plan) UseOllama() bool { return p.QLLM == "local" || p.PLLM == "local" }
 // Facts are what manifest components select on with `when`.
 func (p Plan) Facts(arch string) map[string]string {
 	f := map[string]string{
-		"accel": p.Accel, "office": p.Office, "browser": p.Browser, "arch": arch,
+		"accel": p.Accel, "browser": p.Browser, "arch": arch,
 		"ollama": "no", "qllm": p.QLLM, "pllm": p.PLLM, "privacy": p.Privacy,
 	}
 	if p.UseOllama() {

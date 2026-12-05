@@ -139,7 +139,7 @@ func main() {
 				fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
 			}
 		}
-		fmt.Println("Done. Open a new terminal and run: wallet")
+		fmt.Println("Done. Open a new terminal and run: garuda")
 	}
 }
 
@@ -182,7 +182,7 @@ func uninstallPlan(demo bool) string {
 	for _, s := range []string{
 		InstallRoot + " (Ollama, its models, Tesseract, Tor, zkAPI programs and proof files)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
-		"/usr/local/bin/policy-engine, wallet, wallet-host, cast",
+		"/usr/local/bin/garuda, policy-engine, wallet, wallet-host, wallet-mcp, cast",
 		"the policy engine's launch daemon (" + plistPath + ")",
 		"Tor's launch daemon (" + torPlist + ") and its data in " + torHome,
 		"the extension's native-host registrations",
@@ -195,7 +195,6 @@ func uninstallPlan(demo bool) string {
 		"the _policyengine account and pe-clients group, which own that data",
 		"the " + torUser + " account",
 		"~/.config/wallet: model settings and API keys",
-		"LibreOffice in /Applications (other apps may use it)",
 	} {
 		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
 	}

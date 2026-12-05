@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D252
+// regression: policy-engine D258
 func TestSecureInstallEntryOnlyWritesChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

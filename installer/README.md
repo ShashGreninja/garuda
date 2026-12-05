@@ -36,6 +36,8 @@ The 1.1 GB bundle includes `garuda`, `manifest.json`, the policy engine, the wal
 tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 ```
 
+After installation, run `garuda` from a new terminal to open the wallet. Run `garuda --agent` to open it with agent access.
+
 Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models, distribution packages and any selected coding clients that are missing.
 
 To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's stock cast against the publishers' checksums and checks the wheels against `uv.lock`. It compiles the Rust binaries in Ubuntu 22.04 and selects wheels for glibc 2.35. The bundle runs on glibc 2.35 and newer, including Ubuntu 22.04, Debian 12, and Fedora 36 and later. Anyone who gets the bundle also gets copies of both private models.
@@ -58,7 +60,7 @@ After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect 
 | AMD cards, video memory, ROCm target | `/sys/class/drm/*/device/mem_info_vram_total`, the KFD topology |
 | Free disk | `/opt` |
 | Landlock | the kernel itself (`landlock_create_ruleset`) |
-| LibreOffice, Ollama, the headless browser | `PATH` and `/opt/garuda/browsers` |
+| Ollama, the headless browser | `PATH` and `/opt/garuda/browsers` |
 
 ## The installation map
 
@@ -112,7 +114,7 @@ You set the network and the remote model's API key on the wallet's first run. Wh
 | A distribution package | `packages.deb`, `packages.rpm`; `new\|old` names alternatives | `apt-get install` or `dnf install`, using the first alternative the distribution has |
 | A model | `model` | `ollama pull` |
 
-`when` selects a component for a map, and every key must match. The keys are `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
+`when` selects a component for a map, and every key must match. The keys are `accel`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
 
 When the harness changes, edit the manifest. Garuda's code stays the same.
 

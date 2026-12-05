@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D251
+// regression: policy-engine D257
 func TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo(t *testing.T) {
 	script, err := os.ReadFile("install.sh")
 	if err != nil {

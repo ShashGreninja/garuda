@@ -458,12 +458,42 @@ struct Modal {
     speed_focus: bool,
 }
 
-/// Ctrl+O: the attach popup's typed path, the names Tab found, and a problem to show.
+/// Ctrl+O: the attach popup's typed path, the paths it can grow into (`pick` highlighted),
+/// a problem to show, and the attached file ↑/↓ picked for Delete while nothing is typed.
 #[derive(Default)]
 struct AttachBox {
     path: String,
     found: Vec<String>,
+    pick: usize,
     note: Option<String>,
+    sel: Option<usize>,
+}
+
+impl AttachBox {
+    /// The suggestions for what is typed now (after any `--private`).
+    fn refresh(&mut self) {
+        let (_, typed) = private_flag(&self.path);
+        self.found = if typed.is_empty() {
+            Vec::new()
+        } else {
+            path_matches(typed)
+        };
+        self.pick = 0;
+        self.note = None;
+    }
+
+    /// Put suggestion `i` in the path, keeping any `--private`; a folder then lists its
+    /// contents. False when there is no such suggestion.
+    fn fill(&mut self, i: usize) -> bool {
+        let Some(choice) = self.found.get(i).cloned() else {
+            return false;
+        };
+        let keep = self.path.len() - private_flag(&self.path).1.len();
+        self.path.truncate(keep);
+        self.path.push_str(&choice);
+        self.refresh();
+        true
+    }
 }
 
 /// What a mouse click on a spot does.
@@ -476,6 +506,10 @@ enum Click {
     Attach,
     Detach,
     AttachChoice(usize),
+    /// A path suggestion above the prompt box.
+    PathChoice(usize),
+    /// An attached file's row in the attach popup: detach that one file.
+    AttachRemove(usize),
     Back,
     Forward,
     View(panel::View),
@@ -528,7 +562,7 @@ struct Hits {
     input_top: usize,
     /// The last frame, to find the word under a click.
     screen: ratatui::buffer::Buffer,
-    /// The inside of each box (chat, side panel, Home's tiles): a drag selects within one.
+    /// The inside of each selectable box: a drag selects within one.
     boxes: Vec<Rect>,
     /// The network badge and the wallet's name, for the lists that drop down under them.
     chain: Rect,
@@ -634,6 +668,10 @@ struct App {
     keys_help: bool,
     /// Ctrl+O: the attach popup is open.
     attach: Option<AttachBox>,
+    /// The paths the word being typed in the prompt box can grow into (`path_word`), shown
+    /// above the box; `path_pick` is highlighted. Empty once Esc hides them.
+    paths: Vec<String>,
+    path_pick: usize,
     /// Filled by `draw`, read by the mouse.
     hits: std::cell::RefCell<Hits>,
     /// Every address and tx hash the engine has sent, so a short one in a table can be
@@ -757,6 +795,8 @@ struct App {
     attaching: HashMap<String, Attachment>,
     /// The `attach` ids of those sent with `--private` (pipeline D132).
     private_ids: HashSet<String>,
+    /// The handles in `docs` that were attached with `--private`, so a cancel re-attaches them so.
+    private_docs: HashSet<String>,
     /// Plan requests (as stamped) and the files the pipeline's `attach` map gave them.
     files: Vec<(Value, Docs)>,
     /// The handles riding on the request in flight; dropped from `docs` once it succeeds.
@@ -813,6 +853,8 @@ impl App {
             flash: None,
             keys_help: false,
             attach: None,
+            paths: Vec::new(),
+            path_pick: 0,
             hits: Default::default(),
             seen: Default::default(),
             mandates: Value::Null,
@@ -893,6 +935,7 @@ impl App {
             docs: Vec::new(),
             attaching: HashMap::new(),
             private_ids: HashSet::new(),
+            private_docs: HashSet::new(),
             files: Vec::new(),
             carried: Vec::new(),
             intents: HashMap::new(),
@@ -1285,7 +1328,17 @@ impl App {
         }
         let e = &mut self.editor;
         let mut edited = false;
+        let suggesting = !self.paths.is_empty();
         match k.code {
+            // The path suggestions above the box take ↑/↓, Tab and Esc while they show.
+            KeyCode::Up if suggesting && !shift => {
+                self.path_pick = self.path_pick.saturating_sub(1)
+            }
+            KeyCode::Down if suggesting && !shift => {
+                self.path_pick = (self.path_pick + 1).min(self.paths.len() - 1);
+            }
+            KeyCode::Tab if suggesting => edited = self.fill_path(self.path_pick),
+            KeyCode::Esc if suggesting => self.paths.clear(),
             KeyCode::Char('o') if ctrl => self.attach = Some(AttachBox::default()),
             KeyCode::Char('d') if ctrl => self.detach(),
             // Only on an empty box, so "what's my balance?" still types its `?`.
@@ -1352,6 +1405,8 @@ impl App {
                 e.insert(c);
                 edited = true;
             }
+            // Only before the pipeline answers: a payment starts after, on its approval card.
+            KeyCode::Esc if self.thinking => self.cancel_request(),
             KeyCode::Esc if !e.is_empty() => {
                 e.clear();
                 self.pastes.clear();
@@ -1362,8 +1417,16 @@ impl App {
                     self.nav.go(Screen::Chat);
                 }
             }
-            KeyCode::Enter => return Ok(self.enter()),
+            KeyCode::Enter => {
+                self.paths.clear();
+                return Ok(self.enter());
+            }
             _ => {}
+        }
+        if edited {
+            self.refresh_paths();
+        } else if !self.editor.at_end() {
+            self.paths.clear();
         }
         if edited && !self.editor.is_empty() && self.look.color {
             self.effects.get_mut().typed(Instant::now());
@@ -1371,14 +1434,38 @@ impl App {
         Ok(true)
     }
 
+    /// Path suggestion `i` replaces the word it grew from; a folder then lists its contents.
+    fn fill_path(&mut self, i: usize) -> bool {
+        let text = self.editor.text();
+        let (Some((start, _)), Some(path)) = (path_word(&text), self.paths.get(i)) else {
+            return false;
+        };
+        self.editor.set(&format!("{}{path}", &text[..start]));
+        true
+    }
+
+    /// The prompt box's path suggestions for what it holds now: only while the cursor is at
+    /// the end of a word that looks like a path.
+    fn refresh_paths(&mut self) {
+        let text = self.editor.text();
+        self.paths = match path_word(&text) {
+            Some((_, word)) if self.editor.at_end() => path_matches(word),
+            _ => Vec::new(),
+        };
+        self.path_pick = 0;
+    }
+
     /// A key in the attach popup: a path is typed, pasted or dragged in; Tab completes it.
     fn attach_key(&mut self, k: KeyEvent) {
         self.popup_scroll.set(None);
+        let last = self.docs.len().saturating_sub(1);
         let Some(b) = self.attach.as_mut() else {
             return;
         };
         match k.code {
             KeyCode::Esc => self.attach = None,
+            // Enter on a part-typed path or a folder takes the highlighted suggestion first.
+            KeyCode::Enter if !is_file(private_flag(&b.path).1) && b.fill(b.pick) => {}
             KeyCode::Enter => {
                 let path = b.path.trim().to_string();
                 match self.attach_file(&path) {
@@ -1391,18 +1478,38 @@ impl App {
                 }
             }
             KeyCode::Tab => {
-                (b.path, b.found) = complete_path(&b.path);
+                if !b.fill(b.pick) {
+                    // Nothing typed yet: list where the wallet is running.
+                    b.found = path_matches(private_flag(&b.path).1);
+                    b.pick = 0;
+                }
                 b.note = b.found.is_empty().then(|| "nothing matches".into());
+            }
+            KeyCode::Up if !b.found.is_empty() => b.pick = b.pick.saturating_sub(1),
+            KeyCode::Down if !b.found.is_empty() => {
+                b.pick = (b.pick + 1).min(b.found.len() - 1);
+            }
+            KeyCode::Up => b.sel = Some(b.sel.map_or(last, |i| i.saturating_sub(1))),
+            KeyCode::Down => b.sel = b.sel.map(|i| (i + 1).min(last)),
+            KeyCode::Delete => {
+                if let Some(i) = b.sel.filter(|&i| i < self.docs.len()) {
+                    self.detach_one(i);
+                }
             }
             KeyCode::Backspace => {
                 b.path.pop();
-                b.found.clear();
+                b.refresh();
             }
             KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
                 b.path.push(c);
-                b.found.clear();
+                b.refresh();
             }
             _ => {}
+        }
+        // Keep the pick on a file that is still attached.
+        let n = self.docs.len();
+        if let Some(b) = self.attach.as_mut() {
+            b.sel = b.sel.filter(|_| n > 0).map(|i| i.min(n - 1));
         }
     }
 
@@ -1429,6 +1536,14 @@ impl App {
                 helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
                 helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
             });
+        }
+        self.send_attach(a, private)
+    }
+
+    /// Copies a read file into the session dir and names it to the pipeline (`attach`).
+    fn send_attach(&mut self, a: Attachment, private: bool) -> std::result::Result<(), String> {
+        if self.pipe.is_none() {
+            return Err("the pipeline isn't running".into());
         }
         let id = self.id();
         let Some(dir) = self.session.as_ref().map(|s| s.0.clone()) else {
@@ -1471,7 +1586,59 @@ impl App {
             return self.flash("No files are attached.");
         }
         self.docs.clear();
+        self.private_docs.clear();
         self.say(Who::Note, "no files attached");
+    }
+
+    /// `docs[i]` only: the pipeline drops that handle, the other files keep theirs.
+    fn detach_one(&mut self, i: usize) {
+        if self.thinking {
+            return self.flash("Wait for the current request to finish before detaching.");
+        }
+        if i >= self.docs.len() {
+            return;
+        }
+        let (handle, a) = self.docs.remove(i);
+        self.private_docs.remove(&handle);
+        if self.pipe.is_some() {
+            let id = self.id();
+            self.pipe_send(json!({"type": "detach", "id": id, "handle": handle}));
+        }
+        self.say(Who::Note, format!("detached {handle} {}", file_label(&a)));
+    }
+
+    /// `/detach <$docN or file name>`: the index of that attached file.
+    fn find_doc(&self, what: &str) -> Option<usize> {
+        let what = what.trim().trim_matches(['"', '\'']);
+        (self.docs.iter()).position(|(h, a)| h == what || a.filename.eq_ignore_ascii_case(what))
+    }
+
+    /// Esc while the pipeline works on a request: it can't read a cancel mid-call, so the
+    /// child is stopped and started again. Its chat memory goes; the attached files are sent
+    /// again and checked again under fresh handles. Nothing has reached the engine yet.
+    fn cancel_request(&mut self) {
+        if self.agent.as_ref().is_some_and(|j| !j.replied) {
+            self.agent_end(
+                "cancelled",
+                &[],
+                "E_CANCELLED: the user cancelled the request",
+            );
+        }
+        let docs = std::mem::take(&mut self.docs);
+        let private = std::mem::take(&mut self.private_docs);
+        self.drop_pipe();
+        self.say(Who::Note, "Request cancelled.");
+        if self.restart {
+            self.restart_pipe();
+        } else {
+            self.pipe_ready();
+        }
+        for (handle, a) in docs {
+            let name = file_label(&a);
+            if let Err(e) = self.send_attach(a, private.contains(&handle)) {
+                self.say(Who::Error, format!("{name} wasn't attached again: {e}"));
+            }
+        }
     }
 
     /// Bracketed paste: into an open engine prompt's field (a password or a path), the
@@ -1486,6 +1653,7 @@ impl App {
         }
         if let Some(b) = &mut self.attach {
             b.path.push_str(text.trim());
+            b.refresh();
             return;
         }
         if self.prefs.is_some() {
@@ -1582,12 +1750,19 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 let (x, y) = (m.column, m.row);
                 let p = ratatui::layout::Position { x, y };
-                let button = self.hits.borrow().at(x, y).is_some();
-                let b = (self.hits.borrow().boxes.iter())
-                    .find(|b| b.contains(p))
-                    .copied();
-                self.sel = b.filter(|_| !button).map(|b| (b, (x, y), (x, y)));
-                self.click(x, y);
+                let hits = self.hits.borrow();
+                let b = hits
+                    .boxes
+                    .iter()
+                    .copied()
+                    .find(|b| b.contains(p) && hits.at(x, y).is_none());
+                let in_input = b == Some(inside(hits.input));
+                drop(hits);
+                self.sel = b.map(|b| (b, (x, y), (x, y)));
+                // Moving the cursor here could scroll the prompt while a drag is starting.
+                if !in_input {
+                    self.click(x, y);
+                }
             }
             // The selection never leaves the box it started in.
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -1598,7 +1773,19 @@ impl App {
                     );
                 }
             }
-            MouseEventKind::Up(MouseButton::Left) => self.copy_selection(),
+            MouseEventKind::Up(MouseButton::Left) => {
+                let click = self.sel.and_then(|(b, (x, y), to)| {
+                    let hits = self.hits.borrow();
+                    (b == inside(hits.input) && hits.boxes.contains(&b) && (x, y) == to)
+                        .then_some((x, y))
+                });
+                if let Some((x, y)) = click {
+                    self.sel = None;
+                    self.click(x, y);
+                } else {
+                    self.copy_selection();
+                }
+            }
             _ => {}
         }
     }
@@ -1616,11 +1803,18 @@ impl App {
         });
     }
 
-    /// The dragged text, with every shortened address or hash written in full; None for a
-    /// plain click.
+    /// The dragged text, expanding shortened addresses and hashes in wallet output.
     fn selection(&self) -> Option<String> {
         let (b, from, to) = self.sel.filter(|(_, from, to)| from != to)?;
-        let text = selected_text(&self.hits.borrow().screen, b, from, to);
+        let hits = self.hits.borrow();
+        if !hits.boxes.contains(&b) {
+            return None;
+        }
+        let text = selected_text(&hits.screen, b, from, to);
+        if b == inside(hits.input) {
+            return (!text.trim().is_empty()).then_some(text);
+        }
+        drop(hits);
         let lines: Vec<String> = text
             .lines()
             .map(|l| {
@@ -1721,12 +1915,12 @@ impl App {
         }
         if let Some(box_) = &mut self.attach {
             if let Some(Click::AttachChoice(i)) = hit
-                && let Some(name) = box_.found.get(i)
+                && box_.fill(i)
             {
-                box_.path = name.clone();
-                box_.found.clear();
-                box_.note = None;
                 self.popup_scroll.set(None);
+            } else if let Some(Click::AttachRemove(i)) = hit {
+                box_.sel = None;
+                self.detach_one(i);
             }
             return;
         }
@@ -1737,6 +1931,11 @@ impl App {
             Some(Click::Screen(s)) => self.nav.go(s),
             Some(Click::Help) => self.keys_help = true,
             Some(Click::Attach) => self.attach = Some(AttachBox::default()),
+            Some(Click::PathChoice(i)) => {
+                if self.fill_path(i) {
+                    self.refresh_paths();
+                }
+            }
             Some(Click::Detach) => self.detach(),
             Some(Click::Back) => {
                 self.nav.back();
@@ -1752,6 +1951,7 @@ impl App {
             Some(
                 Click::Key(_)
                 | Click::AttachChoice(_)
+                | Click::AttachRemove(_)
                 | Click::Speed(_)
                 | Click::ModeOption(_)
                 | Click::AskOption(_)
@@ -1885,8 +2085,12 @@ impl App {
                 ),
             ]);
         }
-        let safe =
-            |tip: &Rect| tip.intersection(area) == *tip && !tip.contains(Position::new(x, y));
+        let draft_selection = self.sel.is_some_and(|(b, _, _)| b == inside(hits.input));
+        let safe = |tip: &Rect| {
+            tip.intersection(area) == *tip
+                && !tip.contains(Position::new(x, y))
+                && (!draft_selection || tip.intersection(inside(hits.input)).is_empty())
+        };
         let positions: Vec<_> = positions
             .into_iter()
             .map(|(left, top)| Rect::new(left, top, w, h))
@@ -2152,8 +2356,17 @@ impl App {
             });
             return true;
         }
-        if command.eq_ignore_ascii_case("/detach") && args.is_empty() {
-            self.detach();
+        if command.eq_ignore_ascii_case("/detach") {
+            if args.is_empty() {
+                self.detach();
+            } else if let Some(i) = self.find_doc(args) {
+                self.detach_one(i);
+            } else {
+                self.say(
+                    Who::Error,
+                    format!("{args} isn't attached. Ctrl+O lists the attached files."),
+                );
+            }
             return true;
         }
         if command.eq_ignore_ascii_case("/safety")
@@ -2478,14 +2691,7 @@ impl App {
     /// The next message starts it again.
     fn pipe_lost(&mut self, why: String) {
         self.agent_end("error", &[], "the wallet's pipeline stopped");
-        self.pipe = None;
-        // The pipeline's question goes with it; a pairing question is the wallet's own.
-        self.ask = self
-            .ask
-            .take()
-            .filter(|a| matches!(a.kind, AskKind::Pair { .. }));
-        self.attaching.clear();
-        self.thinking = false;
+        self.drop_pipe();
         let log = self.session.as_ref().map_or(String::new(), |s| {
             format!(" Its log: {}.", s.0.join("pipeline.log").display())
         });
@@ -2495,6 +2701,19 @@ impl App {
                 "The pipeline stopped: {why}.{log} Your next message starts it again; /help lists the commands that work without it."
             ),
         );
+    }
+
+    /// Stops the child (dropping `Helper` kills it) and forgets what was waiting on it.
+    fn drop_pipe(&mut self) {
+        self.pipe = None;
+        // The pipeline's question goes with it; a pairing question is the wallet's own.
+        self.ask = self
+            .ask
+            .take()
+            .filter(|a| matches!(a.kind, AskKind::Pair { .. }));
+        self.attaching.clear();
+        self.private_ids.clear();
+        self.thinking = false;
         self.turn = None;
     }
 
@@ -2601,9 +2820,9 @@ impl App {
                 self.agent_replied(&re);
             }
             FromPipe::Attached { re, handle, band } => {
-                self.thinking = false;
                 if let Some(a) = self.attaching.remove(&re) {
                     let private = if self.private_ids.remove(&re) {
+                        self.private_docs.insert(handle.clone());
                         " · private: read only on this machine"
                     } else {
                         ""
@@ -2617,6 +2836,8 @@ impl App {
                     );
                     self.docs.push((handle, a));
                 }
+                // Several files sent at once (a cancel re-attaches them): busy until the last.
+                self.thinking = !self.attaching.is_empty() || self.turn.is_some();
                 self.pipe_answered(&re);
             }
             FromPipe::Pong {
@@ -2633,10 +2854,11 @@ impl App {
             FromPipe::Ok { re } => self.pipe_answered(&re),
             FromPipe::Error { re, code, message } => {
                 if self.attaching.remove(&re).is_some() || self.turn.take().is_some() {
-                    self.thinking = false;
+                    self.thinking = !self.attaching.is_empty();
                     self.otel_code(&code);
                 }
-                self.say(Who::Error, format!("{message} ({code})"));
+                // The code on its own dimmed line, so a long message never splits it.
+                self.say(Who::Error, format!("{message}\ncode: {code}"));
                 if self.agent.as_ref().is_some_and(|j| j.id == re) {
                     let outcome = if code == "E_CANCELLED" {
                         "cancelled"
@@ -2712,9 +2934,15 @@ impl App {
             Ok(q @ (Query::Context | Query::Schema | Query::Recent { results: false, .. })) => {
                 Ok(q)
             }
-            Ok(_) => Err(
-                "the wallet relays only context, schema and recent (without results)".to_string(),
-            ),
+            Ok(Query::Sql { sql })
+                if self
+                    .ready
+                    .as_ref()
+                    .is_some_and(|r| engine_proto::sql::is_payment_history(&sql, r.chain_id)) =>
+            {
+                Ok(Query::Sql { sql })
+            }
+            Ok(_) => Err("the wallet refuses that pipeline read".to_string()),
             Err(e) => Err(format!("not a query: {e}")),
         };
         match allowed {
@@ -3745,8 +3973,9 @@ impl App {
                 // The words first; the engine's code under them, for reports.
                 _ => self.say(Who::Error, format!("{message}\ncode: {code}")),
             }
-            if let Some(txs) = data.get("txs") {
-                self.say(Who::Wallet, show_txs(txs));
+            if data.get("txs").is_some() {
+                let (who, text) = show_txs(&data);
+                self.say(who, text);
             }
             for (who, text) in show_steps(&data["steps"]) {
                 self.say(who, text);
@@ -3795,7 +4024,7 @@ impl App {
             Some(Kind::Rate) => wallet(show_rate(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
-            Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
+            Some(Kind::Submit) if data.get("txs").is_some() => vec![show_txs(&data)],
             Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
             _ => wallet(message),
         };
@@ -4064,7 +4293,8 @@ impl App {
         let [head, mut body, strip, input, foot, hint_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(3),
-            Constraint::Length(u16::from(activity.is_some())),
+            // A second, dim row under the pipeline's work: Esc cancels it.
+            Constraint::Length(u16::from(activity.is_some()) * (1 + u16::from(self.thinking))),
             Constraint::Length(shown as u16 + 2),
             Constraint::Length(1),
             Constraint::Length(u16::from(hint.is_some())),
@@ -4088,7 +4318,14 @@ impl App {
                     Style::new().fg(Color::DarkGray),
                 ));
             }
-            f.render_widget(Paragraph::new(Line::from(spans)), strip);
+            let mut lines = vec![Line::from(spans)];
+            if self.thinking {
+                lines.push(Line::styled(
+                    "   Press Esc to cancel this request",
+                    Style::new().fg(look::MUTED).add_modifier(Modifier::DIM),
+                ));
+            }
+            f.render_widget(Paragraph::new(lines), strip);
         }
         let (mut chat, side) = if self.panel {
             panel::columns(body)
@@ -4602,7 +4839,13 @@ impl App {
             block = block.title(title);
         }
         let field = block.inner(input);
+        if !locked && !self.editor.is_empty() && !field.is_empty() {
+            self.hits.borrow_mut().boxes.push(field);
+        }
         f.render_widget(Paragraph::new(typed).style(style).block(block), input);
+        if !locked {
+            self.draw_paths(f, input);
+        }
         if !locked && !field.is_empty() {
             f.set_cursor_position((
                 (field.x + col as u16).min(field.right() - 1),
@@ -4671,7 +4914,7 @@ impl App {
             self.draw_zk(f);
         } else if let Some(b) = &self.attach {
             let names: Vec<String> = (self.docs.iter())
-                .map(|(h, a)| format!("{h} {}", file_label(a)))
+                .map(|(h, a)| format!("✕ {h} {}", file_label(a)))
                 .collect();
             draw_attach(f, b, &names, self);
         } else if self.keys_help {
@@ -4679,14 +4922,75 @@ impl App {
         }
     }
 
+    /// The prompt's path suggestions as a list just above the box: at most `PATH_ROWS`
+    /// rows, scrolled so the highlighted one shows; a click fills it in.
+    fn draw_paths(&self, f: &mut Frame, input: Rect) {
+        const PATH_ROWS: usize = 8;
+        let total = self.paths.len();
+        let rows = total.min(PATH_ROWS).min(input.y.saturating_sub(2) as usize);
+        if rows == 0 || input.width < 12 {
+            return;
+        }
+        let area = Rect::new(
+            input.x,
+            input.y - rows as u16 - 2,
+            input.width,
+            rows as u16 + 2,
+        );
+        let first = self.path_pick.saturating_sub(rows - 1).min(total - rows);
+        let width = area.width as usize - 2;
+        let lines: Vec<Line> = (first..first + rows)
+            .map(|i| {
+                let text = format!(
+                    " {:<w$}",
+                    look::clip(&self.paths[i], width - 1),
+                    w = width - 1
+                );
+                if i == self.path_pick {
+                    Line::styled(text, look::button_style(true))
+                } else {
+                    Line::raw(text)
+                }
+            })
+            .collect();
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(look::MUTED))
+            .style(Style::new().bg(look::SURFACE))
+            .title(format!(" Files {}/{total} ", self.path_pick + 1))
+            .title_bottom(Line::raw(" ↑/↓ choose · Tab fill in · Esc hide ").right_aligned());
+        let inner = block.inner(area);
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines).block(block), area);
+        self.hits.borrow_mut().buttons(
+            inner,
+            (0..rows).map(|r| {
+                (
+                    Rect::new(0, r as u16, inner.width, 1),
+                    Click::PathChoice(first + r),
+                )
+            }),
+        );
+    }
+
     fn composer_hint(&self) -> Option<Line<'static>> {
         let bold = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
         if let Some(modal) = &self.modal {
             return Some(Line::styled(format!(" {}", modal_keys(modal)), bold));
         }
-        if self.attach.is_some() {
+        if let Some(b) = &self.attach {
             return Some(Line::styled(
-                " Type a path · Tab completes · Enter attach · Esc cancel",
+                if b.found.is_empty() {
+                    " Type a path · Enter attach · ↑/↓ Delete remove a file · Esc close"
+                } else {
+                    " ↑/↓ choose · Tab fill in · Enter attach · Esc close"
+                },
+                bold,
+            ));
+        }
+        if !self.paths.is_empty() {
+            return Some(Line::styled(
+                " ↑/↓ choose a path · Tab fill in · Esc hide · Enter send",
                 bold,
             ));
         }
@@ -4746,7 +5050,9 @@ impl App {
                 hits.composer_outline,
             );
         }
-        if let Some((b, from, to)) = self.sel {
+        if let Some((b, from, to)) = self.sel
+            && self.hits.borrow().boxes.contains(&b)
+        {
             let buf = f.buffer_mut();
             for y in b.top()..b.bottom() {
                 for x in b.left()..b.right() {
@@ -4916,7 +5222,7 @@ impl App {
             ],
         );
         let auto = selected
-            .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+            .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize);
         let offset = self.popup_offset("tags", auto);
         let mut hits = self.hits.borrow_mut();
         let (area, scroll) = draw_popup(
@@ -5341,38 +5647,31 @@ impl App {
 }
 
 /// One mode's cost on its prompt (D133), from the engine's numbers only, e.g.
-/// `≈ 52,140 gas in 1 transaction · at most 0.000104 ETH`.
-fn estimate_text(e: &ModeEstimate) -> String {
+/// `≈ 52,140 gas in 1 transaction · at most 0.000104 ETH`. The one-time BatchPayer setup,
+/// when there is one, gets a line of its own so the card isn't one long run-on.
+fn estimate_text(e: &ModeEstimate) -> Vec<String> {
     let txs = |n: u32| format!("{n} transaction{}", if n == 1 { "" } else { "s" });
     let about = if e.live { "≈" } else { "about" };
-    let mut s = match (e.gas, &e.max_fee_eth) {
+    let mut first = match (e.gas, &e.max_fee_eth) {
         (Some(g), Some(eth)) => format!(
             "{about} {} gas in {} · at most {eth} ETH",
             grouped(g),
             txs(e.transactions)
         ),
         (Some(g), None) => format!("{about} {} gas in {}", grouped(g), txs(e.transactions)),
-        (None, _) => {
-            return match e.setup_gas {
-                Some(setup) => format!(
-                    "{}: a one-time BatchPayer setup ({} gas), then the batch, estimated on the card",
-                    txs(e.transactions),
-                    grouped(setup)
-                ),
-                None => format!("{}: estimated on the card", txs(e.transactions)),
-            };
-        }
+        (None, _) => format!("{}: estimated on the card", txs(e.transactions)),
     };
+    if !e.live && e.gas.is_some() {
+        first.push_str(" · batch from the saved gas profile");
+    }
+    let mut out = vec![first];
     if let Some(setup) = e.setup_gas {
-        s.push_str(&format!(
-            " (includes a one-time BatchPayer setup, {} gas)",
+        out.push(format!(
+            "includes a one-time BatchPayer setup: {} gas",
             grouped(setup)
         ));
     }
-    if !e.live && e.gas.is_some() {
-        s.push_str(", batch from the saved gas profile");
-    }
-    s
+    out
 }
 
 /// 52140 → `52,140`.
@@ -5404,22 +5703,26 @@ fn mode_lines(
     let mut lines = vec![Line::styled(title.to_string(), bold), Line::raw("")];
     let mut actions = Vec::new();
     for (i, o) in options.iter().enumerate() {
-        for row in look::choice(&format!("{}. {}", i + 1, o.label), i == m.pick, width) {
+        let rows = look::choice(&format!("{}. {}", i + 1, o.label), i == m.pick, width);
+        let last = rows.len() - 1;
+        for (r, mut row) in rows.into_iter().enumerate() {
             actions.push((lines.len(), 0, row.width() as u16, Click::ModeOption(i)));
+            if r == last && saved == Some(o.code.as_str()) {
+                row.spans.push(Span::styled(
+                    "  · Your default",
+                    Style::new().fg(look::SAGE),
+                ));
+            }
             lines.push(row);
         }
-        if saved == Some(o.code.as_str()) {
-            lines.push(Line::styled("  Your default", Style::new().fg(look::SAGE)));
-        }
+        // Two spaces: under the label, inside the button's padding (the caller wraps).
         lines.push(Line::styled(format!("  {}", o.example), dim));
-        if let Some(e) = &o.estimate {
-            lines.push(Line::styled(
-                format!("  {}", estimate_text(e)),
-                Style::new().fg(look::SKY),
-            ));
+        for e in o.estimate.iter().flat_map(estimate_text) {
+            lines.push(Line::styled(format!("  {e}"), Style::new().fg(look::SKY)));
         }
         lines.push(Line::raw(""));
     }
+    lines.push(Line::raw(""));
     lines.push(Line::styled(
         "Saving a default requires the policy password.",
         dim,
@@ -5549,7 +5852,7 @@ fn draw_ask(f: &mut Frame, a: &Ask, app: &App) {
     };
     let controls = key_buttons(inner, &buttons);
     let auto = selected
-        .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 2) as usize);
+        .saturating_sub(f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize);
     let offset = app.popup_offset("ask", auto);
     let mut hits = app.hits.borrow_mut();
     let (area, scroll) = draw_popup(
@@ -6260,13 +6563,15 @@ const KEYS: &[(&str, &str)] = &[
     ("", "Files"),
     ("Ctrl+O", "attach one to the next payment"),
     ("--private", "before the path: only a local model reads it"),
+    ("Ctrl+O ✕ / Delete", "detach one"),
     ("Ctrl+D", "detach them all"),
+    ("Esc", "cancel a request the pipeline is working on"),
     ("", "Mouse"),
     ("Click", "buttons, tabs, a card's payment"),
     ("Click address", "copy it in full"),
     ("Hover address", "see it in full"),
     ("Wheel", "scroll the chat"),
-    ("Drag", "select and copy, inside one box"),
+    ("Drag", "select and copy within one box, including Ask"),
     ("Click network", "switch to another network"),
     ("Click wallet", "default wallet, this session"),
     ("/mouse off", "select text again (/mouse on)"),
@@ -6343,7 +6648,7 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
     let width = centered(f.area(), 0).width;
     let inner = width.saturating_sub(4);
     let mut lines = vec![
-        Line::raw("Type, paste or drag in a file's path. Tab completes it."),
+        Line::raw("Type, paste or drag in a file's path. Matches show as you type."),
         Line::styled(
             "If a payment uses the file, the wallet stores it with that payment.",
             dim,
@@ -6364,22 +6669,39 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::styled("Attached  ", bold),
-            Span::raw(attached.join(", ")),
+            Span::styled("click ✕ or ↑/↓ then Delete to remove one", dim),
         ]));
     }
     let mut lines = look::wrap_lines(&lines, inner);
     let mut choices = Vec::new();
-    if !b.found.is_empty() {
-        lines.push(Line::from("Matching paths"));
+    for (i, name) in attached.iter().enumerate() {
+        for row in look::choice(name, b.sel == Some(i), inner) {
+            choices.push((
+                Rect::new(0, lines.len() as u16, row.width() as u16, 1),
+                Click::AttachRemove(i),
+            ));
+            lines.push(row);
+        }
     }
-    const PATH_CHOICES: usize = 32;
+    if !b.found.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(vec![
+            Span::styled("Matching paths  ", bold),
+            Span::styled(format!("{} of {}", b.pick + 1, b.found.len()), dim),
+        ]));
+    }
+    const PATH_CHOICES: usize = 100;
+    let mut picked = 0;
     for (i, path) in b.found.iter().take(PATH_CHOICES).enumerate() {
-        for row in look::choice(path, false, inner) {
+        for row in look::choice(path, i == b.pick, inner) {
             choices.push((
                 Rect::new(0, lines.len() as u16, row.width() as u16, 1),
                 Click::AttachChoice(i),
             ));
             lines.push(row);
+        }
+        if i == b.pick {
+            picked = lines.len();
         }
     }
     if b.found.len() > PATH_CHOICES {
@@ -6389,15 +6711,17 @@ fn draw_attach(f: &mut Frame, b: &AttachBox, attached: &[String], app: &App) {
             0,
         ));
     }
-    let offset = app.popup_offset("attach", 0);
     let controls = key_buttons(
         inner,
         &[
             ("Attach", KeyCode::Enter),
-            ("Complete path", KeyCode::Tab),
+            ("Fill in", KeyCode::Tab),
             ("Cancel", KeyCode::Esc),
         ],
     );
+    // Keep the highlighted suggestion in view: border, gap and buttons take the rest.
+    let visible = f.area().height.saturating_sub(controls.0.len() as u16 + 3) as usize;
+    let offset = app.popup_offset("attach", picked.saturating_sub(visible));
     let mut hits = app.hits.borrow_mut();
     let (body, scroll) = draw_popup(
         f,
@@ -6441,7 +6765,8 @@ fn draw_popup(
     (kind, width, offset): (&'static str, u16, usize),
 ) -> (Rect, usize) {
     let screen = f.area();
-    let height = (lines.len() + controls.0.len() + 2).min(screen.height as usize) as u16;
+    // +1: a blank row between the body and the buttons.
+    let height = (lines.len() + controls.0.len() + 3).min(screen.height as usize) as u16;
     let area = Rect::new(
         screen.x + (screen.width - width) / 2,
         screen.y + (screen.height - height) / 2,
@@ -6455,8 +6780,10 @@ fn draw_popup(
         .border_style(Style::new().fg(look::MUTED))
         .title(title);
     let content = block.inner(area);
-    let [body, footer] = Layout::vertical([
+    let gap = u16::from(!controls.0.is_empty() && content.height > controls.0.len() as u16 + 1);
+    let [body, _, footer] = Layout::vertical([
         Constraint::Min(0),
+        Constraint::Length(gap),
         Constraint::Length((controls.0.len() as u16).min(content.height)),
     ])
     .areas(content);
@@ -6559,44 +6886,57 @@ fn read_attachment(path: &str) -> Result<Attachment> {
     Ok(Attachment { filename, content })
 }
 
-/// Tab in the attach popup: `typed` completed as far as the names it can mean agree, and
-/// those names (a folder ends in `/`). Hidden files only when `.` is typed.
-fn complete_path(typed: &str) -> (String, Vec<String>) {
+/// The last word of the prompt box when it reads as a file path: its byte offset and text.
+/// `~/`, `./`, `../`, an absolute path with a second `/` (so `/balance` stays a command), or
+/// anything after `/attach` (and `--private`).
+fn path_word(text: &str) -> Option<(usize, &str)> {
+    let start = text
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let word = &text[start..];
+    let looks = ["~/", "./", "../"].iter().any(|p| word.starts_with(p))
+        || word.strip_prefix('/').is_some_and(|w| w.contains('/'));
+    let after_attach = matches!(
+        text[..start].trim().to_ascii_lowercase().as_str(),
+        "/attach" | "/attach --private"
+    );
+    (!word.is_empty() && (looks || after_attach)).then_some((start, word))
+}
+
+/// Whether a typed, pasted or dragged path names a file (read as `read_attachment` reads it).
+fn is_file(typed: &str) -> bool {
+    expand(typed.trim().trim_matches(|c| c == '\'' || c == '"')).is_ok_and(|p| p.is_file())
+}
+
+/// The paths `typed` can grow into, as it is typed: the entries of its folder that start
+/// with its last part, sorted, folders first and ending in `/`. Hidden files only when `.`
+/// is typed. shortcut: at most PATH_SCAN entries are read per folder; page if folders get huge.
+fn path_matches(typed: &str) -> Vec<String> {
+    const PATH_SCAN: usize = 2000;
     let typed = typed.trim_start_matches(['\'', '"']);
-    let (dir, prefix) = typed.rsplit_once('/').map_or(("", typed), |(d, p)| (d, p));
-    let dir = if typed.contains('/') {
-        format!("{dir}/")
-    } else {
-        String::new()
+    let (dir, prefix) = match typed.rsplit_once('/') {
+        Some((d, p)) => (format!("{d}/"), p),
+        None => (String::new(), typed),
     };
     let on_disk = match dir.as_str() {
         "" => PathBuf::from("."),
         d => expand(d).unwrap_or_default(),
     };
-    let mut found: Vec<String> = (std::fs::read_dir(on_disk).into_iter().flatten().flatten())
+    let mut found: Vec<(bool, String)> = (std::fs::read_dir(on_disk).into_iter().flatten())
+        .take(PATH_SCAN)
+        .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let shown = !name.starts_with('.') || prefix.starts_with('.');
-            (shown && name.starts_with(prefix))
-                .then(|| if e.path().is_dir() { name + "/" } else { name })
+            (shown && name.starts_with(prefix)).then(|| (!e.path().is_dir(), name))
         })
         .collect();
     found.sort();
-    let Some(first) = found.first() else {
-        return (typed.to_string(), found);
-    };
-    let common = found.iter().fold(first.clone(), |acc, n| {
-        acc.chars()
-            .zip(n.chars())
-            .take_while(|(a, b)| a == b)
-            .map(|(a, _)| a)
-            .collect()
-    });
-    let paths = found
+    found
         .into_iter()
-        .map(|name| format!("{dir}{name}"))
-        .collect();
-    (format!("{dir}{common}"), paths)
+        .map(|(file, name)| format!("{dir}{name}{}", if file { "" } else { "/" }))
+        .collect()
 }
 
 fn expand(path: &str) -> Result<PathBuf> {
@@ -7304,12 +7644,16 @@ fn show_rate(data: &Value) -> String {
     let field = |key: &str| data[key].as_str().unwrap_or("?");
     let base = field("base");
     let quote = field("quote");
+    let (heading, rate, source) = if field("rate_kind") == "market_reference" {
+        ("Market reference\n", "Reference rate", "Kraken")
+    } else {
+        ("", "Effective rate", field("source"))
+    };
     format!(
-        "{} {base} ≈ {} {quote}\nEffective rate: {} {quote} per {base}\n{} · {}",
+        "{heading}{} {base} ≈ {} {quote}\n{rate}: {} {quote} per {base}\n{source} · {}",
         field("amount_in"),
         field("amount_out"),
         field("effective_rate"),
-        field("source"),
         field("fetched_at")
     )
 }
@@ -7352,8 +7696,8 @@ fn show_steps(steps: &Value) -> Vec<(Who, String)> {
                 s["message"].as_str().unwrap_or(""),
                 s["code"].as_str().unwrap_or("?")
             );
-            if let Some(txs) = s["data"].get("txs") {
-                line += &format!("\n{}", show_txs(txs));
+            if s["data"].get("txs").is_some() {
+                line += &format!("\n{}", show_txs(&s["data"]).1);
             }
             if s["code"] == "refused" && s["data"]["pool_quotes"].is_array() {
                 return (
@@ -7369,10 +7713,50 @@ fn show_steps(steps: &Value) -> Vec<(Who, String)> {
         .collect()
 }
 
-fn show_txs(txs: &Value) -> String {
-    txs.as_array()
-        .into_iter()
-        .flatten()
+/// A pay's `txs`: a batch (several sharing one hash) as one table, else a line per payment.
+fn show_txs(data: &Value) -> (Who, String) {
+    let txs = data["txs"].as_array().map_or(&[][..], Vec::as_slice);
+    let hash = txs.first().and_then(|t| t["tx_hash"].as_str());
+    if let (true, Some(hash), Some(payer), Some(network)) = (
+        txs.len() > 1 && txs.iter().all(|t| t["tx_hash"].as_str() == hash),
+        hash,
+        data["payer"].as_str(),
+        data["network"].as_str(),
+    ) {
+        let s = |t: &Value, k: &str| t[k].as_str().unwrap_or("?").to_string();
+        let sent = txs.iter().filter(|t| t["status"] == "sent").count();
+        let title = if sent == txs.len() {
+            format!("Sent {sent} payments from {payer} on {network} in one transaction · tx {hash}")
+        } else {
+            format!(
+                "{sent} of {} payments from {payer} on {network} went through · tx {hash}",
+                txs.len()
+            )
+        };
+        let rows = (txs.iter().enumerate())
+            .map(|(i, t)| {
+                let to = s(t, "payee");
+                let to = if to.starts_with("0x") {
+                    fmt::short_addr(&to)
+                } else {
+                    to
+                };
+                let tag = match t["tag"].as_str() {
+                    None | Some("uncategorized") => "-".into(),
+                    Some(tag) => tag.to_string(),
+                };
+                vec![(i + 1).to_string(), s(t, "amount"), to, tag, s(t, "status")]
+            })
+            .collect();
+        if let Some(t) = table::table(&title, &["#", "Amount", "To", "Tag", "Status"], rows) {
+            return (Who::Table, t);
+        }
+    }
+    (Who::Wallet, show_tx_lines(txs))
+}
+
+fn show_tx_lines(txs: &[Value]) -> String {
+    txs.iter()
         .map(|t| {
             format!(
                 "{}{}",
@@ -7399,6 +7783,41 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_is_one_table_and_single_payments_keep_their_lines() {
+        let tx = |payee: &str, hash: &str| {
+            json!({"payee": payee, "payee_address": "0x47AF000000000000000000000000000000aD7a",
+                   "amount": "0.004 ETH", "status": "sent", "tx_hash": hash, "tag": "uncategorized",
+                   "summary": format!("Sent 0.004 ETH to {payee} from savings on anvil.")})
+        };
+        let batch = json!({"payer": "savings", "network": "anvil",
+            "txs": [tx("vinay", "0xab"), tx("0x47AF000000000000000000000000000000aD7a", "0xab")]});
+        let (who, text) = show_txs(&batch);
+        assert_eq!(who, Who::Table);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "Sent 2 payments from savings on anvil in one transaction · tx 0xab"
+        );
+        assert!(lines[1].starts_with("#  Amount"), "{text}");
+        assert!(
+            lines[2].contains("vinay") && lines[2].ends_with("sent"),
+            "{text}"
+        );
+        assert!(lines[3].contains(&fmt::short_addr("0x47AF000000000000000000000000000000aD7a")));
+        assert!(
+            !text.contains("from savings on anvil."),
+            "no repeated summaries: {text}"
+        );
+
+        let mut apart = batch.clone();
+        apart["txs"][1]["tx_hash"] = json!("0xcd");
+        let (who, text) = show_txs(&apart);
+        assert_eq!(who, Who::Wallet);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.ends_with("anvil.  tx 0xcd"), "{text}");
+    }
 
     // regression: pipeline D132
     #[test]
@@ -7883,15 +8302,21 @@ mod tests {
         assert_eq!(grouped(1_000_000), "1,000,000");
         assert_eq!(
             estimate_text(&e(Some(63_000), Some("0.000126"), None, true, 3)),
-            "≈ 63,000 gas in 3 transactions · at most 0.000126 ETH"
+            ["≈ 63,000 gas in 3 transactions · at most 0.000126 ETH"]
         );
         assert_eq!(
             estimate_text(&e(Some(400_000), Some("0.0008"), Some(287_757), false, 2)),
-            "about 400,000 gas in 2 transactions · at most 0.0008 ETH (includes a one-time BatchPayer setup, 287,757 gas), batch from the saved gas profile"
+            [
+                "about 400,000 gas in 2 transactions · at most 0.0008 ETH · batch from the saved gas profile",
+                "includes a one-time BatchPayer setup: 287,757 gas"
+            ]
         );
         assert_eq!(
             estimate_text(&e(None, None, Some(287_757), false, 2)),
-            "2 transactions: a one-time BatchPayer setup (287,757 gas), then the batch, estimated on the card"
+            [
+                "2 transactions: estimated on the card",
+                "includes a one-time BatchPayer setup: 287,757 gas"
+            ]
         );
     }
 
@@ -8416,6 +8841,156 @@ code: rpc_failed",
         assert_eq!(app.full_address(&short), None);
     }
 
+    // regression: D253
+    #[test]
+    fn dragging_in_ask_copies_the_visible_draft_without_scrolling() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.intro = None;
+        let draft = (1..=8)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.editor.set(&draft);
+        let frame = |app: &App, width| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+        };
+        let mouse = |app: &mut App, kind, (column, row)| {
+            app.mouse_event(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        frame(&app, 100);
+        let ask = inside(app.hits.borrow().input);
+        let from = (ask.x + 2, ask.y);
+        let to = (ask.x + 3, ask.y + 1);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+
+        mouse(&mut app, down, from);
+        frame(&app, 100);
+        assert_eq!(app.hits.borrow().input_top, 2);
+        mouse(&mut app, drag, to);
+        assert_eq!(app.selection().as_deref(), Some("ne 3\nline"));
+        mouse(&mut app, up, to);
+        assert_eq!(app.editor.text(), draft);
+        assert!(app.editor.at_end());
+        assert_eq!(app.flash.as_ref().unwrap().1, "Copied 9 characters");
+
+        mouse(&mut app, down, from);
+        mouse(&mut app, up, from);
+        app.editor.insert('X');
+        assert_eq!(app.editor.text(), draft.replace("line 3", "liXne 3"));
+
+        for popup in [false, true] {
+            app.editor.set(&draft);
+            frame(&app, 100);
+            app.flash = None;
+            mouse(&mut app, down, from);
+            mouse(&mut app, drag, to);
+            app.keys_help = popup;
+            frame(&app, if popup { 100 } else { 90 });
+            mouse(&mut app, up, to);
+            assert!(app.sel.is_none() && app.flash.is_none());
+            app.keys_help = false;
+        }
+    }
+
+    #[test]
+    fn path_words_are_only_paths() {
+        assert_eq!(path_word("~/Do"), Some((0, "~/Do")));
+        assert_eq!(path_word("/attach ./a"), Some((8, "./a")));
+        assert_eq!(path_word("/attach --private inv"), Some((18, "inv")));
+        assert_eq!(path_word("read /home/me/x"), Some((5, "/home/me/x")));
+        assert_eq!(path_word("/balance"), None);
+        assert_eq!(path_word("/attach "), None);
+        assert_eq!(path_word("pay bob 1"), None);
+    }
+
+    #[test]
+    fn paths_are_suggested_as_they_are_typed() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.nav.go(Screen::Chat);
+        let dir = std::env::temp_dir().join(format!("wallet-paths-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("ab")).unwrap();
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        std::fs::write(dir.join("ab/inner.csv"), "x").unwrap();
+        std::fs::write(dir.join(".hidden"), "x").unwrap();
+        let d = dir.display().to_string();
+        let key = |app: &mut App, k| app.key(KeyEvent::from(k)).unwrap();
+        let typed = |app: &mut App, s: &str| {
+            for c in s.chars() {
+                app.key(KeyEvent::from(KeyCode::Char(c))).unwrap();
+            }
+        };
+        let screen = |app: &App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+            (t.backend().buffer().content().iter())
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+
+        // The attach popup: matches with no Tab, folders first, hidden files left out.
+        app.attach = Some(AttachBox::default());
+        typed(&mut app, &format!("{d}/a"));
+        let b = app.attach.as_ref().unwrap();
+        assert_eq!(b.found, [format!("{d}/ab/"), format!("{d}/a.txt")]);
+        assert!(screen(&app).contains("1 of 2"));
+        // ↓ then Tab fills in the file; Enter on a folder opens it instead of attaching.
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.attach.as_ref().unwrap().path, format!("{d}/a.txt"));
+        for _ in 0.."a.txt".len() {
+            key(&mut app, KeyCode::Backspace);
+        }
+        typed(&mut app, "ab");
+        key(&mut app, KeyCode::Enter);
+        let b = app.attach.as_ref().unwrap();
+        assert_eq!(b.path, format!("{d}/ab/"));
+        assert_eq!(b.found, [format!("{d}/ab/inner.csv")]);
+        key(&mut app, KeyCode::Esc);
+        assert!(app.attach.is_none());
+
+        // The prompt box: a list above it while the last word is a path.
+        typed(&mut app, &format!("/attach {d}/a"));
+        assert_eq!(app.paths.len(), 2);
+        let s = screen(&app);
+        assert!(
+            s.contains(" Files 1/2 ") && s.contains("Tab fill in"),
+            "{s}"
+        );
+        key(&mut app, KeyCode::Tab);
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/"));
+        assert_eq!(app.paths, [format!("{d}/ab/inner.csv")]);
+        // Esc hides it and keeps the text; the next key brings it back.
+        key(&mut app, KeyCode::Esc);
+        assert!(app.paths.is_empty());
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/"));
+        typed(&mut app, "i");
+        assert_eq!(app.paths.len(), 1);
+        // ↑/↓ belong to the list, not prompt history, while it shows; Left hides it.
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.editor.text(), format!("/attach {d}/ab/i"));
+        key(&mut app, KeyCode::Left);
+        assert!(app.paths.is_empty());
+        // Not a path: no list.
+        app.editor.clear();
+        typed(&mut app, "pay bob 1");
+        assert!(app.paths.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_mouse_and_the_attach_popup() {
         let (w, engine) = UnixStream::pair().unwrap();
@@ -8522,6 +9097,43 @@ code: rpc_failed",
         app.key(ctrl('d')).unwrap();
         assert!(app.docs.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+
+        // One file at a time, the others kept: its ✕ in the popup, ↑ then Delete, or /detach.
+        for (h, name) in [("$doc1", "a.csv"), ("$doc2", "b.csv"), ("$doc3", "c.csv")] {
+            let a = Attachment {
+                filename: name.into(),
+                content: b"x".to_vec(),
+            };
+            app.docs.push((h.into(), a));
+        }
+        let handles = |app: &App| app.docs.iter().map(|(h, _)| h.clone()).collect::<Vec<_>>();
+        app.key(ctrl('o')).unwrap();
+        let (x, y) = find(&draw(&app), "✕ $doc2 b.csv");
+        app.click(x + 2, y);
+        assert_eq!(handles(&app), ["$doc1", "$doc3"]);
+        app.key(KeyEvent::from(KeyCode::Up)).unwrap();
+        app.key(KeyEvent::from(KeyCode::Delete)).unwrap();
+        assert_eq!(handles(&app), ["$doc1"]);
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        app.editor.set("/detach z.csv");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert_eq!(handles(&app), ["$doc1"], "an unknown name detaches nothing");
+        app.editor.set("/detach A.CSV");
+        app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+        assert!(app.docs.is_empty());
+
+        // While the pipeline works, a dim line says Esc cancels; Esc does, and it goes.
+        let on_screen = |b: &ratatui::buffer::Buffer, s: &str| {
+            (0..b.area.height).any(|y| {
+                let row: String = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+                row.contains(s)
+            })
+        };
+        app.thinking = true;
+        assert!(on_screen(&draw(&app), "Press Esc to cancel this request"));
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(!app.thinking);
+        assert!(!on_screen(&draw(&app), "Press Esc to cancel this request"));
 
         // A popup's buttons answer for their keys; Home behind it doesn't react.
         app.engine(FromEngine::Prompt {
@@ -9414,6 +10026,71 @@ code: rpc_failed",
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    /// Esc while the pipeline works: the child is stopped (its late answer is ignored) and
+    /// the attached files are sent again. Tests have no launcher, so here they can't be.
+    #[test]
+    fn esc_cancels_a_request_the_pipeline_is_working_on() {
+        let (mut app, rx, _engine) = with_fake();
+        let file = (app.session.as_ref().unwrap().0).join("keep.csv");
+        std::fs::write(&file, "payee,amount\n").unwrap();
+        type_in(&mut app, &format!("/attach {}", file.display()));
+        pump(&mut app, &rx, |a| a.docs.len() == 1);
+        type_in(&mut app, "slow");
+        assert!(app.thinking && app.turn.is_some());
+        // Typed text is kept: Esc cancels before it clears the box.
+        app.editor.set("next message");
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(!app.thinking && app.turn.is_none() && app.pipe.is_none());
+        assert_eq!(app.editor.text(), "next message");
+        assert!(logged(&app, Who::Note, "Request cancelled."));
+        assert!(logged(&app, Who::Error, "keep.csv"));
+        assert!(app.docs.is_empty() && app.attaching.is_empty());
+        // Idle again: Esc clears the box as before.
+        app.key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        assert!(app.editor.is_empty());
+    }
+
+    /// Detaching one file names its handle to the pipeline, which keeps the others (D134).
+    #[test]
+    fn detach_one_names_its_handle() {
+        let (mut app, rx, _engine) = with_fake();
+        let dir = app.session.as_ref().unwrap().0.clone();
+        for (n, name) in ["one.csv", "two.csv"].into_iter().enumerate() {
+            std::fs::write(dir.join(name), "payee,amount\n").unwrap();
+            type_in(&mut app, &format!("/attach {}", dir.join(name).display()));
+            pump(&mut app, &rx, |a| a.docs.len() == n + 1 && !a.thinking);
+        }
+        type_in(&mut app, "/detach $doc1");
+        let left: Vec<_> = app
+            .docs
+            .iter()
+            .map(|(h, a)| (h.as_str(), a.filename.as_str()))
+            .collect();
+        assert_eq!(left, [("$doc2", "two.csv")]);
+        assert!(logged(&app, Who::Note, "detached $doc1 one.csv"));
+        // The child answered the detach and still serves turns.
+        type_in(&mut app, "hello");
+        pump(&mut app, &rx, |a| !a.thinking);
+        assert!(app.pipe.is_some());
+    }
+
+    // regression: policy engine D247
+    #[test]
+    fn labels_market_reference_rates() {
+        let data = json!({
+            "rate_kind": "market_reference", "source": "kraken",
+            "base": "USDT", "quote": "USDC", "amount_in": "10",
+            "amount_out": "9.8", "effective_rate": "0.98",
+            "fetched_at": "2026-12-05T00:00:00Z"
+        });
+        let text = show_rate(&data);
+        assert!(text.starts_with("Market reference\n10 USDT ≈ 9.8 USDC"));
+        assert!(text.contains("Reference rate: 0.98 USDC per USDT"));
+        assert!(text.contains("Kraken"));
+        let steps = show_steps(&json!([{ "ok": true, "data": data }]));
+        assert!(steps[0].1.contains(&text));
     }
 
     // regression: policy engine D184

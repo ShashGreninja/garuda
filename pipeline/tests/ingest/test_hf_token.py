@@ -122,7 +122,7 @@ def test_the_two_downloads_use_different_variables():
     assert (download.TOKEN_ENV, web_download.TOKEN_ENV) == ("HF_TOKEN_DOCS", "HF_TOKEN_WEB")
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D145")
 @pytest.mark.parametrize("module", [download, web_download])
 def test_installer_downloads_public_models_anonymously_and_reuses_verified_files(
     module, tmp_path, monkeypatch,
@@ -147,7 +147,7 @@ def test_installer_downloads_public_models_anonymously_and_reuses_verified_files
     assert len(requests) == len(module.NEEDED)
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D145")
 def test_installer_tries_saved_credentials_before_prompting_after_denial(monkeypatch):
     monkeypatch.setenv("HF_TOKEN_DOCS", "model-token")
     monkeypatch.setattr(huggingface_hub, "get_token", lambda: "saved-token")
@@ -161,7 +161,7 @@ def test_installer_tries_saved_credentials_before_prompting_after_denial(monkeyp
     assert asked == [True]
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D145")
 def test_installer_reuses_a_valid_saved_login_without_prompting(monkeypatch):
     monkeypatch.setattr(huggingface_hub, "get_token", lambda: "saved-token")
     fetch, seen = _hub(good="saved-token")
@@ -170,7 +170,7 @@ def test_installer_reuses_a_valid_saved_login_without_prompting(monkeypatch):
     assert seen == [False, "saved-token"]
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D145")
 @pytest.mark.parametrize("failure", [
     httpx.ConnectError("unreachable"),
     _http(HfHubHTTPError, 503),
@@ -185,7 +185,7 @@ def test_installer_reports_a_wrapped_network_failure_without_prompting(failure):
         hub.run(fetch)
 
 
-@pytest.mark.regression("pipeline D135")
+@pytest.mark.regression("pipeline D145")
 def test_installer_checks_for_authentication_when_the_hub_wraps_a_forbidden_response(monkeypatch):
     monkeypatch.setattr(huggingface_hub, "get_token", lambda: None)
 

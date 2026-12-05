@@ -9,25 +9,25 @@ Use the complete `.tar` archive for your Mac. In **About This Mac**, look for an
 3. Review which models run locally and which use a remote provider. If Seatbelt, the macOS sandbox, is unavailable, Garuda asks whether to quit or continue.
 4. Choose **Regular** for direct connections or **Enhanced** for Tor. Enhanced is the default for bundles with Tor. **Maximum** requires Apple Silicon, working Seatbelt, and a bundle with zkAPI. If Tor connects, Maximum offers zkAPI setup on Sepolia and lets you fund it later in the wallet's F7 panel.
 5. Set a policy password if prompted. Choose, create, or import a Foundry keystore. Garuda starts the policy engine and registers the wallet.
-6. Select any coding clients you want to connect, or skip that screen. Open a new terminal and run `wallet`. On first launch, choose a supported testnet and enter a model provider API key if your setup requires one.
+6. Select any coding clients you want to connect, or skip that screen. Open a new terminal and run `garuda`. On first launch, choose a supported testnet and enter a model provider API key if your setup requires one.
 
-The archive includes Python, locked dependencies, and the private document and web injection classifiers. Recipients can install it without a Git checkout, Homebrew, Go, Rust, `uv`, or a Hugging Face token. Garuda downloads models from Ollama if you choose local models. Installing a missing coding client also uses the internet.
+The archive includes Python, locked dependencies, and the private document and web injection classifiers. Recipients can install it without a Git checkout, Homebrew, Go, Rust, `uv`, or a Hugging Face token. Garuda downloads models from Ollama if you choose local models. Installing a missing coding client also uses the internet. Word (`.docx`) and Excel (`.xlsx`) files are unsupported attachments.
 
 ## Build a bundle from a fresh clone
 
-Use a checkout that contains `installer-mac/build-bundle.sh`. Build on a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`. From the repo root, run:
+Build on a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`. From the repo root, run `installer-mac/install.sh` to build and install on this Mac. To build a bundle for someone else, first download the pinned classifiers:
 
 ```sh
 uv sync --locked
-uv run python -m pipeline.injection.download
-uv run python -m pipeline.injection.web_download
+uv run python -m pipeline.injection.download --anonymous-first
+uv run python -m pipeline.injection.web_download --anonymous-first
 ```
 
-The download commands use your existing Hugging Face login or `HF_TOKEN` if it can read both private repositories. You can use `HF_TOKEN_DOCS` and `HF_TOKEN_WEB` for separate credentials. In an interactive terminal, the download commands prompt for a token with hidden input when needed. Enter it at the prompt.
+The downloads try anonymous access first. If Hugging Face denies access, they try `HF_TOKEN_DOCS` or `HF_TOKEN_WEB` for the corresponding classifier, followed by `HF_TOKEN` or your saved login. In an interactive terminal, the commands prompt for a token with hidden input if those credentials do not work.
 
 The builder checks that both classifiers are on disk and match the checksums pinned in the repo. If it reports that a file `is missing or differs from its pin`, run the download command named in the error, then retry the build. A token without read permission for the corresponding repository cannot download that model.
 
-Put the following files for your Mac's architecture in one assets folder. Each file needs a `<filename>.sha256` sidecar with the trusted release digest in the first field.
+Run `installer-mac/build-bundle.sh` from the repo root. It downloads the verified release archives for your Mac. On Apple Silicon it also fetches the pinned zkAPI source. To supply your own release archives, put the following files for your Mac's architecture in one folder. Each file needs a `<filename>.sha256` sidecar with the trusted release digest in the first field.
 
 | File | Contents |
 |---|---|
@@ -35,13 +35,12 @@ Put the following files for your Mac's architecture in one assets folder. Each f
 | `foundry.tar.gz` | Foundry release archive containing `cast` |
 | `tor.tar.gz` | Signed macOS Tor expert bundle |
 | `Ollama-darwin.zip` | Ollama release archive containing `Ollama.app` |
-| `LibreOffice.dmg` | Optional signed LibreOffice disk image |
 
 ```sh
 bash installer-mac/build-bundle.sh /path/to/verified-assets
 ```
 
-For Maximum privacy on Apple Silicon, pass the pinned zkAPI source checkout as a second argument:
+To build with a local checkout of the pinned zkAPI source on Apple Silicon, pass it as a second argument:
 
 ```sh
 bash installer-mac/build-bundle.sh /path/to/verified-assets /path/to/zkapi-source
@@ -76,7 +75,7 @@ Use `codex`, `antigravity`, or `gemini` in place of `claude` for the other clien
 
 ### Try a request
 
-1. Run `wallet --agent` and leave that terminal open.
+1. Run `garuda --agent` and leave that terminal open.
 2. Open or restart your coding client and sign in. Use `claude mcp list` or `codex mcp list` to check for `ef-wallet`.
 3. In **Codex**, type `$` in the Codex prompt, select `garuda`, and ask to check your wallet balance. The picker invokes the skill. The installer or setup helper adds the MCP configuration.
 4. In **Claude Code**, **Antigravity**, or **Gemini CLI**, enter `/garuda check my wallet balance`.

@@ -4,6 +4,7 @@ released requests on the engine; here the test checks exactly what would go to i
 import pytest
 
 from pipeline.core.errors import PipelineError
+from pipeline.engine.client import Done
 
 from pipeline.orchestrator.graph import build, run_turn
 from pipeline.tests.fixtures.fake_wallet import FakeEngine
@@ -53,12 +54,14 @@ def test_stablecoin_chat_cannot_claim_unsupported_features(daemon):
     # The engine's own assets, never a claim that only ETH can be paid (pipeline D121).
     assert "Payments and payment requests here support ETH, USDT." in state["reply"]
     assert "ETH only" not in state["reply"] and "USDC supports" not in state["reply"]
-    assert "check Sepolia pool quotes for either token" in state["reply"]
+    assert "fetch a market reference rate for either token" in state["reply"]
     assert "Payments and payment requests here support ETH, USDT." in g.calls[0]["system"]
-    assert "unsupported" not in g.calls[0]["system"].split("WALLET CAPABILITIES:")[1].split("\n")[0]
+    capabilities = g.calls[0]["system"].split("WALLET CAPABILITIES:")[1].split("\n")[0]
+    assert "Market reference rates" in capabilities
+    assert "unsupported" not in capabilities
     g.push("pllm", chat("I checked the rate for USDC instead."))
     state = run_turn(graph, s, "I asked for USDT you gave me USDC")
-    assert "USDT quote needs a USDT pool lookup on Sepolia" in state["reply"]
+    assert "A USDT conversion uses the USDT market price" in state["reply"]
     assert "I checked" not in state["reply"]
 
 
@@ -72,6 +75,160 @@ def test_rate_syntax_retry_and_both_followup(daemon):
     assert not state.get("error"), state.get("error")
     assert [r["base"] for r in sent(state)] == ["USDC", "USDT"]
     assert len(g.calls) == 3
+
+
+@pytest.mark.regression("pipeline D135")
+def test_unsupported_batch_comprehension_is_corrected_before_execution(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('pay(payees=["alice", "bob"], amounts=["2" for _ in range(2)])'))
+    g.push("pllm", program('pay(payees=["alice", "bob"], amounts=["2", "2"])'))
+
+    state = run_turn(graph, s, "Send 2 ETH each to alice and bob")
+
+    [request] = sent(state)
+    assert request["payees"] == ["alice", "bob"]
+    assert request["amounts"] == ["2", "2"]
+    assert len(g.calls) == 2
+    assert "names may not start with _" in g.calls[1]["messages"][-1]
+
+
+@pytest.mark.regression("pipeline D135")
+def test_planner_stops_after_one_static_check_retry(daemon):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program('print("hello")'))
+    g.push("pllm", program('range(2)'))
+
+    state = run_turn(graph, s, "Show my balances")
+
+    assert state["error"]["code"] == "E_SCRIPT_REJECTED"
+    assert "only catalog tools and intents" in state["error"]["message"]
+    assert not sent(state)
+    assert len(g.calls) == 2
+
+
+@pytest.mark.regression("pipeline D136")
+@pytest.mark.parametrize("prompt, amounts, assets", [
+    ("Send 2 USDC to alice and bob", '["2", "2"]', '["USDC"]'),
+    ("Please pay alice, bob, and carol 2 USDT each", '["2"]', '["USDT"]'),
+    ("Transfer 2 ETH to alice and bob", '["2"]', None),
+])
+def test_batch_expands_shared_values_from_current_prompt(daemon, prompt, amounts, assets):
+    g, s, graph = setup(daemon)
+    payees = '["alice", "bob", "carol"]' if "carol" in prompt else '["alice", "bob"]'
+    asset_arg = f", assets={assets}" if assets is not None else ""
+    g.push("pllm", program(f"pay(payees={payees}, amounts={amounts}{asset_arg})"))
+
+    [request] = sent(run_turn(graph, s, prompt))
+
+    assert request["amounts"] == ["2"] * len(request["payees"])
+    if assets is not None:
+        assert request["assets"] == ["USDT" if "USDT" in prompt else "USDC"] * len(request["payees"])
+    else:
+        assert "assets" not in request
+    assert len(g.calls) == 1
+
+
+@pytest.mark.regression("pipeline D136")
+@pytest.mark.parametrize("prompt, payees, amounts", [
+    ("Send 2 USDC to alice and 2 ETH to bob", '["alice", "bob"]', '["2", "2"]'),
+    ("Split 2 USDC between alice and bob", '["alice", "bob"]', '["2"]'),
+    ("Send 2 USDC to alice and bob", '["alice", "carol"]', '["2", "2"]'),
+    ("Send 2 USDC to alice and bob", '["alice", "bob"]', '["3", "3"]'),
+])
+def test_batch_does_not_expand_outside_authorized_scope(daemon, prompt, payees, amounts):
+    g, s, graph = setup(daemon)
+    g.push("pllm", program(f'pay(payees={payees}, amounts={amounts}, assets=["USDC"])'))
+
+    state = run_turn(graph, s, prompt)
+
+    assert state["error"]["code"] == "E_SCRIPT_FAILED"
+    assert not sent(state)
+
+
+@pytest.mark.regression("pipeline D137")
+@pytest.mark.parametrize("prompt, asset", [
+    ("Send 2 ETH to each of your saved payees", None),
+    ("Please transfer 2 USDT to everyone on my payee list", "USDT"),
+    ("Pay 2 ETH to all my saved payees", None),
+    ("Pay my saved payees 2 ETH each.", None),
+])
+def test_saved_payee_batch_resolves_the_directory_in_code(daemon, prompt, asset):
+    g, s, graph = setup(daemon)
+    daemon.payees.append({"name": "carol", "tag": None})
+
+    [request] = sent(run_turn(graph, s, prompt))
+
+    assert request["payer"] == "savings"
+    assert request["payees"] == ["alice", "bob", "carol"]
+    assert request["amounts"] == ["2"] * 3
+    assert request.get("assets") == ([asset] * 3 if asset else None)
+    assert not g.calls
+
+
+@pytest.mark.regression("pipeline D137")
+@pytest.mark.parametrize("engine", [FakeEngine(reads=False), FakeEngine(payees=())])
+def test_saved_payee_batch_requires_the_directory(engine):
+    g, s, graph = setup(engine)
+
+    state = run_turn(graph, s, "Send 2 ETH to each of my saved payees")
+
+    assert state["error"]["code"] == "E_PLAN_REJECTED"
+    assert not sent(state) and not g.calls
+
+
+@pytest.mark.regression("pipeline D137")
+def test_repeat_to_saved_payees_asks_which_recipients_to_use(daemon):
+    g, s, graph = setup(daemon)
+
+    state = run_turn(graph, s, "Repeat the last transaction of 2 ETH to each person in the payee list.")
+
+    assert state["kind"] == "chat"
+    assert "recipients of the last payment" in state["reply"]
+    assert "saved payee list" in state["reply"]
+    assert not sent(state) and not g.calls
+
+
+@pytest.mark.regression("pipeline D138")
+@pytest.mark.parametrize("request_text, offset, confirmed, status", [
+    ("Repeat my last payment", 0, True, "confirmed"),
+    ("Replay payment #2", 1, True, "confirmed"),
+    ("Repeat my last transaction", 0, False, "pending"),
+    ("Repeat payment #3", 2, False, "reverted"),
+])
+def test_replay_shows_the_selected_history_payment_before_release(request_text, offset, confirmed, status):
+    address = "0x" + "1" * 40
+    second_address = "0x" + "2" * 40
+
+    class HistoryEngine(FakeEngine):
+        def query(self, what, **fields):
+            if what != "sql":
+                return super().query(what, **fields)
+            assert f"OFFSET {offset}" in fields["sql"] and "chain_id = 31337" in fields["sql"]
+            return Done(True, "ok", "", {
+                "columns": ["received_at", "payer_wallet_name", "payee_address", "payee_name", "amount_atomic",
+                            "token_symbol", "token_decimals", "status", "chain_id"],
+                "rows": [[1764806400, "savings", address, "alice", "2000001", "USDT", 6, status, 31337],
+                         [1764806400, "savings", second_address, "bob", "2000000000000000000", None, None,
+                          "confirmed", 31337]],
+                "truncated": False,
+            })
+
+    ui = ScriptedUI(confirms=[confirmed])
+    g, s, graph = setup(HistoryEngine(), ui)
+    state = run_turn(graph, s, request_text)
+
+    [(question, lines)] = ui.asked
+    assert "want to repeat" in question and f"Payment #{offset + 1}" in lines[0]
+    assert address in lines[1] and status in lines[1] and second_address in lines[2]
+    assert any("twice" in line for line in lines) == (status != "confirmed")
+    if confirmed:
+        [request] = sent(state)
+        assert request["payees"] == [address, second_address]
+        assert request["amounts"] == ["2.000001", "2"] and request["assets"] == ["USDT", "ETH"]
+    else:
+        assert "repeat payment #2" in state["reply"].lower()
+        assert not sent(state)
+    assert not g.calls
 
 
 def test_rate_followup_has_request_context_without_engine_results(daemon):
@@ -184,6 +341,18 @@ def test_injected_document_values_still_need_a_yes(daemon, tmp_path):
     g.push("qllm", records({"payee": GOOD, "amount": "0.5 ETH"}))
     state = run_turn(graph, s, "pay $doc1")
     assert state["error"]["code"] == "E_CANCELLED" and not sent(state)
+
+
+@pytest.mark.regression("pipeline D143")
+@pytest.mark.parametrize("suffix", [".docx", ".xlsx", ".DOCX"])
+def test_word_and_excel_files_are_refused_at_attach(daemon, tmp_path, suffix):
+    f = tmp_path / f"ledger{suffix}"
+    f.write_bytes(b"PK\x03\x04 not read")
+    g, s, graph = setup(daemon)
+    with pytest.raises(PipelineError) as e:
+        s.attach(f)
+    assert e.value.code == "E_DOCUMENT_BLOCKED" and e.value.params["detail"] == "this file type isn't supported"
+    assert not s.documents and not g.calls and not s.ui.shown
 
 
 def test_blocked_document_is_refused_at_attach(daemon, tmp_path):

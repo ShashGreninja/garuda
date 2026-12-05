@@ -9,9 +9,8 @@ import (
 )
 
 // Component is one thing Garuda installs on macOS. Exactly one of URL (a file, checked against
-// SHA256) or Model (pulled by Ollama) is set: macOS has no distribution packages, so LibreOffice is
-// its disk image. A file is unpacked into Dest (an archive, or a disk image's app) or copied there;
-// Run then runs, with {file} and {dest} replaced.
+// SHA256) or Model (pulled by Ollama) is set. A file is unpacked into Dest (an archive or
+// a disk image's app) or copied there. Run then runs with {file} and {dest} replaced.
 type Component struct {
 	ID      string            `json:"id"`
 	Name    string            `json:"name"`

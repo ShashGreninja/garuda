@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// ownrail's palette (frontend/ownrail/src/styles/site.css): lime, ink, green, paper, sky.
+// Garuda's palette (frontend/src/styles/site.css): lime, ink, green, paper, sky.
 const (
 	lime  = "#bafa15"
 	ink   = "#083d26"
@@ -43,7 +43,7 @@ var (
 	sCardOn = sCard.BorderForeground(cAccent).Border(lipgloss.ThickBorder())
 )
 
-// The wordmark, drawn in the spirit of ownrail's block display face.
+// The wordmark, drawn in the spirit of Garuda's block display face.
 var glyphs = map[rune][5]string{
 	'G': {".####", "#....", "#..##", "#...#", ".####"},
 	'A': {".###.", "#...#", "#####", "#...#", "#...#"},
@@ -288,13 +288,7 @@ func (m model) rows() []mapRow {
 	rows = append(rows,
 		mapRow{label: "Planner", opts: planner,
 			get: func(p Plan) string { return p.PLLM }, set: func(p *Plan, v string) { p.PLLM = v }})
-	office := []string{"present"}
-	if p.Office != "present" {
-		office = []string{"install", "skip"}
-	}
 	rows = append(rows,
-		mapRow{label: "LibreOffice (docx, xlsx)", opts: office,
-			get: func(p Plan) string { return p.Office }, set: func(p *Plan, v string) { p.Office = v }},
 		mapRow{label: "Web page reader", opts: []string{p.Browser},
 			get: func(p Plan) string { return p.Browser }, set: func(*Plan, string) {}})
 	return rows

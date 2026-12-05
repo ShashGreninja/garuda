@@ -32,6 +32,7 @@ from ..engine.context import load_context
 from ..gate.release import Gate, GateInput
 from ..pllm.planner import memory_reply, payment_support
 from ..readers.document.prepare import for_job
+from .payment_reference import conflicting_recipient_references, history_payment_number, replay_payment, saved_payment
 from .session import Session
 from .taint import safe_memory, untrusted_texts
 
@@ -42,6 +43,9 @@ class TurnState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     message: str                 # this turn's masked user text
     hint: str                    # code-written context from the wallet (an onboarding question), not user words
+    typed_only: bool             # this turn contains no paste segments
+    resolved_payment: bool      # code built the complete payment from an explicit reference
+    confirmed_replay: bool       # the user selected and confirmed a payment from history
     kind: str                    # "chat" | "program"
     reply: str
     script: str
@@ -77,12 +81,31 @@ def build(session: Session):
             return upd
 
     def _plan(state: TurnState) -> dict:
+        if state.get("typed_only") and conflicting_recipient_references(state["message"]):
+            reply = ("Did you mean the recipients of the last payment, or everyone in your saved payee list? "
+                     "Say ‘repeat my last payment’ to see the original, or say how much to send to all saved payees.")
+            return {"kind": "chat", "reply": reply, "messages": [remember("chat", reply)]}
         # No start_on="human": an engine note (the wallet's `note` for a turn the mock handled)
         # may open the conversation, and it must reach the P-LLM.
         history = trim_messages(state.get("messages", [])[:-1], max_tokens=session.settings.memory_messages,
                                 token_counter=len, strategy="last")
+        if state.get("typed_only") and conflicting_recipient_references(state["message"]):
+            reply = "Should I use the recipients of the last payment, or everyone currently in your saved payee list?"
+            return {"kind": "chat", "reply": reply, "messages": [remember("chat", reply)]}
         try:
             ctx = load_context(session.engine, session.settings.default_payer, session.doc_types())
+            if state.get("typed_only") and (number := history_payment_number(state["message"])):
+                payment = replay_payment(session.engine, ctx, session.ui, number)
+                if payment is None:
+                    reply = "Nothing was sent. To pick another payment, say its position, for example ‘repeat payment #2’."
+                    return {"kind": "chat", "reply": reply, "messages": [remember("chat", reply)]}
+                session.context = ctx
+                return {"kind": "program", "reply": "Repeat the payment you confirmed.", "result": payment,
+                        "resolved_payment": True, "confirmed_replay": True}
+            if state.get("typed_only") and (payment := saved_payment(state["message"], ctx)):
+                session.context = ctx
+                return {"kind": "program", "reply": "Pay everyone in your saved payee list.",
+                        "result": payment, "resolved_payment": True}
             if state.get("hint"):
                 asked = f"the wallet asked the user: {state['hint']}"
                 ctx.engine_note = f"{ctx.engine_note}; {asked}" if ctx.engine_note else asked
@@ -103,10 +126,10 @@ def build(session: Session):
             ):
                 if "difference" in text or "differ" in text or "compare" in text:
                     reply = ("USDC and USDT are different stablecoins, issued by Circle and Tether respectively. "
-                             "The wallet can check Sepolia pool quotes for either token and may refuse a quote if the pools disagree. "
+                             "The wallet can fetch a market reference rate for either token. "
                              f"{payment_support(ctx.assets)}")
                 elif any(word in text for word in ("asked", "wanted", "meant", "instead", "gave")):
-                    reply = ("A USDT quote needs a USDT pool lookup on Sepolia. A USDC quote is for a different token. "
+                    reply = ("A USDT conversion uses the USDT market price. "
                              f"{payment_support(ctx.assets)}")
                 upd["reply"] = reply
             upd["messages"] = [remember("chat", reply, fallback="(a chat reply)")]
@@ -115,6 +138,8 @@ def build(session: Session):
     def route(state: TurnState) -> str:
         if state.get("error"):
             return END
+        if state.get("resolved_payment"):
+            return "release"
         return "interpret" if state.get("kind") == "program" else END
 
     def interpret(state: TurnState) -> dict:
@@ -176,7 +201,7 @@ def build(session: Session):
                 result=state["result"], vault=session.vault, user_texts=session.user_texts,
                 wallets=ctx.wallets, default_payer=ctx.default_payer, requested_at=session.requested_at,
                 prompt=state["message"], script=state["script"], model=state.get("model", ""),
-                sources=dict(session.sources), **labels(ctx),
+                sources=dict(session.sources), confirmed_replay=state.get("confirmed_replay", False), **labels(ctx),
             ))
         except PipelineError as exc:
             return fail(exc, result=state.get("result"))
@@ -200,7 +225,7 @@ def build(session: Session):
     g.add_node("interpret", interpret)
     g.add_node("release", release)
     g.add_edge(START, "plan")
-    g.add_conditional_edges("plan", route, {"interpret": "interpret", END: END})
+    g.add_conditional_edges("plan", route, {"interpret": "interpret", "release": "release", END: END})
     g.add_conditional_edges("interpret", after, {"next": "release", END: END})
     g.add_edge("release", END)
     return g.compile(checkpointer=InMemorySaver())
@@ -226,7 +251,8 @@ def run_turn(graph, session: Session, raw: str | list, thread: str = "wallet", h
     notes = [memory_reply("program", n) for n in session.notes]
     session.notes = []
     reset = {"kind": "", "reply": "", "script": "", "schemas": {}, "result": {}, "released": {},
-             "error": {}, "model": "", "hint": hint}
+             "error": {}, "model": "", "hint": hint, "resolved_payment": False, "confirmed_replay": False,
+             "typed_only": isinstance(raw, str) or all(segment.kind == "typed" for segment in raw)}
     state = graph.invoke({**reset, "message": masked, "messages": [*notes, HumanMessage(masked)]},
                          config={"configurable": {"thread_id": thread}})
     if not state.get("error") and state.get("kind") == "program":

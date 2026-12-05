@@ -2,7 +2,7 @@
 
 Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, macOS 27.2) from branch `MVP_harness_integration_mac`. The install ran from a local manifest built from the checkout; `/garuda pay …` from Claude Code then went through the MCP server, the wallet's auto-opened window, the approval card and the engine, and was sent on Sepolia.
 
-D246 adds a Mac bundle builder, installer-driven keystore registration and coding-agent setup, and system-wide Chrome native messaging. The bundle and Chrome connection still need a clean Mac install test.
+D252 adds a Mac bundle builder, installer-driven keystore registration and coding-agent setup, and system-wide Chrome native messaging. The bundle and Chrome connection still need a clean Mac install test.
 
 ## What was proven on a real Mac
 
@@ -30,7 +30,7 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 - **The `pydeps` step depends on the owner's `uv`** (`/Users/<owner>/.local/bin/uv sync …`). A release needs a hash-checked wheel set or a bundled `uv`.
 - **Python** came from uv's own python-build-standalone copy; a release should pin and host it.
 - **Signing and notarization.** Locally built binaries run on the machine that built them; distributed ones need Apple signing and notarization or Gatekeeper blocks them.
-- **Components never installed on a Mac:** injection and web models, Tesseract, LibreOffice (disk image path), the headless browser, Ollama and its models.
+- **Components never installed on a Mac:** injection and web models, Tesseract, the headless browser, Ollama and its models.
 - **Never tested:** `garuda uninstall`, Intel Macs, a Mac without Homebrew, a managed Mac where Seatbelt is blocked.
 
 ## 3. Missing compared with the Linux installer (`MVP-garuda-installer`)

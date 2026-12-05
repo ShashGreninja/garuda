@@ -410,7 +410,10 @@ func (in *Installer) wallet() error {
 			return err
 		}
 	}
-	return engineCmd("access-mode", "setgid")
+	if err := engineCmd("access-mode", "setgid"); err != nil {
+		return err
+	}
+	return installLauncher(binDir + "/garuda")
 }
 
 // aclEntry lets one user read and run a file (chmod +a).
@@ -802,8 +805,11 @@ func engineCmd(args ...string) error {
 }
 
 // Uninstall removes what Garuda installed and keeps the wallet's data: the engine's home, its
-// account and group, the owner's ~/.config/wallet, and LibreOffice in /Applications.
+// account and group, and the owner's ~/.config/wallet.
 func Uninstall() error {
+	if err := removeLauncher(binDir + "/garuda"); err != nil {
+		return err
+	}
 	rec, _ := loadRecord()
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)
 	_ = run("launchctl", "bootout", "system/"+torLabel)

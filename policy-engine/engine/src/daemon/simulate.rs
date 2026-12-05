@@ -4,7 +4,7 @@
 //!
 //! The node runs the exact calls the engine is about to sign, in order, on top of the latest
 //! block, with `traceTransfers` so a plain ETH movement shows as a transfer log from
-//! [`ETH_EMITTER`] like a token's. From those logs the engine sums what each address gains or
+//! [`ETH_EMITTER`] or the EIP-7708 system address. From those logs the engine sums what each address gains or
 //! loses per asset, and compares that with what the request asked for: the payer pays each
 //! payee the amount on the card, and nothing else moves. Approvals the payer would give are
 //! always a mismatch: no payment here needs one.
@@ -16,6 +16,7 @@ use alloy_primitives::{Address, U256, address};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 
+use super::activity::NATIVE_LOG;
 use crate::cast;
 use crate::types::{Asset, Network, ResolvedTx, TOKENS};
 
@@ -47,6 +48,7 @@ pub enum Delta {
 
 /// Net movements keyed by (emitter, address): the emitter is [`ETH_EMITTER`] or a token.
 pub type Movements = BTreeMap<(Address, Address), Delta>;
+type Flows = BTreeMap<(Address, Address), (U256, U256)>;
 
 /// What the calls did on the node.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,7 +127,7 @@ pub fn parse(v: &Value) -> Result<Outcome> {
         .get("calls")
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("the simulation returned no calls"))?;
-    let mut flows: BTreeMap<(Address, Address), (U256, U256)> = BTreeMap::new();
+    let mut flows = Flows::new();
     let mut approvals = Vec::new();
     for (i, call) in calls.iter().enumerate() {
         if call.get("status").and_then(Value::as_str) != Some("0x1") {
@@ -138,6 +140,8 @@ pub fn parse(v: &Value) -> Result<Outcome> {
                 reason: clip(reason),
             });
         }
+        let mut protocol_transfers = Vec::new();
+        let mut synthetic_transfers = Vec::new();
         for log in call
             .get("logs")
             .and_then(Value::as_array)
@@ -154,16 +158,37 @@ pub fn parse(v: &Value) -> Result<Outcome> {
                 Some(t) if t == TRANSFER && topics.len() == 3 => {
                     let amount = word(log.get("data").and_then(Value::as_str))?;
                     let (from, to) = (topic_addr(topics[1])?, topic_addr(topics[2])?);
-                    let f = flows.entry((emitter, from)).or_default();
-                    f.1 = f.1.saturating_add(amount);
-                    let t = flows.entry((emitter, to)).or_default();
-                    t.0 = t.0.saturating_add(amount);
+                    match emitter {
+                        NATIVE_LOG => protocol_transfers.push((from, to, amount)),
+                        ETH_EMITTER => synthetic_transfers.push((from, to, amount)),
+                        _ => record_transfer(&mut flows, emitter, from, to, amount),
+                    }
                 }
                 Some(t) if (t == APPROVAL || t == APPROVAL_FOR_ALL) && topics.len() == 3 => {
                     approvals.push((emitter, topic_addr(topics[1])?, topic_addr(topics[2])?));
                 }
                 _ => {}
             }
+        }
+        // Some nodes emit both forms for the same call. Compare the full lists, including
+        // repeated transfers, before counting either as one set of ETH movements.
+        if !protocol_transfers.is_empty() && !synthetic_transfers.is_empty() {
+            protocol_transfers.sort_unstable();
+            synthetic_transfers.sort_unstable();
+            if protocol_transfers != synthetic_transfers {
+                return Err(anyhow!(
+                    "native ETH transfer logs disagree in call {}",
+                    i + 1
+                ));
+            }
+        }
+        let native_transfers = if protocol_transfers.is_empty() {
+            synthetic_transfers
+        } else {
+            protocol_transfers
+        };
+        for (from, to, amount) in native_transfers {
+            record_transfer(&mut flows, ETH_EMITTER, from, to, amount);
         }
     }
     let movements = flows
@@ -181,9 +206,16 @@ pub fn parse(v: &Value) -> Result<Outcome> {
     }))
 }
 
+fn record_transfer(flows: &mut Flows, emitter: Address, from: Address, to: Address, amount: U256) {
+    let from = flows.entry((emitter, from)).or_default();
+    from.1 = from.1.saturating_add(amount);
+    let to = flows.entry((emitter, to)).or_default();
+    to.0 = to.0.saturating_add(amount);
+}
+
 /// What the request asks for: the payer pays each payee, per asset, and nothing else moves.
 pub fn expected(txs: &[ResolvedTx], net: &Network) -> Movements {
-    let mut flows: BTreeMap<(Address, Address), (U256, U256)> = BTreeMap::new();
+    let mut flows = Flows::new();
     for tx in txs {
         let emitter = match tx.asset {
             Asset::Eth => ETH_EMITTER,
@@ -192,10 +224,13 @@ pub fn expected(txs: &[ResolvedTx], net: &Network) -> Movements {
                 .or_else(|| cast::token_address(net, t))
                 .unwrap_or(Address::ZERO),
         };
-        let f = flows.entry((emitter, tx.payer_address)).or_default();
-        f.1 = f.1.saturating_add(tx.amount_wei);
-        let t = flows.entry((emitter, tx.payee_address)).or_default();
-        t.0 = t.0.saturating_add(tx.amount_wei);
+        record_transfer(
+            &mut flows,
+            emitter,
+            tx.payer_address,
+            tx.payee_address,
+            tx.amount_wei,
+        );
     }
     flows
         .into_iter()
@@ -388,6 +423,33 @@ mod tests {
         let shown = lines(&Outcome::Ran(e), &net(), &short);
         assert_eq!(shown.len(), 3, "{shown:?}");
         assert!(shown[0].contains("block 42"));
+    }
+
+    // regression: D223
+    #[test]
+    fn protocol_eth_logs_match_the_payment_and_duplicate_traces_count_once() {
+        let native = transfer(NATIVE_LOG, PAYER, PAYEE, 10);
+        let trace = transfer(ETH_EMITTER, PAYER, PAYEE, 10);
+        let want = expected(&[eth_payment(20)], &net());
+        for logs in [
+            vec![native.clone(), native.clone()],
+            vec![trace.clone(), native.clone(), trace, native],
+        ] {
+            let Outcome::Ran(e) = parse(&answer(logs)).unwrap() else {
+                panic!()
+            };
+            assert_eq!(e.movements, want);
+        }
+    }
+
+    // regression: D223
+    #[test]
+    fn conflicting_native_eth_logs_fail_simulation() {
+        let logs = vec![
+            transfer(ETH_EMITTER, PAYER, PAYEE, 10),
+            transfer(NATIVE_LOG, PAYER, THIEF, 10),
+        ];
+        assert!(parse(&answer(logs)).is_err());
     }
 
     // regression: D223

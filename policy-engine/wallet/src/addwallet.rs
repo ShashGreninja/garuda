@@ -23,7 +23,7 @@ pub enum Registration {
     Existing(String),
 }
 
-/// Adds `name` with `keystore`, answering each prompt through `ask`; the address on success.
+/// Adds `name` with `keystore`, answering each prompt through `ask`; returns the address and whether a registration was added.
 pub fn drive(
     stream: UnixStream,
     name: &str,
@@ -320,9 +320,9 @@ mod tests {
     }
 
     // tier: unit
-    // regression: policy-engine D248, policy-engine D255
+    // regression: policy-engine D254, policy-engine D261
     #[test]
-    fn rerun_reuses_only_a_registrations_matching_address() {
+    fn rerun_reuses_only_a_registration_with_a_matching_address() {
         const ADDRESS: &str = "0x1111111111111111111111111111111111111111";
         const OTHER: &str = "0x2222222222222222222222222222222222222222";
         for (local, derived, matches) in [

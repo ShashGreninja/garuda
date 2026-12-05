@@ -1110,16 +1110,35 @@ impl Ollama {
         config["local"]["host"] == self.host.as_str() && any_local(config)
     }
 
-    fn up(&self) -> bool {
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(&self.host)));
+    fn up(host: &str) -> bool {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(host)));
         std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    }
+
+    /// The managed listener to wait for, without borrowing the Ollama process owner.
+    pub fn wait_host(&self, config: &Value) -> Option<String> {
+        (self.wanted(config) && self.bin.is_file()).then(|| self.host.clone())
+    }
+
+    pub fn wait_until_ready(host: &str) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !Self::up(host) {
+            if Instant::now() > until {
+                bail!("Ollama didn't answer on {host} within 20 s");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     /// Starts Ollama if `config` wants it and none answers; with `wait`, until it answers
     /// (at most 20 s), so the turn that follows finds it. Never with the `pe-clients` group:
     /// the child gets only the real gid, so it can't reach the engine's socket.
     pub fn ensure(&mut self, config: &Value, wait: bool) -> Result<()> {
-        if !self.wanted(config) || !self.bin.is_file() || self.up() {
+        let Some(host) = self.wait_host(config) else {
+            return Ok(());
+        };
+        if Self::up(&host) {
             return Ok(());
         }
         let exited = match &mut self.child {
@@ -1144,12 +1163,8 @@ impl Ollama {
                 .with_context(|| format!("starting {}", self.bin.display()))?;
             self.child = Some(child);
         }
-        let until = Instant::now() + Duration::from_secs(20);
-        while wait && !self.up() {
-            if Instant::now() > until {
-                bail!("Ollama didn't answer on {} within 20 s", self.host);
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if wait {
+            Self::wait_until_ready(&host)?;
         }
         Ok(())
     }
@@ -1258,7 +1273,7 @@ PY
         owner.ensure(&config("remote", "normal"), true).unwrap();
         owner.ensure(&config("remote", "zkapi"), true).unwrap();
         assert!(
-            !owner.up() && owner.child.is_none(),
+            !Ollama::up(&owner.host) && owner.child.is_none(),
             "nothing local: not started"
         );
         // regression: policy-engine D227
@@ -1279,7 +1294,7 @@ PY
                 });
         };
         start(&mut owner);
-        assert!(owner.up());
+        assert!(Ollama::up(&owner.host));
         let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
         assert_eq!(
             ran.trim(),
@@ -1291,13 +1306,13 @@ PY
         assert!(other.child.is_none());
         drop(owner);
         let until = Instant::now() + Duration::from_secs(5);
-        while other.up() && Instant::now() < until {
+        while Ollama::up(&other.host) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!other.up(), "stopped with its owner");
+        assert!(!Ollama::up(&other.host), "stopped with its owner");
         // ...and starts its own when it next needs one.
         start(&mut other);
-        assert!(other.up() && other.child.is_some());
+        assert!(Ollama::up(&other.host) && other.child.is_some());
         drop(other);
     }
 

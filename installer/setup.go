@@ -148,7 +148,10 @@ func (in *Installer) wallet() error {
 			return fmt.Errorf("ACL on %s: %w", dst, err)
 		}
 	}
-	return engineCmd("access-mode", "setgid")
+	if err := engineCmd("access-mode", "setgid"); err != nil {
+		return err
+	}
+	return installLauncher(binDir + "/garuda")
 }
 
 // zkapiLinks are the zkAPI programs Garuda links into binDir.
@@ -472,6 +475,9 @@ func engineCmd(args ...string) error {
 // Uninstall removes what Garuda installed and keeps the wallet's data: the engine's home, its
 // user and group, the owner's ~/.config/wallet, and the distribution's packages.
 func Uninstall() error {
+	if err := removeLauncher(binDir + "/garuda"); err != nil {
+		return err
+	}
 	rec, _ := loadRecord()
 	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		_ = run("systemctl", "disable", "--now", "policy-engine.service")

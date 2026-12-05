@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage on macOS: installer-mac/build-bundle.sh [--with-libreoffice] [--zkapi-source DIR]" >&2
+    echo "Usage on macOS: installer-mac/build-bundle.sh [--zkapi-source DIR]" >&2
     echo "Custom assets: installer-mac/build-bundle.sh VERIFIED_ASSETS_DIR [ZKAPI_SOURCE]" >&2
     echo "Apple Silicon builds include zkAPI by default." >&2
 }
@@ -12,10 +12,9 @@ if [[ $(uname -s) != Darwin ]]; then
     exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
-assets= zkapi_source= download_office=no download_zkapi=no
+assets= zkapi_source= download_zkapi=no
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --with-libreoffice) download_office=yes ;;
         --with-zkapi) download_zkapi=yes ;;
         --zkapi-source)
             if [[ $# -lt 2 || -n $zkapi_source ]]; then usage; exit 2; fi
@@ -37,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
-if [[ ( $download_zkapi == yes && -n $zkapi_source ) || ( $download_office == yes && -n $assets ) ]]; then
+if [[ $download_zkapi == yes && -n $zkapi_source ]]; then
     usage
     exit 2
 fi
@@ -59,7 +58,6 @@ source "$root/installer-mac/release-assets.sh"
 export COPYFILE_DISABLE=1
 release=$(date +%Y%m%d)-$(git -C "$root" rev-parse --short HEAD)-darwin-$arch
 if [[ -n $zkapi_source || $download_zkapi == yes ]]; then release=$release-maximum; fi
-if [[ $download_office == yes ]]; then release=$release-office; fi
 dist=${GARUDA_BUNDLE_DIST:-$root/installer-mac/dist}
 mkdir -p "$dist"
 dist=$(cd "$dist" && pwd)
@@ -85,18 +83,14 @@ verified() {
 if [[ -z $assets ]]; then
     assets=$work/assets
     mkdir "$assets"
-    download_release_assets "$arch" "${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle-mac}" "$assets" "$download_office"
+    download_release_assets "$arch" "${GARUDA_BUNDLE_CACHE:-$HOME/.cache/garuda-bundle-mac}" "$assets"
     prepare_downloaded_tor "$assets/tor.tar.gz" "$work/tor-expert"
 else
     for asset in python.tar.gz foundry.tar.gz tor.tar.gz Ollama-darwin.zip; do
         verified "$asset"
     done
-    if [[ -f $assets/LibreOffice.dmg ]]; then verified LibreOffice.dmg; fi
 fi
 cp "$assets/python.tar.gz" "$assets/tor.tar.gz" "$assets/Ollama-darwin.zip" "$out/"
-if [[ -f $assets/LibreOffice.dmg ]]; then
-    cp "$assets/LibreOffice.dmg" "$out/"
-fi
 tar -xzf "$assets/foundry.tar.gz" -C "$work/cast" cast
 tar -czf "$out/cast.tar.gz" -C "$work/cast" cast
 tar -xzf "$out/python.tar.gz" -C "$work/python"

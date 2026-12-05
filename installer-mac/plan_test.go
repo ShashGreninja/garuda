@@ -50,9 +50,9 @@ func TestRecommendTiers(t *testing.T) {
 
 func TestRecommendSystemPieces(t *testing.T) {
 	s := mac(16, false, false)
-	s.Has["soffice"], s.Has["browser"] = true, true
+	s.Has["browser"] = true
 	p := Recommend(s)
-	if p.Office != "present" || p.Browser != "present" {
+	if p.Browser != "present" {
 		t.Fatalf("got %+v", p)
 	}
 	if p.Privacy != "enhanced" {

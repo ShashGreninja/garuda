@@ -36,7 +36,7 @@ func TestZKAPIInstallerChecksProfileBeforeEnablingMode(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D248
+// regression: policy-engine D254
 func TestSavedProfileWithoutSepoliaCredentialCanResume(t *testing.T) {
 	dir := t.TempDir()
 	if hasSepoliaPassword(dir, os.Getuid()) {
