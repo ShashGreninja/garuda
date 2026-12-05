@@ -200,7 +200,7 @@ add wallet savings ~/.foundry/keystores/savings
 
 The daemon listens on `/run/policy-engine/engine.sock`, which only `pe-clients` members can open. It uses Sepolia by default; put `POLICY_NETWORK` and `POLICY_RPC_URL` in `/etc/policy-engine/env` and run `sudo systemctl restart policy-engine` to change that. Its log is `journalctl -u policy-engine`.
 
-In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. The engine's other limits are in [INADEQUACIES.md](../reference/policy-engine/INADEQUACIES.md). The messages on the socket are in [ENGINE-SOCKET.md](../reference/ENGINE-SOCKET.md).
+In `dev` mode anything you run as yourself can open the socket, the same way the wallet does. In `setgid` mode a program has to go through the wallet, though it can still start one and type into it. Either way it can't sign without the keystore password or loosen policy without the policy password. See the [failure analysis](../../docs/failure_analysis.md#remaining-problems-and-limitations) for remaining limitations. The messages on the socket are in [ENGINE-SOCKET.md](../reference/ENGINE-SOCKET.md).
 
 To check the separation, run these as your login user:
 
@@ -317,6 +317,4 @@ Both files are written with `0600` permissions and are never committed. Under th
 ## More detail
 
 - [Architecture](../reference/policy-engine/ARCHITECTURE.md)
-- [Decisions](../reference/policy-engine/DECISIONS.md)
-- [Open issues](../reference/policy-engine/ISSUES.md)
-- [Known limits](../reference/policy-engine/INADEQUACIES.md)
+- [Failure analysis](../../docs/failure_analysis.md)

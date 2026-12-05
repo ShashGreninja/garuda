@@ -12,7 +12,7 @@ Detectors:
   JWT, Stripe, ...) plus a few prefixes it doesn't know (OpenRouter, OpenAI,
   Anthropic, Google).
 
-Limits (see reference/pipeline/INADEQUACIES.md): a secret split across lines with
+Limits: a secret split across lines with
 other text between, a seed phrase with many typos, or an unknown token format
 can pass.
 """

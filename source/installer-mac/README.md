@@ -122,4 +122,4 @@ The wallet itself runs on macOS (D195). The pipeline child's sandbox is Seatbelt
 go vet ./... && go test ./...
 ```
 
-Every test file starts with `// tier: unit`. The tests are indexed under the `IN-GARUDA-MAC` block in `reference/TEST-INDEX.md`. This README doesn't cover what's missing: see INADEQUACIES 96 and 97 in `reference/policy-engine/INADEQUACIES.md`.
+Every test file starts with `// tier: unit`. The tests are indexed under the `IN-GARUDA-MAC` block in `reference/TEST-INDEX.md`. See the [macOS setup guide](../reference/setup-mac.md) for installation options and platform constraints.

@@ -57,7 +57,7 @@ def manifest(data: Path, name: str) -> dict:
         "public_dataset_revisions": json.loads(public.read_text()) if public.exists() else {},
         "assemble": json.loads((data / "assemble_report.json").read_text()) if (data / "assemble_report.json").exists() else {},
         "quality": json.loads((data / "quality.json").read_text()) if (data / "quality.json").exists() else {},
-        "decisions": "reference/pipeline/DECISIONS.md D95, D96; plan reference/pipeline/WEB-CLASSIFIER-DATASET.md",
+        "decisions": "D95, D96; dataset guide: reference/pipeline/WEB-CLASSIFIER-DATASET.md",
     }
 
 

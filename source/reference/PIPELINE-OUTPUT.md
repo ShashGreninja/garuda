@@ -54,7 +54,7 @@ The rules for `payer`, a payee and an amount, used by every intent (section 2). 
 
 ### Pipeline side
 
-The pipeline emits this shape: `PayOutput` and the other intent models in `pipeline/catalog/intents.py`, checked against every file in `pipeline-outputs/valid` and `invalid` by `pipeline/tests/catalog/test_contract.py`. The old shape `{payerAddress, payeeAddress, amount}` from the early pipeline branches is gone ([I1](policy-engine/ISSUES.md), resolved in ee41061).
+The pipeline emits this shape: `PayOutput` and the other intent models in `pipeline/catalog/intents.py`, checked against every file in `pipeline-outputs/valid` and `invalid` by `pipeline/tests/catalog/test_contract.py`. The old shape `{payerAddress, payeeAddress, amount}` from the early pipeline branches is gone (resolved in ee41061).
 
 ---
 
@@ -573,7 +573,7 @@ The `user` IDs are `query::USER_META` in the engine; the two lists must agree.
 
 ### 9.1 Document provenance: 405 and 601
 
-When a request uses values read from an attached document, the pipeline records where each value came from. The engine stores both IDs like any meta and does not act on them; showing them to the user before approval ("the payload was generated from these lines, which are unverified: check them") is the engine's part ([policy-engine issue I41](policy-engine/ISSUES.md#i41-document-source-notes)). Example: `pipeline-outputs/valid/pay-document.json`.
+When a request uses values read from an attached document, the pipeline records where each value came from. The engine stores both IDs like any meta and does not act on them; showing them to the user before approval ("the payload was generated from these lines, which are unverified: check them") is a planned engine change. Example: `pipeline-outputs/valid/pay-document.json`.
 
 | Reliability | Line tag | Meaning |
 |---|---|---|

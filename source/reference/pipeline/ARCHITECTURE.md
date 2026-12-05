@@ -29,9 +29,6 @@ The terminal wallet sends `clear` to drop the graph's conversation memory, earli
 |---|---|
 | `ARCHITECTURE.md` | Current state, summary (this file) |
 | `new/` | Detailed docs of the P-LLM / interpreter architecture |
-| `DECISIONS.md` | Append-only decision log |
-| `ISSUES.md` | Open items with owners |
-| `INADEQUACIES.md` | Known limits and what would fix them |
 
 ## Run and test
 

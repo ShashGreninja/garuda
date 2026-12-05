@@ -44,7 +44,7 @@ Path by path (typed, documents, web pages, pastes, external agents, remote model
 | Testnets only | `network` intent pinned; engine pins chain ids | `test_network_is_pinned_to_testnets` |
 | A crashing interpreter leaks nothing | `run_job` catches all; parent reads one JSON line | `test_crash_is_contained` |
 
-## Not protected (see ../INADEQUACIES.md)
+## Remaining limitations
 
 - The interpreter child runs as the same OS user as the parent: it is a process boundary for memory and inputs, not a sandbox. A bug in our evaluator plus a malicious program could reach the engine socket if the user is in `pe-clients`.
 - With the cloud backend, P-LLM prompts (masked) and document chunks (addresses masked, other text not) go to OpenRouter.

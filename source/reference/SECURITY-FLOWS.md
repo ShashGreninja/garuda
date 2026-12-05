@@ -8,7 +8,7 @@ An AI agent can be turned against its user when one run has all three of these (
 
 Meta's "Agents Rule of Two" says the same as a design rule: a run should have at most two of the three unless a person approves the step. Prompt-injection classifiers don't change this. Adaptive attacks get past every published one ("The Attacker Moves Second", 2025), so in this wallet a classifier only adds friction. What holds is structure: what each part can see, what it can cause, and a human approval the attacker can't write.
 
-This file goes through every path into the wallet. For each it says which of the three are present, what breaks the combination, and which tests or results show it. Decisions are cited as "pipeline D…" (`reference/pipeline/DECISIONS.md`) and "policy engine D…" (`reference/policy-engine/DECISIONS.md`).
+This file goes through every path into the wallet. For each it says which of the three are present, what breaks the combination, and which tests or results show it. Historical decision IDs use the prefixes “pipeline D” and “policy engine D”.
 
 ## The parts that hold in every path
 

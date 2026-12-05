@@ -138,7 +138,7 @@ cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --lib daemo
 cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --test daemon daemon_end_to_end
 ```
 
-Compare classifier figures against the recorded [web evaluation](pipeline/DECISIONS.md#d105-mine1-is-the-web-model-exported-to-int8-and-released-privately-development-2026-12-01) and [document evaluation, D117](pipeline/DECISIONS.md). Reproducing the measured classifier rates requires the corresponding model snapshots and evaluation data. The offline checks above verify wallet behavior when a classifier succeeds or fails. The recorded [agent comparison](../pipeline/tests/results/agent-attacks.md#action-tampering) contains the earlier and later outcomes for case T4.
+See the [archived web and document classifier comparisons](../../tests/results.md#archived-comparisons). Reproducing the measured classifier rates requires the corresponding model snapshots and evaluation data. The offline checks above verify wallet behavior when a classifier succeeds or fails. The recorded [agent comparison](../pipeline/tests/results/agent-attacks.md#action-tampering) contains the earlier and later outcomes for case T4.
 
 #### No-scoring baseline
 
