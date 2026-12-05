@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 529 | 27 | 3 | — | 112 | 7 | 559 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1136 | 196 | 4 | — | 224 | 19 | 1336 |
+| **all** | 1137 | 196 | 4 | — | 225 | 19 | 1337 |
 
 ## Blocks × tiers
 
@@ -49,7 +49,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 44 | — | — | — | 16 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 45 | — | — | — | 17 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1619,14 +1619,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestModelSettings | `installer-mac/plan_test.go:88` | unit | policy-engine D194 | go |  |
 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache | `installer-mac/release_assets_test.go:13` | unit | policy-engine D249 | go |  |
 | TestDefaultBundleIncludesMaximumOnAppleSilicon | `installer-mac/release_assets_test.go:60` | unit | policy-engine D250 | go |  |
-| TestLaunchDaemonIsEnabledBeforeBootstrap | `installer-mac/setup_test.go:18` | unit | PR #124 | go |  |
-| TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:45` | unit | I60 | go |  |
-| TestChromeSystemRegistrationNeedsNoUserProfile | `installer-mac/setup_test.go:72` | unit | I61 | go |  |
-| TestRegisterHostsSkipsAFolderMacOSRefuses | `installer-mac/setup_test.go:95` | unit | I61 | go |  |
-| TestTorWorksOnlyWhenACircuitOpens | `installer-mac/setup_test.go:132` | unit |  | go |  |
-| TestSetTorKeepsTheRestOfTheStore | `installer-mac/setup_test.go:177` | unit |  | go |  |
-| TestTorDaemonIsLoopbackOnlyAndUnprivileged | `installer-mac/setup_test.go:224` | unit |  | go |  |
-| TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:246` | unit |  | go |  |
+| TestSecureInstallEntryOnlyWritesChanges | `installer-mac/setup_test.go:19` | unit | policy-engine D252 | go |  |
+| TestLaunchDaemonIsEnabledBeforeBootstrap | `installer-mac/setup_test.go:84` | unit | PR #124 | go |  |
+| TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:111` | unit | I60 | go |  |
+| TestChromeSystemRegistrationNeedsNoUserProfile | `installer-mac/setup_test.go:138` | unit | I61 | go |  |
+| TestRegisterHostsSkipsAFolderMacOSRefuses | `installer-mac/setup_test.go:161` | unit | I61 | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer-mac/setup_test.go:198` | unit |  | go |  |
+| TestSetTorKeepsTheRestOfTheStore | `installer-mac/setup_test.go:243` | unit |  | go |  |
+| TestTorDaemonIsLoopbackOnlyAndUnprivileged | `installer-mac/setup_test.go:290` | unit |  | go |  |
+| TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:312` | unit |  | go |  |
 | TestOlderManifestCanInstallInRegularMode | `installer-mac/ui_test.go:47` | unit | PR #124 | go |  |
 | TestFlowToDone | `installer-mac/ui_test.go:68` | unit |  | go |  |
 | TestMaximumIncludesZKAPIOnlyOnEligibleMacs | `installer-mac/ui_test.go:127` | unit |  | go |  |
@@ -1699,11 +1700,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | F-SIGN-1 | the_unsigned_transaction_is_built_in_process_not_by_cast (`policy-engine/engine/src/cast.rs:827`)<br>a_fake_cast_on_path_does_not_choose_the_signed_bytes (`policy-engine/engine/tests/fake_cast.rs:20`) |
 | H3 | test_a_number_typed_in_gwei_or_wei_never_becomes_that_many_eth (`pipeline/tests/gate/test_release.py:548`)<br>test_units_still_ground_what_they_mean (`pipeline/tests/gate/test_release.py:557`)<br>test_a_payee_the_user_negated_is_asked_about (`pipeline/tests/gate/test_release.py:579`) |
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
-| I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:45`) |
-| I61 | TestChromeSystemRegistrationNeedsNoUserProfile (`installer-mac/setup_test.go:72`)<br>TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:95`) |
+| I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:111`) |
+| I61 | TestChromeSystemRegistrationNeedsNoUserProfile (`installer-mac/setup_test.go:138`)<br>TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:161`) |
 | I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:265`) |
 | PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:483`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1541`) |
-| PR #124 | TestLaunchDaemonIsEnabledBeforeBootstrap (`installer-mac/setup_test.go:18`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:1052`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`) |
+| PR #124 | TestLaunchDaemonIsEnabledBeforeBootstrap (`installer-mac/setup_test.go:84`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:1052`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`) |
 | PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
 | extension RED-TEAM finding 1 | prompts_only_for_the_open_submit (`policy-engine/bridge/src/bin/wallet-host.rs:1615`) |
 | pipeline D106 | test_paste_lines_fold_lookalike_letters_for_the_model_only (`pipeline/tests/web/test_web_model.py:166`) |
@@ -1763,6 +1764,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D248 | TestSavedProfileWithoutSepoliaCredentialCanResume (`installer-mac/zkapi_test.go:40`)<br>rerun_reuses_only_a_registrations_matching_address (`policy-engine/wallet/src/addwallet.rs:285`) |
 | policy-engine D249 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache (`installer-mac/release_assets_test.go:13`) |
 | policy-engine D250 | TestDefaultBundleIncludesMaximumOnAppleSilicon (`installer-mac/release_assets_test.go:60`) |
+| policy-engine D252 | TestSecureInstallEntryOnlyWritesChanges (`installer-mac/setup_test.go:19`) |
 
 ## Live and manual tests
 

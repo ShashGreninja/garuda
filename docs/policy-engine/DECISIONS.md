@@ -1734,3 +1734,7 @@ LibreOffice is an opt-in download. Apple Silicon builds can fetch the pinned zkA
 ### D250. Include zkAPI in every Apple Silicon bundle (`MVP_garuda_mac_parity`) (2026-12-05)
 
 The default Apple Silicon build includes the pinned zkAPI binaries and proof files. Builders can still provide the matching local checkout. Intel builds use Regular and Enhanced because the macOS zkAPI package targets Apple Silicon. Garuda still lets the user select their privacy level during installation.
+
+### D252. Skip redundant ownership and permission writes during macOS setup (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS denied an ownership write to Garuda's bundled Ollama app even though the bundle was already owned by root. Garuda now checks ownership and permissions before changing them. It still corrects mismatches, clears special permission bits, and checks symlink ownership without following the link. A failed required write still stops the install.

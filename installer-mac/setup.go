@@ -427,25 +427,39 @@ func (in *Installer) rootOwned() error {
 			if err != nil {
 				return err
 			}
-			if err := os.Lchown(p, 0, 0); err != nil {
-				return err
-			}
-			if d.Type()&fs.ModeSymlink != 0 {
-				return nil
-			}
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
-			m := info.Mode().Perm()&^0o022 | 0o444
-			if d.IsDir() || m&0o100 != 0 {
-				m |= 0o111
-			}
-			return os.Chmod(p, m)
+			stat := info.Sys().(*syscall.Stat_t)
+			return secureInstallEntry(p, info.Mode(), stat.Uid, stat.Gid, os.Lchown, os.Chmod)
 		})
 		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
+	}
+	return nil
+}
+
+// macOS can block ownership and mode writes to app bundles even when the values already match.
+func secureInstallEntry(path string, mode fs.FileMode, uid, gid uint32,
+	lchown func(string, int, int) error, chmod func(string, fs.FileMode) error,
+) error {
+	if uid != 0 || gid != 0 {
+		if err := lchown(path, 0, 0); err != nil {
+			return err
+		}
+	}
+	if mode&fs.ModeSymlink != 0 {
+		return nil
+	}
+	want := mode.Perm()&^0o022 | 0o444
+	if mode.IsDir() || want&0o100 != 0 {
+		want |= 0o111
+	}
+	const permissions = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+	if mode&permissions != want {
+		return chmod(path, want)
 	}
 	return nil
 }
