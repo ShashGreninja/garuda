@@ -1738,3 +1738,7 @@ The default Apple Silicon build includes the pinned zkAPI binaries and proof fil
 ### D252. Skip redundant ownership and permission writes during macOS setup (`MVP_garuda_mac_parity`) (2026-12-05)
 
 macOS denied an ownership write to Garuda's bundled Ollama app even though the bundle was already owned by root. Garuda now checks ownership and permissions before changing them. It still corrects mismatches, clears special permission bits, and checks symlink ownership without following the link. A failed required write still stops the install.
+
+### D253. Reuse a matching bundled Ollama app on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS App Management can also block writes while the installer extracts Ollama over an existing app. After checking the ZIP digest, Garuda compares the installed app's files and symlink targets against the archive. It reuses an app only if its contents match and its ownership and mode prevent other users from changing it. This works even when the Garuda release label changes. A new or changed app is unpacked in a temporary directory and moved into place as a unit. If macOS denies an exchange, the existing app stays in place. The model store sits beside the app and is kept during replacement.

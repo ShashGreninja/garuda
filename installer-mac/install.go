@@ -72,7 +72,11 @@ func (in *Installer) Component(c Component) error {
 	}
 	defer os.RemoveAll(filepath.Dir(file))
 	if c.Dest != "" {
-		if err := unpack(file, c.Dest); err != nil {
+		install := unpack
+		if c.ID == "ollama" {
+			install = installOllama
+		}
+		if err := install(file, c.Dest); err != nil {
 			return fmt.Errorf("%s: %w", c.ID, err)
 		}
 	}

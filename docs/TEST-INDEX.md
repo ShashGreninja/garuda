@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 529 | 27 | 3 | — | 112 | 7 | 559 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1137 | 196 | 4 | — | 225 | 19 | 1337 |
+| **all** | 1138 | 196 | 4 | — | 226 | 19 | 1338 |
 
 ## Blocks × tiers
 
@@ -49,7 +49,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 45 | — | — | — | 17 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 46 | — | — | — | 18 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1600,16 +1600,17 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestDsclIDsAndFreeID | `installer-mac/detect_test.go:27` | unit |  | go |  |
 | TestHostDirsUseApplicationSupport | `installer-mac/detect_test.go:45` | unit |  | go |  |
 | TestLaunchdPlist | `installer-mac/detect_test.go:57` | unit |  | go |  |
-| TestInstallBundleComponentChecksChecksumAndKeepsSource | `installer-mac/install_test.go:60` | unit | policy-engine D246 | go |  |
-| TestUnpackTarGz | `installer-mac/install_test.go:93` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer-mac/install_test.go:121` | unit | policy-engine D192 | go |  |
-| TestUnpackZipAndPlainFile | `installer-mac/install_test.go:144` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer-mac/install_test.go:168` | unit | policy-engine D192 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:207` | unit |  | go |  |
-| TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:231` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer-mac/install_test.go:237` | unit |  | go |  |
-| TestPutReplacesAFileWithANewOne | `installer-mac/install_test.go:265` | unit | I62 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer-mac/install_test.go:297` | unit | D197, policy-engine D223 | go |  |
+| TestInstallBundleComponentChecksChecksumAndKeepsSource | `installer-mac/install_test.go:61` | unit | policy-engine D246 | go |  |
+| TestOllamaComponentReusesMatchingAppAndRepairsDifferences | `installer-mac/install_test.go:95` | unit | policy-engine D253 | go |  |
+| TestUnpackTarGz | `installer-mac/install_test.go:195` | unit |  | go |  |
+| TestUnpackRefusesToLeaveDest | `installer-mac/install_test.go:223` | unit | policy-engine D192 | go |  |
+| TestUnpackZipAndPlainFile | `installer-mac/install_test.go:246` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer-mac/install_test.go:270` | unit | policy-engine D192 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer-mac/install_test.go:309` | unit |  | go |  |
+| TestACLEntryLetsOnlyTheOwnerRun | `installer-mac/install_test.go:333` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer-mac/install_test.go:339` | unit |  | go |  |
+| TestPutReplacesAFileWithANewOne | `installer-mac/install_test.go:367` | unit | I62 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer-mac/install_test.go:399` | unit | D197, policy-engine D223 | go |  |
 | TestDemoManifestLoads | `installer-mac/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer-mac/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer-mac/manifest_test.go:50` | unit |  | go |  |
@@ -1669,7 +1670,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | D184 | refused rates show a highlighted warning and all pool quotes (`extension/tests/cards.test.js:119`)<br>refused_rate_shows_pool_quotes_in_a_warning (`policy-engine/wallet/src/main.rs:9417`) |
 | D185 | test_refused_socks_connection_never_resolves_the_remote_provider_locally (`pipeline/tests/core/test_models_config.py:230`) |
 | D188 | a_token_request_is_never_matched_to_an_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1315`)<br>either_v10_history_reaches_v11 (`policy-engine/engine/src/storage.rs:4122`) |
-| D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:297`) |
+| D197 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:399`) |
 | D201 | a prompt an external agent asked for says so above the card (`extension/tests/approve.test.js:125`)<br>an_agents_request_is_named_from_its_meta (`policy-engine/engine/src/daemon/mod.rs:1962`)<br>keys_and_urls_with_keys_never_reach_the_trace (`policy-engine/wallet/src/trace.rs:295`) |
 | D202 | a_damaged_file_locks_every_password_instead_of_counting_none (`policy-engine/engine/src/daemon/tries.rs:140`) |
 | D203 | setgid_mode_refuses_a_landlock_without_network_rules (`policy-engine/wallet/src/helper.rs:1172`) |
@@ -1702,7 +1703,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | I42 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
 | I60 | TestEnsureDirMakesMissingParentsReachable (`installer-mac/setup_test.go:111`) |
 | I61 | TestChromeSystemRegistrationNeedsNoUserProfile (`installer-mac/setup_test.go:138`)<br>TestRegisterHostsSkipsAFolderMacOSRefuses (`installer-mac/setup_test.go:161`) |
-| I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:265`) |
+| I62 | TestPutReplacesAFileWithANewOne (`installer-mac/install_test.go:367`) |
 | PR #112 | hint_never_doubles_the_period (`policy-engine/bridge/src/zk.rs:483`)<br>sessions_started_together_get_their_own_dirs (`policy-engine/wallet/src/helper.rs:1541`) |
 | PR #124 | TestLaunchDaemonIsEnabledBeforeBootstrap (`installer-mac/setup_test.go:84`)<br>TestOlderManifestCanInstallInRegularMode (`installer-mac/ui_test.go:47`)<br>failed_ollama_start_does_not_block_a_remote_primary (`policy-engine/bridge/src/camel.rs:1052`)<br>orphan_recovery_keeps_a_saved_keystore_reached_under_another_name (`policy-engine/engine/src/daemon/mod.rs:1860`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`) |
 | PR #125 | every_money_move_is_quoted_then_authorized_then_followed_to_the_end (`policy-engine/wallet/src/zkpanel.rs:2151`) |
@@ -1738,7 +1739,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1400`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:121`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:168`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:223`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:270`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
 | policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:88`)<br>TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1208`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:499`) |
 | policy-engine D211 | an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept (`policy-engine/engine/src/daemon/mod.rs:1826`)<br>wrapped_values_use_their_column_and_keep_exact_hover_on_each_row (`policy-engine/wallet/src/look.rs:552`)<br>an_agent_plan_needs_no_picked_models_but_typed_words_do (`policy-engine/wallet/src/main.rs:7416`)<br>narrow_prompt_scrolls_its_details_and_keeps_all_action_buttons_clickable (`policy-engine/wallet/src/main.rs:9828`) |
 | policy-engine D212 | macos_wallet_session_fits_the_proxy_socket (`policy-engine/wallet/src/helper.rs:1489`)<br>macos_uses_native_zkapi_profiles_and_keeps_existing_dot_config_profiles (`policy-engine/wallet/src/server_manager.rs:1478`) |
@@ -1748,7 +1749,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D216 | history_keeps_dates_whole_and_aligns_values_across_rows (`policy-engine/wallet/src/panel.rs:466`) |
 | policy-engine D217 | preferences_actions_keep_a_margin_even_when_the_body_scrolls (`policy-engine/wallet/src/prefs.rs:1241`) |
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:8938`) |
-| policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:297`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
+| policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:399`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
 | policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8730`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9142`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9171`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9217`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1625`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2026`) |
 | policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
 | policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1345`) |
@@ -1759,12 +1760,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
-| policy-engine D246 | TestInstallBundleComponentChecksChecksumAndKeepsSource (`installer-mac/install_test.go:60`) |
+| policy-engine D246 | TestInstallBundleComponentChecksChecksumAndKeepsSource (`installer-mac/install_test.go:61`) |
 | policy-engine D247 | TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers (`installer-mac/ui_test.go:155`)<br>TestRestrictKeystoreUsesMacOSChmod (`installer-mac/wallet_test.go:12`) |
 | policy-engine D248 | TestSavedProfileWithoutSepoliaCredentialCanResume (`installer-mac/zkapi_test.go:40`)<br>rerun_reuses_only_a_registrations_matching_address (`policy-engine/wallet/src/addwallet.rs:285`) |
 | policy-engine D249 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache (`installer-mac/release_assets_test.go:13`) |
 | policy-engine D250 | TestDefaultBundleIncludesMaximumOnAppleSilicon (`installer-mac/release_assets_test.go:60`) |
 | policy-engine D252 | TestSecureInstallEntryOnlyWritesChanges (`installer-mac/setup_test.go:19`) |
+| policy-engine D253 | TestOllamaComponentReusesMatchingAppAndRepairsDifferences (`installer-mac/install_test.go:95`) |
 
 ## Live and manual tests
 
