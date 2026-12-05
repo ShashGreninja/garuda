@@ -1,0 +1,590 @@
+{
+  "$defs": {
+    "PayeeAdd": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
+        },
+        "change": {
+          "const": "payee_add",
+          "title": "Change",
+          "type": "string"
+        },
+        "ens": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ens"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tx Cap"
+        },
+        "usdc_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Tx Cap"
+        },
+        "usdc_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Weekly Cap"
+        },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
+        },
+        "weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weekly Cap"
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "title": "PayeeAdd",
+      "type": "object"
+    },
+    "PayeeRemove": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "payee_remove",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "PayeeRemove",
+      "type": "object"
+    },
+    "PayeeRename": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "payee_rename",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "new_name": {
+          "title": "New Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "new_name",
+        "change"
+      ],
+      "title": "PayeeRename",
+      "type": "object"
+    },
+    "PayeeSetCap": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "payee_set_cap",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tx Cap"
+        },
+        "usdc_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Tx Cap"
+        },
+        "usdc_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Weekly Cap"
+        },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
+        },
+        "weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weekly Cap"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "PayeeSetCap",
+      "type": "object"
+    },
+    "TagAdd": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "tag_add",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "TagAdd",
+      "type": "object"
+    },
+    "TagLink": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "tag_link",
+          "title": "Change",
+          "type": "string"
+        },
+        "payee": {
+          "title": "Payee",
+          "type": "string"
+        },
+        "tag": {
+          "title": "Tag",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "payee",
+        "tag"
+      ],
+      "title": "TagLink",
+      "type": "object"
+    },
+    "TagRemove": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "tag_remove",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "TagRemove",
+      "type": "object"
+    },
+    "TagRename": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "tag_rename",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "new_name": {
+          "title": "New Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "new_name",
+        "change"
+      ],
+      "title": "TagRename",
+      "type": "object"
+    },
+    "TagUnlink": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "const": "tag_unlink",
+          "title": "Change",
+          "type": "string"
+        },
+        "payee": {
+          "title": "Payee",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "payee"
+      ],
+      "title": "TagUnlink",
+      "type": "object"
+    },
+    "WalletSetCap": {
+      "additionalProperties": false,
+      "description": "A wallet's own limits over everything it sends, any payee (policy engine D205): the same\nfields and rules as a payee's caps.",
+      "properties": {
+        "change": {
+          "const": "wallet_set_cap",
+          "title": "Change",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tx Cap"
+        },
+        "usdc_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Tx Cap"
+        },
+        "usdc_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdc Weekly Cap"
+        },
+        "usdt_tx_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Tx Cap"
+        },
+        "usdt_weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usdt Weekly Cap"
+        },
+        "weekly_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weekly Cap"
+        }
+      },
+      "required": [
+        "name",
+        "change"
+      ],
+      "title": "WalletSetCap",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Saved payees and tags (PIPELINE-OUTPUT 3.2; `config` before policy engine D135).",
+  "properties": {
+    "changes": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "payee_add": "#/$defs/PayeeAdd",
+            "payee_remove": "#/$defs/PayeeRemove",
+            "payee_rename": "#/$defs/PayeeRename",
+            "payee_set_cap": "#/$defs/PayeeSetCap",
+            "tag_add": "#/$defs/TagAdd",
+            "tag_link": "#/$defs/TagLink",
+            "tag_remove": "#/$defs/TagRemove",
+            "tag_rename": "#/$defs/TagRename",
+            "tag_unlink": "#/$defs/TagUnlink",
+            "wallet_set_cap": "#/$defs/WalletSetCap"
+          },
+          "propertyName": "change"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/PayeeAdd"
+          },
+          {
+            "$ref": "#/$defs/PayeeSetCap"
+          },
+          {
+            "$ref": "#/$defs/PayeeRemove"
+          },
+          {
+            "$ref": "#/$defs/TagAdd"
+          },
+          {
+            "$ref": "#/$defs/TagLink"
+          },
+          {
+            "$ref": "#/$defs/TagUnlink"
+          },
+          {
+            "$ref": "#/$defs/PayeeRename"
+          },
+          {
+            "$ref": "#/$defs/TagRemove"
+          },
+          {
+            "$ref": "#/$defs/TagRename"
+          },
+          {
+            "$ref": "#/$defs/WalletSetCap"
+          }
+        ]
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Changes",
+      "type": "array"
+    },
+    "intent": {
+      "const": "directory",
+      "title": "Intent",
+      "type": "string"
+    },
+    "meta": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meta"
+    },
+    "requested_at": {
+      "minimum": 0,
+      "title": "Requested At",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "requested_at",
+    "intent",
+    "changes"
+  ],
+  "title": "DirectoryOutput",
+  "type": "object"
+}

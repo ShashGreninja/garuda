@@ -1,0 +1,7 @@
+{
+  "intent": "pay",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": ["alice.eth"],
+  "amounts": ["0.01"]
+}

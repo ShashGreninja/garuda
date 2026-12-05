@@ -1,0 +1,1179 @@
+{
+  "not_run": {
+    "historical_security_audits": "Separate audit harnesses and red-team reports are outside this offline run.",
+    "live": "Live models, testnets and indexers are outside this offline run.",
+    "macos": "Linux runs the Go installer tests, but native macOS runtime behavior requires macOS."
+  },
+  "profile": "linux-offline",
+  "schema": 1,
+  "seed": 7,
+  "source_sha256": "5b204f3466a8f47c7c6a412307db77147921679bc43595d111ce7a7fc933f46a",
+  "suites": [
+    {
+      "cases": [],
+      "id": "python",
+      "problems": [
+        "Anvil port 8545 already has a listener"
+      ],
+      "status": "blocked"
+    },
+    {
+      "cases": [],
+      "id": "rust-workspace",
+      "problems": [
+        "Anvil port 8545 already has a listener"
+      ],
+      "status": "blocked"
+    },
+    {
+      "cases": [
+        {
+          "id": "native_camel::browser_turn_reaches_camel_and_submits_its_released_request",
+          "status": "passed"
+        },
+        {
+          "id": "native_camel::recovery_menu_requires_engine_authorization_and_obeys_refusal",
+          "status": "passed"
+        },
+        {
+          "id": "native_camel::zkapi_turn_without_a_profile_fails_without_starting_the_pipeline",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel::model_settings_tests::a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel::model_settings_tests::failed_ollama_start_does_not_block_a_remote_primary",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel::model_settings_tests::fresh_extension_uses_openrouter_and_applies_ollama_tag_to_extractor",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel::model_settings_tests::model_settings_have_no_tor_switch",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel::model_settings_tests::settings_keep_keys_private_and_validate_roles",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::config_and_ports",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::lines_are_parsed_strictly",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::sessions_started_together_get_their_own_dirs",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::setgid_mode_refuses_a_landlock_without_network_rules",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::the_child_gets_both_model_folders_readable_and_named",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::the_install_must_be_owned_and_not_writable",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::the_session_dir_is_private_and_removed",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_helper::tests::zkapi_mode_keeps_a_local_roles_ollama_port",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_models::fresh_model_config_uses_remote_planner_and_local_extractor",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_models::tests::a_garuda_install_uses_its_own_ollama_port",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_models::tests::an_mvp04_file_is_converted",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_models::tests::the_config_is_section_5",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::camel_models::tests::the_file_and_keys_round_trip_private",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::pipeline_protocol::tests::only_grounding_reads_are_forwarded",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::pipeline_protocol::tests::pipeline_ids_are_bounded_and_unambiguous",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::active_socket_prevents_duplicate_launch",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::client_version_must_match_the_pinned_release",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::configured_account_skips_setup_and_only_explicit_missing_launches_it",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::first_time_setup_opens_the_upstream_editor_in_a_new_terminal",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::launch_never_opens_zkapi_setup",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::manager_detects_an_unexpected_client_exit",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::manager_waits_for_readiness_and_reaps_its_owned_process_on_drop",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::missing_companion_and_proof_assets_have_specific_errors",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::readiness_rejects_an_unfunded_account",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::readiness_waits_for_both_authenticated_uds_services",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::runtime_directory_is_private_and_socket_collisions_are_preserved",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::setup_failure_cancel_and_failed_reverification_are_errors",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::stale_socket_is_left_for_its_listener_to_validate_and_clean",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::startup_timeout_stops_and_reaps_the_owned_child",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::status_errors_do_not_trigger_setup",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::the_last_log_line_is_the_newest_message_without_the_date",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::server_manager::tests::the_wrapper_runs_the_client_with_the_config_dir_and_given_arguments",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::a_condition_sees_one_value_only",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::actions_are_fixed_templates",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::admin_buttons_are_fixed_templates",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::attachments_follow_the_engine_rules",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::browser_reads_are_a_short_list",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::condition_reads_are_fixed_shapes",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::history_is_a_few_plain_turns",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::ids",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::legacy_controls_become_current_engine_requests",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::payee_buttons_are_fixed_templates",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::prompts_only_for_the_open_submit",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::reads_are_built_from_a_fixed_shape",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::settings_buttons_submit_validated_engine_preferences",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::stamp_clips_the_prompt",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::stamp_overrides_time_and_meta",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::stamp_refuses_what_is_not_a_request",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::the_chosen_wallet_follows_the_name_rules",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::tests::wipe_clears_the_secret",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::trace::tests::a_turn_keeps_its_length_not_its_text",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::trace::tests::keys_and_urls_with_keys_never_reach_the_trace",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::trace::tests::secret_keys_are_masked_and_vault_tokens_are_not",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::hint_never_doubles_the_period",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::only_explicit_engine_authorization_releases_a_quote",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::quote_and_disconnect_failures_give_distinct_recovery_steps",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::resume_requires_a_valid_reserved_destination",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::setup_allows_only_a_verified_stale_socket",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::startup_rejects_a_client_that_disappears_after_initial_readiness",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zk::tests::zk_config_removes_provider_secrets_and_fallbacks_for_both_roles",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::a_socket_that_is_not_private_is_never_sent_credentials",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::a_status_for_another_network_or_a_missing_socket_is_refused",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::amounts_parse_and_format_exactly",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::live_admin_read_only",
+          "status": "skipped"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::load_reads_the_key_network_and_owner_only_token",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::quotes_for_another_network_or_kind_are_refused",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_admin::tests::requests_carry_both_credentials_and_read_every_reply_shape",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::interface_tests::go_client_backend_uses_uds_preserves_role_and_decodes_streaming_response",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::interface_tests::missing_go_backend_returns_explicit_error_without_tcp_fallback",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::interface_tests::pipeline_model_gateway_calls_the_rust_wallet_proxy_over_uds",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::interface_tests::reads_only_the_private_profile_api_key_when_authentication_is_required",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::interface_tests::uds_proxy_tags_role_returns_backend_stream_and_cleans_its_socket",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::server_tests::request_keeps_role_and_original_openai_json_bytes",
+          "status": "passed"
+        },
+        {
+          "id": "wallet_host::zkapi_proxy::server_tests::request_rejects_invalid_or_non_object_json",
+          "status": "passed"
+        }
+      ],
+      "id": "rust-bridge",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "proofs::a_weakened_policy_is_caught",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::never_looser_than_the_policy_before_d204",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::no_request_makes_any_rule_error",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::nothing_is_allowed_when_the_simulation_didnt_match",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::nothing_is_paid_from_a_locked_wallet",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::nothing_over_a_cap_or_limit_without_the_password",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::only_eth_usdc_and_usdt",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::the_policy_allows_something",
+          "status": "passed"
+        },
+        {
+          "id": "proofs::the_rules_for_unsaved_and_new_payees_hold",
+          "status": "passed"
+        }
+      ],
+      "id": "cedar-proofs",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "test/Batch.t.sol:BatchTest::testFuzz_chunk_moves_exactly_the_value(uint8,uint64,bool)",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::testFuzz_executor_never_spends_for_strangers(address,uint96)",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::testFuzz_payer_pays_exactly_the_list(uint8,uint64,uint256)",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_chunk_atomic_pays_all_and_logs_the_chunk()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_chunk_atomic_reverts_on_any_failure()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_chunk_checks_value_before_paying_anyone()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_chunk_per_payment_skips_failures_and_refunds_them()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_chunk_rejects_strangers()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_delegated_account_still_accepts_nfts()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_delegated_account_still_receives_eth()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_executor_chunk_is_atomic_and_self_only()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_executor_chunk_keeps_failed_eth_in_the_account()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_executor_direct_call_cannot_spend()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_executor_pays_from_the_delegated_account()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_executor_refuses_anyone_but_the_account()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_is_all_or_nothing()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_payee_gets_only_the_stipend()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_pays_everyone_exactly()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_rejects_length_mismatch()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_rejects_strangers()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_payer_rejects_wrong_value_both_ways()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Batch.t.sol:BatchTest::test_recurring_enforces_schedule_and_count()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::testFuzz_collect_matches_a_reference(uint8,uint8,uint16,uint16)",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_a_reentrant_payee_is_paid_once()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_bad_mandates_are_refused()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_cancelled_mandates_are_gone_for_good()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_collect_many_pays_one_payees_mandates_together()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_delegated_account_still_receives_eth_and_nfts()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_due_days_match_the_engine()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_every_two_months_keeps_calendar_dates()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_ids_continue_across_registrations()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_monthly_keeps_the_day_clamped_to_the_month()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_one_event_per_cycle_with_its_due_day()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_only_the_account_adds_or_changes_mandates()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_only_the_payee_collects()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_paused_mandates_pay_nothing_and_resume_skips_missed()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_pays_only_due_cycles_up_to_the_count()",
+          "status": "passed"
+        },
+        {
+          "id": "test/Mandate.t.sol:MandateTest::test_resume_can_pay_the_missed_cycles()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_a_refusing_payee_does_not_stop_the_run()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_a_run_pays_only_due_cycles_once()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_a_short_deposit_pays_what_it_can_and_reports_the_rest()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_align_days_pays_cycles_early()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_bad_terms_and_mandates_are_refused()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_due_days_match_the_shared_library()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_ids_start_at_first_id_and_the_deposit_is_held()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_one_event_per_cycle_with_its_due_day()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_only_the_executor_or_owner_runs()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_only_the_owner_manages()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_paused_and_cancelled_mandates_are_skipped()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_run_gas()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_skip_missed_pays_only_the_latest_overdue_cycle()",
+          "status": "passed"
+        },
+        {
+          "id": "test/RecurringPayer.t.sol:RecurringPayerTest::test_the_owner_withdraws_and_replaces_the_executor()",
+          "status": "passed"
+        }
+      ],
+      "id": "solidity",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "extension/tests/approve.test.js::a Ledger card asks for no password and approves with an empty one (D227)",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::a new policy password needs 4 characters and a matching repeat",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::a prompt an external agent asked for says so above the card",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::an unknown prompt kind can only be declined",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::approve sends the password as the answer to the open prompt, then clears the field",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::approve without a password sends nothing",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::confirmation opens with focus on No",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::decline sends a cancel",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::pipeline choice can be cancelled",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::pipeline choices send the selected record index",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::the card shows the resolved payee, amount and warnings",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/approve.test.js::the engine's simulation is shown on its own, and only when there is one (D223)",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.cjs::network switch reports progress and the confirmed result",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.cjs::older hosts and disconnects fail pending settings promptly",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::a connected engine without Chain Tor support gets no privacy writes",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::a zkAPI chat uses a dedicated native message for fail-closed routing",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::a zkAPI startup error reaches the panel transcript",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::an interrupted privacy change resumes with the engine's Tor preference",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::applied Enhanced and Regular use the configured models even with a legacy zkAPI choice",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::approval popup stays beside the side panel and fits small displays",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::attachments are capped at 8 and must be strings",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::cleanTitle collapses whitespace and caps the length",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::hideUrls keeps only scheme and host of a URL (D125)",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::history sends user and assistant turns only, without errors",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::mixed input carries clipboard boundaries and safety settings to the host",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::no answer is sent when no prompt is open",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::only the approval window answers, and only the open prompt",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::privacy changes preserve routing when Chain Tor approval is declined",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::repeated Review clicks share a pending approval popup",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::trusted accepts only the extension's own pages, each in its own role",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/background.test.js::user text is trimmed, capped, and saved without URL secrets",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::a payment result says Sent only when every payment was sent",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::a prompt that looks like it holds a secret is never kept in the history",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::addressEl emphasises the ends of a real address only",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::codeWords never turns an unknown code into success",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::errorCard is a refusal and shows the code",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::insightCard shows wei and gwei columns in ETH",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::markup in a value stays literal text",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::meter clamps to 0..100 and warns past 85%",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::nice turns field names into labels",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::no script writes HTML: every value is drawn as text",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::orDash and short",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::refused local Anvil connections explain how to recover",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::refused rates show a highlighted warning and all pool quotes",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::statusChip sorts statuses into ok, bad and pending",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::the caps card shows each wallet's own limit beside the payees' caps",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::toEth is exact and drops trailing zeros",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/cards.test.js::txRow links only a well-formed hash on a network with a pinned explorer",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::Analytics keeps history separate from inspection and export",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::Filtering saves wire values and restores the previous level after a storage error",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::a connected older engine gets a companion update message in Privacy",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::onboarding model edits require a save or discard before continuing",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::onboarding resumes legacy review and Privacy while preserving a composer draft",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::payment defaults show saved values and submit fixed actions",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::payments discard late reads on switch and wallet shortcut uses the existing read",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::settings show model preferences, filtering and onboarding",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::the header cycles theme modes and System follows appearance without saving again",
+          "status": "passed"
+        },
+        {
+          "id": "extension/tests/menu.test.js::the privacy slider exposes zkAPI controls only in applied Maximum mode",
+          "status": "passed"
+        }
+      ],
+      "id": "extension-js",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "garuda-mac::TestACLEntryLetsOnlyTheOwnerRun",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestComponentChecksTheHash",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestComponentKeepsTheManifestsFileName",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestDemoManifestLoads",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestDsclIDsAndFreeID",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestEnsureDirMakesMissingParentsReachable",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestFacts",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestFlowToDone",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestHostDirsUseApplicationSupport",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestLaunchDaemonEnablesBeforeBootstrap",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestLaunchdPlist",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestManifestRejects",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestModelSettings",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestOlderManifestCanInstallInRegularMode",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestOwnerWriteStaysInHome",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestParseSwVers",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestParseSysctl",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestPullModelStartsAndStopsOllama",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestPutReplacesAFileWithANewOne",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestReadableByAllOpensTheTorBundleToItsAccount",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestRealInstallStopsAtTheFirstError",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestRecommendSystemPieces",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestRecommendTiers",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestRegisterHostsSkipsAFolderMacOSRefuses",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestSandboxMissingAsksFirst",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestSelect",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestSetTorKeepsTheRestOfTheStore",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestTorDaemonIsLoopbackOnlyAndUnprivileged",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestTorWorksOnlyWhenACircuitOpens",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestUnpackRefusesToLeaveDest",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestUnpackTarGz",
+          "status": "passed"
+        },
+        {
+          "id": "garuda-mac::TestUnpackZipAndPlainFile",
+          "status": "passed"
+        }
+      ],
+      "id": "go-installer",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "garuda::TestAccessACL",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestComponentChecksTheHash",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestComponentFromTheBundle",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestComponentKeepsTheManifestsFileName",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestContainerInstall",
+          "status": "skipped"
+        },
+        {
+          "id": "garuda::TestDemoManifestLoads",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestFacts",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestFlowToDone",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestHarnessWizardNoSkipsSetup",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestHarnessWizardQuitDiscardsSelection",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestHarnessWizardSelectsMultiple",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestLandlockMissingAsksFirst",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestManifestRejects",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestMaximumPrivacyPreviewsTheZkapiSetup",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestModelSettings",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestOldDriverGoesStraightToTheMap",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestOwnerWriteStaysInHome",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestPackagesPickTheFirstAvailableAlternative",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestParseCPUInfo",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestParseKFDTarget",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestParseMemTotal",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestParseNvidiaSMI",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestParseOSRelease",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestPullModelStartsAndStopsOllama",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestRealInstallStopsAtTheFirstError",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestRecommendSystemPieces",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestRecommendTiers",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestSelect",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestTorWorksOnlyWhenACircuitOpens",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestUnknownFamilyIsAnError",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestUnpackRefusesToLeaveDest",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestUnpackTarGz",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestUnpackTarZst",
+          "status": "passed"
+        },
+        {
+          "id": "garuda::TestUnpackZipAndPlainFile",
+          "status": "passed"
+        }
+      ],
+      "id": "go-installer-linux",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "tests",
+          "status": "passed"
+        }
+      ],
+      "id": "runner-checks",
+      "problems": [],
+      "status": "passed"
+    },
+    {
+      "cases": [
+        {
+          "id": "--check",
+          "status": "passed"
+        }
+      ],
+      "id": "test-index",
+      "problems": [],
+      "status": "passed"
+    }
+  ],
+  "tools": {
+    "anvil": "anvil Version: 1.9.0",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "cast": "cast Version: 1.9.0",
+    "cvc5": "This is cvc5 version 1.3.1 [git ea1b484 on branch HEAD]",
+    "forge": "forge Version: 1.9.0",
+    "go": "go version go1.27.4 linux/amd64",
+    "node": "v22.23.5",
+    "python": "Python 3.14.7",
+    "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "solc": "Version: 0.8.30+commit.73712a01.Linux.g++",
+    "tesseract": "tesseract 5.3.4",
+    "uv": "uv 0.13.10 (e3e7c1eac 2026-11-24 x86_64-unknown-linux-gnu)"
+  }
+}

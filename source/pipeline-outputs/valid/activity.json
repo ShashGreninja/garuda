@@ -1,0 +1,12 @@
+{
+  "intent": "activity",
+  "requested_at": 1794571200,
+  "wallets": [
+    "savings"
+  ],
+  "direction": "in",
+  "counterparty": "rahul",
+  "unsynced": true,
+  "since": "30d",
+  "limit": 20
+}

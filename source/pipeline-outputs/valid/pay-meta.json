@@ -1,0 +1,27 @@
+{
+  "intent": "pay",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": [
+    "alice"
+  ],
+  "amounts": [
+    "0.01"
+  ],
+  "meta": {
+    "100": "f01 0.3.0",
+    "102": "typed",
+    "105": "pay alice 0.01 for the loan installment and show my status",
+    "106": "pay(payer='savings', payees=['alice'], amounts=['0.01'])",
+    "200": "p-8f2c",
+    "201": 1,
+    "202": 2,
+    "300": "loan installment",
+    "302": "$25",
+    "903": [
+      "anything",
+      1,
+      true
+    ]
+  }
+}

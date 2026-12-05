@@ -1,0 +1,31 @@
+[package]
+name = "policy-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Ledger hardware wallets over USB HID (D227): the pure-Rust Linux backend needs no libudev;
+# macOS uses IOKit.
+hidapi = { version = "=2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
+aes = "=0.9.4"
+alloy-primitives = { version = "=1.7.3", features = ["serde"] }
+anyhow = "1.0.104"
+argon2 = "0.6.0"
+cedar-policy = "=4.15.0"
+clap = { version = "4.6.7", features = ["derive"] }
+ctr = "=0.10.1"
+dialoguer = "=0.12.0"
+engine-proto = { version = "0.1.0", path = "../proto" }
+k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa", "std"] }
+libc = "0.2.191"
+rlp = "=0.5.2"
+rusqlite = { version = "0.41.1", features = ["bundled", "hooks", "limits"] }
+scrypt = { version = "=0.12.0", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+telemetry = { path = "../telemetry" }
+zeroize = "1.9.1"
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

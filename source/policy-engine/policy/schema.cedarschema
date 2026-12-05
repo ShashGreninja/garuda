@@ -1,0 +1,39 @@
+// Wallet = a payer wallet, Payee = the recipient (saved or one-off), keyed by address.
+// ETH amounts are gwei: Cedar's Long is i64 and can't hold wei (D2).
+// USDC amounts are its smallest unit (10^-6 USDC), which fits a Long exactly (D187);
+// USDT likewise (10^-6 USDT, D188).
+// A wallet's caps (D205) limit everything it sends, to any payee, saved or not.
+entity Wallet = {
+  txCapGwei?: Long,
+  weeklyCapGwei?: Long,
+  usdcTxCap?: Long,
+  usdcWeeklyCap?: Long,
+  usdtTxCap?: Long,
+  usdtWeeklyCap?: Long,
+};
+entity Payee = {
+  saved: Bool,              // in the user's payee list (D206); a one-off address is not
+  txCapGwei?: Long,
+  weeklyCapGwei?: Long,
+  usdcTxCap?: Long,
+  usdcWeeklyCap?: Long,
+  usdtTxCap?: Long,
+  usdtWeeklyCap?: Long,
+};
+
+action "send" appliesTo {
+  principal: Wallet,
+  resource: Payee,
+  context: {
+    asset: String,            // "ETH", "USDC" or "USDT"; the amounts below are in its Cedar unit
+    amount: Long,
+    weekTotal: Long,          // rolling 7 days to this payee in this asset, including this transaction
+    walletWeekTotal: Long,    // rolling 7 days from this wallet in this asset, to anyone, including it (D205)
+    unsavedRule: String,      // "allow", "password" or "block": the user's rule for unsaved payees (D206)
+    payeeAgeSecs: Long,       // seconds since the payee was saved (D207); the largest Long when unknown
+    cooloffSecs: Long,        // the user's cool-off for new payees (D207); 0 is off
+    passwordVerified: Bool,   // set only after the user typed the policy password
+    simulation: String,       // "pending", "matched", "mismatch" or "unavailable": the request simulated on the node (D223)
+    walletLocked: Bool,       // the paying wallet is locked (D226): nothing is signed for it
+  },
+};

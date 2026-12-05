@@ -1,0 +1,164 @@
+# Crypto and web3 domains for the clean `crypto` category (WEB-CLASSIFIER-DATASET.md step 2).
+# DRAFT for approval by the branch owner: remove anything you don't want, add your own.
+# One host per line; `#` starts a comment. A bare domain (ethereum.org) takes the whole site;
+# a subdomain (docs.soliditylang.org) narrows the query to that host. Pages come from Common Crawl's
+# index for these domains, plus the live crawl (1-2k pages). Only public pages are used.
+# Keep the list to legitimate projects: scam sites are not "clean" examples.
+
+# Ethereum core, foundation, research, standards
+ethereum.org
+ethereum.foundation
+ethresear.ch
+ethereum-magicians.org
+eips.ethereum.org
+blog.ethereum.org
+esp.ethereum.foundation
+devcon.org
+ethstaker.org
+
+# Explorers and analytics
+etherscan.io
+blockscout.com
+beaconcha.in
+ethplorer.io
+dune.com
+l2beat.com
+defillama.com
+ultrasound.money
+rated.network
+tokenterminal.com
+coingecko.com
+coinmarketcap.com
+
+# Wallets
+metamask.io
+rabby.io
+rainbow.me
+coinbase.com
+trustwallet.com
+ledger.com
+trezor.io
+safe.global
+argent.xyz
+frame.sh
+walletconnect.com
+zerion.io
+
+# Layer 2s and other chains with Ethereum tooling
+arbitrum.io
+optimism.io
+base.org
+zksync.io
+starknet.io
+scroll.io
+linea.build
+polygon.technology
+taiko.xyz
+mantle.xyz
+blast.io
+
+# DeFi
+uniswap.org
+aave.com
+compound.finance
+curve.fi
+lido.fi
+makerdao.com
+sky.money
+balancer.fi
+1inch.io
+cow.fi
+yearn.fi
+rocketpool.net
+eigenlayer.xyz
+synthetix.io
+gmx.io
+morpho.org
+pendle.finance
+ethena.fi
+
+# Naming, identity, attestations
+ens.domains
+app.ens.domains
+attest.org
+gitcoin.co
+worldcoin.org
+lens.xyz
+farcaster.xyz
+warpcast.com
+
+# Grants, donations, public goods, DAOs
+giveth.io
+retrofunding.optimism.io
+protocol-guild.readthedocs.io
+protocolguild.org
+octant.app
+clr.fund
+snapshot.org
+tally.xyz
+aragon.org
+daohaus.club
+juicebox.money
+endaoment.org
+thegivingblock.com
+
+# NFTs and creators
+opensea.io
+zora.co
+foundation.app
+rarible.com
+manifold.xyz
+blur.io
+magiceden.io
+
+# Developer tools and infrastructure
+hardhat.org
+getfoundry.sh
+book.getfoundry.sh
+soliditylang.org
+docs.soliditylang.org
+openzeppelin.com
+docs.openzeppelin.com
+alchemy.com
+infura.io
+quicknode.com
+chainlink.com
+thegraph.com
+tenderly.co
+wagmi.sh
+viem.sh
+ethers.org
+web3js.org
+remix.ethereum.org
+geth.ethereum.org
+nethermind.io
+besu.hyperledger.org
+erigon.tech
+lighthouse-book.sigmaprime.io
+prysm.offchainlabs.com
+teku.consensys.io
+consensys.io
+flashbots.net
+docs.flashbots.net
+chainlist.org
+
+# Exchanges (help centres and learning pages)
+kraken.com
+binance.com
+gemini.com
+bitstamp.net
+okx.com
+bitpanda.com
+
+# News and learning
+coindesk.com
+theblock.co
+decrypt.co
+cointelegraph.com
+bankless.com
+thedefiant.io
+weekinethereumnews.com
+messari.io
+a16zcrypto.com
+paradigm.xyz
+vitalik.eth.limo

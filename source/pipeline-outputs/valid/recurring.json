@@ -1,0 +1,11 @@
+{
+  "intent": "recurring",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": ["alice", "0x0000000000000000000000000000000000000002"],
+  "amounts": ["0.1", "0.25"],
+  "starts": ["2026-12-01", "2026-12-15"],
+  "every": ["week", "month"],
+  "counts": [4, 6],
+  "caps": ["0.15", "0.25"]
+}

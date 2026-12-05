@@ -1,0 +1,15 @@
+[package]
+name = "policy-verify"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Proofs about the engine's Cedar policy with Cedar's symbolic compiler (policy-engine D208). Dev and CI only: never part of the engine or the wallet."
+
+[dependencies]
+# Pinned to the engine's Cedar, so the proofs are about the evaluator that runs.
+cedar-policy = "=4.15.0"
+cedar-policy-symcc = "=0.9.1"
+tokio = { version = "1.52", features = ["macros", "rt"] }
+
+# Its own workspace, like bridge/: SymCC's async runtime never enters the engine's build.
+[workspace]

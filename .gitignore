@@ -1,5 +1,0 @@
-target/
-.env
-__pycache__/
-.agents/settings.local.json
-.agents/worktrees/

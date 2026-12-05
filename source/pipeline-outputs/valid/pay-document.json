@@ -1,0 +1,19 @@
+{
+  "intent": "pay",
+  "requested_at": 1794571200,
+  "payer": "savings",
+  "payees": ["0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"],
+  "amounts": ["0.25"],
+  "tags": ["invoice"],
+  "meta": {
+    "100": "pipeline 0.2.0 (pllm-interpreter)",
+    "102": "typed",
+    "105": "pay the invoice in $doc1",
+    "404": "c42abf0c7ba382da2f0e21f525155d59f1ae6bd1e30dc4a69198d4bb2c96825d",
+    "405": "payees[0]:L12(unreliable_unverified); amounts[0]:L13(reliable_unverified)",
+    "600": 1.0,
+    "601": "unreliable_unverified",
+    "604": "medium",
+    "605": 0.833
+  }
+}

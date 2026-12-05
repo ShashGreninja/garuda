@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "DocLine": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        },
+        "line": {
+          "minimum": 1,
+          "title": "Line",
+          "type": "integer"
+        },
+        "origin": {
+          "$ref": "#/$defs/LineOrigin",
+          "default": "text"
+        },
+        "page": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "tag": {
+          "$ref": "#/$defs/LineTag"
+        }
+      },
+      "required": [
+        "tag",
+        "content",
+        "line"
+      ],
+      "title": "DocLine",
+      "type": "object"
+    },
+    "LineOrigin": {
+      "enum": [
+        "text",
+        "image"
+      ],
+      "title": "LineOrigin",
+      "type": "string"
+    },
+    "LineTag": {
+      "enum": [
+        "verified",
+        "unverified",
+        "ocr_only",
+        "white_text",
+        "hidden_ui",
+        "injection"
+      ],
+      "title": "LineTag",
+      "type": "string"
+    }
+  },
+  "$id": "doc/document.schema.json",
+  "additionalProperties": false,
+  "properties": {
+    "delta": {
+      "minimum": 0,
+      "title": "Delta",
+      "type": "number"
+    },
+    "file": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "File",
+      "type": "string"
+    },
+    "lines": {
+      "items": {
+        "$ref": "#/$defs/DocLine"
+      },
+      "maxItems": 20000,
+      "title": "Lines",
+      "type": "array"
+    },
+    "pages": {
+      "default": 1,
+      "minimum": 0,
+      "title": "Pages",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "file",
+    "lines",
+    "delta"
+  ],
+  "title": "Document message (pipeline/core/doc_contract.py DocMessage)",
+  "type": "object"
+}
