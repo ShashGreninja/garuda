@@ -2,7 +2,7 @@
 
 ## Install with Garuda on Linux
 
-The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04, Debian 12, Fedora 36 and newer releases of those distributions. See the [Linux installer guide](installer/README.md#the-offline-bundle) for how to build the bundle and what it contains.
+The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04, Debian 12, Fedora 36 and newer releases of those distributions. Those distro versions only say which binaries run. The installed wallet also needs Landlock ABI 4, which first shipped in Linux 6.7 (check with `uname -r`). On WSL 2 the kernel comes from WSL, not from the distro, so switching distros doesn't change it. See the [Linux installer guide](installer/README.md#the-offline-bundle) for how to build the bundle and what it contains.
 
 On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
 
@@ -29,7 +29,7 @@ Follow sections 1 to 3 before running the demo or setting up the service manuall
 
 ## 1. What you need
 
-Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet uses it to sandbox the pipeline. WSL works on the Linux filesystem.
+Linux with Landlock. `setgid` mode, which Garuda installs, needs Landlock ABI 4, first in kernel 6.7 (check with `uname -r`); on an older kernel it refuses to start the pipeline. `dev` mode runs on any kernel and warns you about what the sandbox is missing: ABI 1 to 3 can't limit network connections. WSL works on the Linux filesystem.
 
 | Tool | What for | Required |
 |---|---|---|
@@ -125,20 +125,22 @@ uv sync
 
 This downloads Python 3.14 if you don't have it and creates `.venv/` (about 420 MB; the injection classifiers run on onnxruntime, with no PyTorch). The wallet runs `.venv/bin/python` from this checkout (dev mode).
 
-Two downloads are needed once for attachments and web pages:
+Three downloads are needed once, for attachments, pasted text and web pages:
 
 ```sh
 uv run python -m pipeline.injection.download      # the document injection model, about 680 MB
+uv run python -m pipeline.injection.web_download  # the web and paste model
 uv run playwright install chromium                # the browser for reading web pages
 ```
 
-Without the classifier the pipeline blocks every attached document (it fails closed). The classifier goes in `pipeline/injection/models/` and Chromium in `~/.cache/ms-playwright/`.
+Without the document model the pipeline blocks every attached document, and without the web model it blocks every web page and pasted text (both fail closed). Both models are private, so the downloads ask for a Hugging Face token. The document model goes in `pipeline/injection/models/` and Chromium in `~/.cache/ms-playwright/`.
 
 ### Check
 
 ```sh
 cd policy-engine && cargo test --workspace && cd ..   # needs anvil and forge on PATH
 cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate workspace
+uv sync --extra cpu --extra webdata                   # the full suite also collects training/ tests (PyTorch)
 uv run pytest                                         # offline, fake models
 ```
 
@@ -280,7 +282,7 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 | Pipeline | this checkout's `.venv` | `.venv` (`dev`) or `/opt/ef-pipeline` (`setgid`) |
 | Pipeline log | `pipeline.log` in the wallet's session folder `/tmp/wallet-<pid>-*`, removed when the wallet exits | same |
 | Flow trace (only with `FLOWTRACE=1`, `dev` mode) | `~/.local/state/ethereum-wallet/flowtrace/run-*.jsonl` and `.html` | same |
-| Model settings and API keys | `~/.config/wallet/models.json` | same |
+| Model settings and API keys | `~/.config/wallet/models.json`; keys in `~/.config/wallet/<provider>.key` | same |
 | Store of `policy-engine password set` / `access-mode` run without `--store` | `~/.config/policy-engine/` | not used: the service's store is under `/var/lib/policy-engine` |
 | History exports (`export history`) | `~/wallet-exports/history-*.csv` / `.json` | same |
 
@@ -292,11 +294,12 @@ Later, F6 opens Preferences and `/onboard` reruns onboarding. In `dev` mode type
 | `Something already answers on 127.0.0.1:8545` (demo) | An old anvil is still running | `pkill anvil`, or find it with `ss -ltnp \| grep 8545` |
 | `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync` in the checkout |
 | The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync` worked |
-| `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
+| `I couldn't get an answer from a model` | The model backend isn't reachable | Open Preferences (F6 or `/prefs`) and check the provider, model and API key; for a local model, `ollama list` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
-| Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
+| Reading a web page fails | Chromium isn't installed, or the system lacks libraries it needs | `uv run playwright install chromium`; if it still can't start, `sudo .venv/bin/python -m playwright install-deps chromium` |
+| Every web page or pasted text is blocked | The web and paste model isn't downloaded | `uv run python -m pipeline.injection.web_download` |
 | `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `/allow reads` in the wallet |
-| `this kernel has no Landlock` | `setgid` mode needs Landlock | Use a newer kernel, or `--mode dev` |
+| `Landlock ABI 3 has no network rules` or `Landlock is not enforced on this kernel` | `setgid` mode needs Landlock ABI 4 (kernel 6.7 or newer) | Use a newer kernel, or `--mode dev` |
 | The wallet refuses to start the pipeline in `setgid` mode (ownership) | Something under `/opt/ef-pipeline` isn't root-owned | `sudo policy-engine/scripts/setup-engine-user.sh` |
 | `missing .../target/release/...` from the setup script | Not built | `(cd policy-engine && cargo build --release)` |
 | `cast not found at ...` from the setup script | `cast` isn't in `~/.foundry/bin` | Pass its path as the last argument |
@@ -321,13 +324,13 @@ Pick the smallest level that fixes your problem. Each level lists exactly what i
 
 ### Level 1: model settings
 
-Deletes your model choices and API keys. The next `wallet` start runs the model setup again.
+Deletes your model choices and the API keys you saved in Preferences. A key in an env var such as `OPENROUTER_API_KEY` still applies. The next `wallet` start keeps the pipeline off until you pick models in Preferences (F6).
 
 ```sh
-rm -f ~/.config/wallet/models.json
+rm -f ~/.config/wallet/models.json ~/.config/wallet/*.key
 ```
 
-Inside the wallet, `setup models` does the same without deleting the file.
+To change models without deleting anything, open Preferences with F6 or `/prefs`.
 
 ### Level 2: the build and the pipeline
 
@@ -340,6 +343,7 @@ rm -rf /tmp/wallet-demo.*                                     # demo folders kep
 rm -rf .venv pipeline/injection/models
 uv sync
 uv run python -m pipeline.injection.download
+uv run python -m pipeline.injection.web_download
 uv run playwright install chromium
 ```
 

@@ -1,6 +1,6 @@
 # EthereumFoundation
 
-A terminal wallet with an AI assistant, for Ethereum testnets. You type what you want in plain words, like "send rahul half a thousandth of an eth from savings". The assistant turns that into a structured request. A separate policy engine checks the request against your saved payees and caps, shows you an approval card built only from data it resolved itself, and signs only after you type the keystore password on that card.
+A terminal wallet with an AI assistant, for Ethereum testnets. You type what you want in plain words, like "send rahul half a thousandth of an eth from savings". The assistant turns that into a structured request. A separate policy engine checks the request against your saved payees and caps, shows you an approval card built only from data it resolved itself, and signs only after you approve it: by typing the keystore password on that card, or by confirming on a Ledger.
 
 It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 
@@ -22,8 +22,8 @@ It runs on testnets only: Sepolia, Ephemery, Hoodi and a local anvil chain.
 |---|---|
 | `wallet` | The terminal front end. A command that starts with `/`, such as `/pay rahul 0.01`, runs in the wallet itself. Anything else you type goes to the pipeline. |
 | The browser extension | The second front end: a Chrome side panel for the chat and a separate window for approvals. Its native host, `wallet-host`, starts the same sandboxed pipeline and talks to the engine for it. See [extension/README.md](extension/README.md). |
-| The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. Each front end starts the pipeline as a child process under Landlock, so it can write only to a private session folder and connect only to port 443 and the local model's port. It never sees the engine socket, a prompt or a password. |
-| The policy engine | Runs as a daemon under its own OS user. It resolves names from your payer and payee lists, enforces per-payment and weekly caps (going over one needs the policy password), and asks you through the wallet. The key is decrypted only inside its signing call and wiped when the call returns. |
+| The pipeline | Follows the CaMeL design. The P-LLM plans from your words and never sees untrusted content. The Q-LLM reads attached files and web pages and returns typed values, but it cannot cause anything to happen. An interpreter runs the plan, and a release gate checks every request before it leaves. Each front end starts the pipeline as a sandboxed child process: Landlock on Linux, Seatbelt on macOS. It can write only to a private session folder. It can connect only to port 443, the local model's port, a remote model endpoint you run on this machine, and the Tor port while model calls go through Tor. It never sees the engine socket, a prompt or a password. |
+| The policy engine | Runs as a daemon under its own OS user. It resolves names from your payer and payee lists, enforces per-payment and weekly caps (going over one needs the policy password), and asks you through the wallet. A keystore key is decrypted only inside its signing call and wiped when the call returns; a Ledger key never leaves the device. |
 
 The model output is untrusted from start to finish, and the approval card never shows model text.
 
@@ -62,7 +62,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 ## Install
 
-[SETUP.md](SETUP.md) covers every prerequisite, both install paths, what to do when something breaks, and how to wipe everything and start again. Since there are no prebuilt packages yet, install from a checkout:
+[SETUP.md](SETUP.md) covers every prerequisite, both install paths, what to do when something breaks, and how to wipe everything and start again. To install the bundle with Garuda, see [Install with Garuda on Linux](SETUP.md#install-with-garuda-on-linux). To install from a checkout:
 
 ```sh
 (cd policy-engine && cargo build --release)
@@ -77,7 +77,7 @@ The script creates the `policy-engine` user, installs `policy-engine`, `wallet` 
 | `dev` | You and anything you run (your login joins `pe-clients`) | This checkout's `.venv` |
 | `setgid` | Only the `wallet` binary, which only you may run | A root-owned copy in `/opt/ef-pipeline`; run the script again after pulling pipeline changes |
 
-The pipeline's Python environment takes about 420 MB. The prompt-injection classifiers run on onnxruntime, so it doesn't need PyTorch. Only the model training code in `training/` does: `uv sync --extra cpu --extra webdata`.
+The pipeline's Python environment takes about 420 MB. The prompt-injection classifiers run on onnxruntime, so it doesn't need PyTorch. Only the model training code in `training/` does. The full test suite collects those tests too, so run `uv sync --extra cpu --extra webdata` before `uv run pytest`.
 
 ## Tests
 
@@ -85,6 +85,7 @@ The pipeline's Python environment takes about 420 MB. The prompt-injection class
 cd policy-engine && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cd ..
 cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate Cargo workspace
 (cd policy-engine/contracts && forge test)                    # the Solidity contracts
+uv sync --extra cpu --extra webdata                           # the full suite also collects training/ tests
 uv run pytest                                                 # pipeline, offline with fake models
 node --test extension/tests/*.test.js                         # the extension's JavaScript
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models

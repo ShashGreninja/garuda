@@ -46,7 +46,8 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 ## Build and test (pipeline)
 
 ```sh
-uv sync                                                         # the wallet's pipeline; add --extra cpu --extra webdata for training/
+uv sync                                                         # the wallet's pipeline only
+uv sync --extra cpu --extra webdata                             # before the full suite: it also collects training/ tests, which import PyTorch
 uv run pytest                                                   # offline: fake models, fake engine
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live         # real models (Ollama, or OpenRouter with a key)
 ```
