@@ -58,6 +58,6 @@ Commit messages must read like a person on the team wrote them, not like AI outp
    git push
    ```
    Use `git push -u origin <branch>` if the branch has no upstream yet.
-4. **Remote:** `git@github.com:ShashGreninja/EthereumFoundation.git` over SSH, using your own GitHub key. Never change the remote URL.
+4. **Remote:** the existing `origin` remote over SSH, using your own GitHub key. Never change the remote URL.
 5. **Failures:** if a commit or push fails (hook, rejected push, conflict), stop and report the exact error. Don't force-push, amend published commits or skip hooks without asking.
 6. **Getting work into the parent branch:** a branch reaches its parent only through a PR. Hand over to the `create-pr` skill.

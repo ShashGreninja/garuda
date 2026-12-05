@@ -33,8 +33,8 @@ to bypass** for them (section 7 holds the full hunt cards).
   password, key, API key or CF token is disclosed; private data reaches an external party or
   another local user; the daemon or a front end is taken over or denied; a state change happens
   that the docs say needs more than it got.
-- **Authorization:** authorized audit of our own repository (team project, Inter IIT Tech Meet
-  15.0, EF problem), recorded in `security-audit/AGENT-BRIEF.md`. Local sandbox only: anvil on
+- **Authorization:** authorized audit of our own repository (team project, EF
+  problem), recorded in `security-audit/AGENT-BRIEF.md`. Local sandbox only: anvil on
   a free port, sandbox daemon socket, sandbox `HOME`/`XDG_*`, throwaway keystores
   (`cast wallet new --unsafe-password`), `qwen2.5:7b-instruct` on local Ollama, local fake
   indexer, local stub quoter or fake `cast`, bridge on a free loopback port.

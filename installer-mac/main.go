@@ -3,10 +3,13 @@
 package main
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -20,13 +23,23 @@ func main() {
 	}
 	fs := flag.NewFlagSet("garuda", flag.ExitOnError)
 	demo := fs.Bool("demo", false, "walk through the whole install without changing anything")
-	manifestPath := fs.String("manifest", "", "read the component list from this file instead of the built-in one")
+	manifestPath := fs.String("manifest", "", "component list (default: manifest.json beside garuda)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: garuda [--demo] [--manifest FILE]\n       garuda uninstall [--demo]")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
 
+	if *manifestPath == "" && !uninstall {
+		if exe, err := os.Executable(); err == nil {
+			bundled := filepath.Join(filepath.Dir(exe), "manifest.json")
+			if _, err := os.Stat(bundled); err == nil {
+				*manifestPath = bundled
+			} else if !os.IsNotExist(err) {
+				fail(err)
+			}
+		}
+	}
 	raw := demoManifest
 	if *manifestPath != "" {
 		b, err := os.ReadFile(*manifestPath)
@@ -38,6 +51,15 @@ func main() {
 	man, err := LoadManifest(raw)
 	if err != nil {
 		fail(err)
+	}
+	if *manifestPath != "" {
+		man.Dir, err = filepath.Abs(filepath.Dir(*manifestPath))
+		if err != nil {
+			fail(err)
+		}
+	}
+	if man.Arch != "" && man.Arch != runtime.GOARCH {
+		fail(fmt.Errorf("this bundle targets %s, but Garuda is running as %s", man.Arch, runtime.GOARCH))
 	}
 	// The built-in manifest is a demo: its components aren't fixed yet (the harness is still
 	// changing). A real install needs a real manifest.
@@ -58,19 +80,64 @@ func main() {
 		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
 		return
 	}
-	privacy, err := runUI(man, *demo)
+	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
+	privacy, err := runUI(man, *demo, owner)
 	if err != nil {
 		fail(err)
 	}
 	if privacy != "" {
+		if *demo {
+			agents, err := runHarnessUI()
+			if err != nil {
+				fail(err)
+			}
+			if len(agents) != 0 {
+				fmt.Println("Demo: Garuda would connect the selected coding agents.")
+				printAgentInstructions(os.Stdout, agents)
+			}
+			return
+		}
 		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
 			fail(err)
 		}
+		input := bufio.NewReader(os.Stdin)
+		wallet, err := ownerWallet(owner, input, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Wallet setup did not finish.", err)
+			wallet = ""
+		}
 		// A network that blocks Tor leaves the wallet unable to reach the chain: say so (D203).
-		if privacy != "regular" && !waitTor(torAddr, 2*time.Minute, os.Stdout) {
+		torReady := privacy != "regular" && waitTor(torAddr, 2*time.Minute, os.Stdout)
+		if privacy != "regular" && !torReady {
 			fmt.Println("\nTor can't connect from this network: it may block Tor. Until it can, the wallet can't\n" +
 				"reach the chain or remote models. Try another network, or run garuda again and pick Regular\n" +
 				"(or turn Tor off in the wallet's Preferences, F6).")
+		}
+		if privacy == "maximum" {
+			configured := false
+			if torReady && confirmFrom(input, "\nSet up zkAPI on Sepolia now? [y/N] ") {
+				if err := configureZKAPI(owner, os.Stdin, os.Stdout); err != nil {
+					fmt.Fprintln(os.Stdout, "zkAPI setup is incomplete.", err)
+				} else {
+					configured = true
+				}
+			}
+			if !torReady {
+				fmt.Fprintln(os.Stdout, "zkAPI setup requires a working Tor connection.")
+			}
+			if !configured {
+				fmt.Fprintln(os.Stdout, "To finish setup later, rerun Garuda with Maximum selected.")
+			}
+			fmt.Fprintln(os.Stdout, "Manage zkAPI funding in the wallet's zkAPI panel (F7).")
+		}
+		if wallet != "" {
+			agents, err := runHarnessUI()
+			if err == nil {
+				_, err = connectAgents(owner, wallet, agents, os.Stdout)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
+			}
 		}
 		fmt.Println("Done. Open a new terminal and run: garuda")
 	}
@@ -92,10 +159,13 @@ func elevate() {
 }
 
 func confirm(q string) bool {
+	return confirmFrom(bufio.NewReader(os.Stdin), q)
+}
+
+func confirmFrom(input *bufio.Reader, q string) bool {
 	fmt.Print(q)
-	var a string
-	fmt.Scanln(&a)
-	return strings.EqualFold(a, "y")
+	a, _ := input.ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(a), "y")
 }
 
 // uninstallPlan says what `garuda uninstall` removes and what it keeps. Wallet data stays, and so
@@ -110,9 +180,9 @@ func uninstallPlan(demo bool) string {
 	b.WriteString(sTitle.Render("garuda uninstall") + "\n")
 	b.WriteString(sText.Render("Removes:") + "\n")
 	for _, s := range []string{
-		InstallRoot + " (Ollama, its models, Tesseract, Tor)",
+		InstallRoot + " (Ollama, its models, Tesseract, Tor, zkAPI programs and proof files)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
-		"/usr/local/bin/garuda, policy-engine, wallet, wallet-host, cast",
+		"/usr/local/bin/garuda, policy-engine, wallet, wallet-host, wallet-mcp, cast",
 		"the policy engine's launch daemon (" + plistPath + ")",
 		"Tor's launch daemon (" + torPlist + ") and its data in " + torHome,
 		"the extension's native-host registrations",

@@ -70,8 +70,18 @@ func (in *Installer) Component(c Component) error {
 	if err != nil {
 		return err
 	}
+	defer os.RemoveAll(filepath.Dir(file))
 	if c.Dest != "" {
-		if err := unpack(file, c.Dest); err != nil {
+		install := unpack
+		if c.ID == "ollama" {
+			install = installOllama
+		}
+		if err := install(file, c.Dest); err != nil {
+			return fmt.Errorf("%s: %w", c.ID, err)
+		}
+	}
+	if c.ID == zkapiComponentID {
+		if err := checkZKAPIBundle(c.Dest); err != nil {
 			return fmt.Errorf("%s: %w", c.ID, err)
 		}
 	}
@@ -84,7 +94,7 @@ func (in *Installer) Component(c Component) error {
 			return fmt.Errorf("%s: %w", c.ID, err)
 		}
 	}
-	return os.Remove(file)
+	return nil
 }
 
 // fetch downloads c.URL into downloads, hashing as it writes, and keeps the file only if its
@@ -93,27 +103,52 @@ func (in *Installer) fetch(c Component) (string, error) {
 	if err := os.MkdirAll(downloads, 0o700); err != nil {
 		return "", err
 	}
-	resp, err := http.Get(c.URL)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", c.ID, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
-	}
 	// The manifest's name, not the final URL's: GitHub redirects a release file to storage
 	// whose last path part is a random ID, which would lose ".tar.gz" or ".dmg" (D197, D223).
 	u, err := url.Parse(c.URL)
 	if err != nil {
 		return "", err
 	}
-	name := filepath.Join(downloads, path.Base(u.Path))
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	filename := path.Base(u.Path)
+	if filename == "." || filename == ".." || filename == "/" {
+		return "", fmt.Errorf("%s has no file name", c.ID)
+	}
+	var body io.ReadCloser
+	switch u.Scheme {
+	case "":
+		if in.Manifest.Dir == "" || c.URL != filename {
+			return "", fmt.Errorf("%s must name a file beside the manifest", c.ID)
+		}
+		body, err = os.Open(filepath.Join(in.Manifest.Dir, filename))
+	case "http", "https":
+		var resp *http.Response
+		resp, err = http.Get(c.URL)
+		if err == nil {
+			if resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				return "", fmt.Errorf("%s: %s answered %s", c.ID, c.URL, resp.Status)
+			}
+			body = resp.Body
+		}
+	default:
+		return "", fmt.Errorf("%s has an unsupported URL scheme", c.ID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", c.ID, err)
+	}
+	defer body.Close()
+	dir, err := os.MkdirTemp(downloads, "component-")
 	if err != nil {
 		return "", err
 	}
+	name := filepath.Join(dir, filename)
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h, counter{&in.Done}), resp.Body)
+	_, err = io.Copy(io.MultiWriter(f, h, counter{&in.Done}), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -121,7 +156,7 @@ func (in *Installer) fetch(c Component) (string, error) {
 		err = fmt.Errorf("%s: the download's SHA-256 is not the manifest's; nothing from it was installed", c.ID)
 	}
 	if err != nil {
-		os.Remove(name)
+		os.RemoveAll(dir)
 		return "", err
 	}
 	return name, nil

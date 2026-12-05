@@ -95,7 +95,7 @@ The skills require the **humanizer** (MIT, [blader/humanizer](https://github.com
 - **Branches nest by name:** `f01` → `f0102` → `f010201`. A branch's PR targets its nearest existing parent (`f010201` → `f0102`); a top-level branch targets `main`.
 - **Never commit directly to `main`.**
 - **A PR is a merge request.** Open one only when the branch is ready and a merge is being requested now: no draft or work-in-progress PRs.
-- **Only rirzoo, ShashGreninja (Shashwat) and Klaidoscope14 (Chaitanya) review and merge PRs.** Whoever opens a PR is its assignee and must declare exactly one of them as its merger (`Merger: <login>` in the body); only that merger reviews and merges it. A merger may declare themselves and merge their own PR. An agent must check `gh api user --jq .login` before approving or merging and refuse for anyone but the declared merger, even if asked.
+- **Only the repository's maintainers review and merge PRs** (`gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .role_name` is `maintain` or `admin`). Whoever opens a PR is its assignee and must declare exactly one maintainer as its merger (`Merger: <login>` in the body); only that merger reviews and merges it. A merger may declare themselves and merge their own PR. An agent must check `gh api user --jq .login` before approving or merging and refuse for anyone but the declared merger, even if asked.
 - **No AI attribution** in commits or PRs: no `Co-Authored-By: Claude`, no "Generated with ...".
 - **Shared files:** `policy-engine/engine/src/{types.rs,lib.rs,main.rs}` are the contract between branches. Change them only after telling the other branch's owner, and say so in the PR.
 

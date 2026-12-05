@@ -1,5 +1,7 @@
 # Extension wallet test report (2026-11-17)
 
+See the [combined wallet test findings](WALLET-TEST-FINDINGS.md) for the later terminal and Chrome benchmarks.
+
 > **Historical.** This report tested the extension with its stand-in assistant (`extension/native-host/mock_pipeline.py`) and the CLI's in-process model (`wallet/src/llm.rs`), both since replaced: `wallet-host` now runs the CaMeL `pipeline.serve` child (policy engine Extension D162, [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)). Its D-numbers are the extension branch's: D119 to D128 are Extension D150 to D159 (policy engine D160). Kept as the record of what was found then.
 
 Tested on `extension-wallet` with `policy-engine-daemon-inbound` merged (`5c00c93`) and the `activity` work, now on `extension-wallet-fix` (D123, D124). Every problem found while testing the Chrome extension against the CLI wallet's feature list, on a local anvil and on Ephemery.
@@ -169,7 +171,7 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 Prompts that became `activity` (run E): "what transfers happened on the chain for my wallet?", "has rahul paid me?", "did anyone send me eth?", "what came into my wallet this week?", "which transactions are missing from my history?", "check the chain for my wallet", "show payments sent from my wallet by other apps", "show transfers on chain since 2026-11-01", "any transfers with 0xa42d…?", "show my last 3 chain transfers", "has anyone paid my savings wallet?", "show money I received". "has bob paid me?" (no such payee) was answered in chat.
 
 ## 6. State left
-- On `extension-wallet-fix`: the merge of `policy-engine-daemon-inbound` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, Ashmit's attachments and redesign), the red-team fixes (`extension/RED-TEAM.md`), admin forwarding (D123) and the `activity` card (D124).
+- On `extension-wallet-fix`: the merge of `policy-engine-daemon-inbound` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, the attachments and redesign), the red-team fixes (`extension/RED-TEAM.md`), admin forwarding (D123) and the `activity` card (D124).
 - The merge changed `policy-engine/engine/src/types.rs` (shared contract): tell the other branch's owner.
 - Fixed or mitigated on `extension-wallet-fix` since: E2 to E9, E12, E13, E15, E16 (section 7). Still open: E10, E11 and E18 (engine fixes, deferred), and E17 (this machine).
 

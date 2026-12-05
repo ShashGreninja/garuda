@@ -60,8 +60,9 @@ def download(url, target):
 
 def install_gemini(home, path):
     # Keep Gemini's runtime local to its launcher so existing Node projects keep their runtime.
-    arch = {"x86_64": "x64", "aarch64": "arm64"}.get(platform.machine())
-    if not arch:
+    arch = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine())
+    system = {"Linux": "linux", "Darwin": "darwin"}.get(platform.system())
+    if not arch or not system:
         raise ValueError("install Gemini CLI and a supported Node.js runtime for this architecture")
     base = "https://nodejs.org/dist/latest-v24.x"
     data = home / ".local/share/garuda/gemini"
@@ -72,7 +73,7 @@ def install_gemini(home, path):
         download(f"{base}/SHASUMS256.txt", checksums)
         digest, filename = next(
             (line.split() for line in checksums.read_text().splitlines()
-             if line.endswith(f"-linux-{arch}.tar.xz")), ("", "")
+             if line.endswith(f"-{system}-{arch}.tar.xz")), ("", "")
         )
         if not filename or Path(filename).name != filename:
             raise ValueError("Node.js did not publish a checksum for this architecture")
@@ -169,7 +170,7 @@ def unique_object(pairs):
 
 
 def json_settings(raw, agent, wallet, remove, distro=None):
-    config = json.loads(raw, object_pairs_hook=unique_object) if raw is not None else {}
+    config = json.loads(raw, object_pairs_hook=unique_object) if raw and raw.strip() else {}
     if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
         raise ValueError("expected an object for settings and for mcpServers")
     servers = config.get("mcpServers", {})
@@ -328,7 +329,7 @@ def main():
     parser.add_argument("--install-codex", action="store_true",
                         help="install the Codex CLI for this user if missing")
     parser.add_argument("--install-client", action="store_true",
-                        help="install the selected Linux client for this user if missing")
+                        help="install the selected client for this user if missing")
     parser.add_argument("--windows-profile", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--wsl-distro", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -360,7 +361,8 @@ def main():
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         # JSON and TOML error objects may echo the user's settings. Report only the file type.
         if isinstance(exc, (json.JSONDecodeError, tomllib.TOMLDecodeError, UnicodeError)):
-            parser.exit(1, "Agent settings are invalid. Fix the config file and try again.\n")
+            config_path = (args.windows_profile or home) / TARGETS[args.agent][0]
+            parser.exit(1, f"Agent settings are invalid in {config_path}. Fix the file and retry.\n")
         parser.exit(1, f"{exc}\n")
     if not args.remove and not args.no_instructions:
         print("Restart your agent and use the garuda skill. Use wallet --agent to start the wallet manually.")

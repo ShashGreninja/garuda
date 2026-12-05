@@ -1,8 +1,8 @@
 # The agent socket (external agent → wallet, JSON lines on a Unix socket)
 
-How a script written by an external agent (Claude Code, Codex, Antigravity, any MCP client) reaches the user's wallet (pipeline D88, policy engine D178). The user types their request into the agent; the agent talks MCP to `python -I -m pipeline.mcp` ([MCP.md](pipeline/new/MCP.md)), whose `submit_script` tool is this socket's only client. The wallet is the only listener and stays the only client of `engine.sock` ([ENGINE-SOCKET](ENGINE-SOCKET.md)). The wallet hands the plan to its pipeline child as an `agent` message ([PIPELINE-STDIO](PIPELINE-STDIO.md) section 3); from there it runs as a typed message does.
+How a script written by an external agent (Claude Code, Codex, Antigravity, any MCP client) reaches the user's wallet (pipeline D88, policy engine D178). The agent talks MCP to `python -I -m pipeline.mcp` ([MCP.md](pipeline/new/MCP.md)). Its `submit_script` tool connects to the agent inbox socket, where the terminal wallet listens when the inbox is enabled. The wallet hands the plan to its pipeline child as an `agent` message ([PIPELINE-STDIO](PIPELINE-STDIO.md) section 3). The terminal wallet and Chrome's `wallet-host` connect to the daemon's separate [`engine.sock`](ENGINE-SOCKET.md).
 
-Status: **Live** on `MVP` (FEATURES, "External agents"): the client (`pipeline/mcp/inbox.py`) and the terminal wallet's listener (`policy-engine/wallet/src/agent.rs`). The extension's `wallet-host` doesn't listen yet.
+The terminal wallet supports the agent inbox when started with `--agent` or `--agent-socket`. The MCP client is in `pipeline/mcp/inbox.py`, and the listener is in `policy-engine/wallet/src/agent.rs`. Pairing and payment approval take place in the terminal wallet. The Chrome native host has no agent inbox.
 
 ## 1. Socket
 

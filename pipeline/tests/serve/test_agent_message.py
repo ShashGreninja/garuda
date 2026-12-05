@@ -201,7 +201,7 @@ def test_an_agent_cant_change_the_rules_or_the_wallet(script):
     assert not w.of("reply") and not w.of("ui", kind="confirm")
 
 
-@pytest.mark.regression("pipeline D130", "pipeline D145")
+@pytest.mark.regression("pipeline D130", "pipeline D147")
 def test_an_agents_catalog_lists_only_what_it_may_ask_for():
     from pipeline.catalog.spec import AGENT_INTENTS, render
     text = render(only=AGENT_INTENTS)

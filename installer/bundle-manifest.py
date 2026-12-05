@@ -57,13 +57,13 @@ def main() -> None:
                      "{ echo \"the headless browser is missing system libraries:\"; echo \"$m\"; exit 1; }; done")
     comps = [
         c("core", "Garuda wallet: policy engine, wallet, native host", release, dest="/opt/garuda/core", **ours("core.tar.gz")),
-        c("cast", "Foundry cast", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
+        c("cast", "Foundry cast and Anvil", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
         c("zkapi", "zkAPI client", "0.1.6", dest="/opt/garuda/zkapi", **ours("zkapi.tar.gz")),
         c("python", "Python", os.environ["PY_VERSION"], dest=P,  # the archive holds python/
           run=[f"{P}/python/bin/python3.14", "-m", "venv", f"{P}/venv"], **ours("python.tar.gz")),
         # The wheels and their lock; installed with no index, then removed.
         c("pydeps", "Pipeline packages", release, dest=f"{P}/wheels",
-          run=["/bin/sh", "-c", f"{VPY} -m pip install -q --disable-pip-version-check --no-index "
+          run=["/bin/sh", "-c", f"{VPY} -m pip install -q --no-cache-dir --disable-pip-version-check --no-index "
                "--find-links {dest}/wheels --require-hashes --no-deps -r {dest}/requirements.lock && rm -rf {dest}"],
           **ours("wheels.tar.gz")),
         c("pipeline", "Pipeline", release, dest=f"{P}/app",

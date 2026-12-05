@@ -76,7 +76,7 @@ read -r -p "Would you like to install optional zkAPI support? [y/N] " ZKAPI_ANSW
 if [[ $ZKAPI_ANSWER =~ ^[Yy]$ ]]; then
   ZKAPI_SOURCE=${ZKAPI_SOURCE_URL:-}
   if $PACKAGED_BROWSERS && [[ -z $ZKAPI_SOURCE ]]; then
-    ZKAPI_SOURCE=https://github.com/ShashGreninja/EthereumFoundation.git
+    ZKAPI_SOURCE=$(git -C "$REPO" remote get-url origin 2>/dev/null || true)
   fi
   sudo -u "$HUMAN" env HOME="$HUMAN_HOME" ZKAPI_SOURCE_URL="$ZKAPI_SOURCE" \
     "$HERE/install-zkapi-clientd.sh" "$REPO" ||
@@ -130,9 +130,7 @@ install_pipeline() {
   if $PACKAGED_BROWSERS && [[ -f $REPO/unpacked-build && ! -d $REPO/classifier ]]; then
     echo "This package has no bundled document classifier. Document reads require an installed classifier."
   else
-    # Both model repositories are private (pipeline D108): the document model uses $HF_TOKEN_DOCS and
-    # the web model $HF_TOKEN_WEB if set, else $HF_TOKEN (sudo HF_TOKEN_DOCS=... HF_TOKEN_WEB=...
-    # ./setup-engine-user.sh), else each asks for a token on the terminal. Tokens are never written anywhere.
+    # Both model repositories are public (pipeline D146): the downloads are anonymous, no token.
     INJECTION_MODEL_DIR=$PIPELINE/models "$py" -m pipeline.injection.download
     # Pinned revision, each file checked against its SHA-256; the wallet passes this folder as
     # WEB_INJECTION_MODEL_DIR (wallet/src/helper.rs).

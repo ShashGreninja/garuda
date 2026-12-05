@@ -1,5 +1,5 @@
 You are doing an authorized security audit and bug hunt of this repository: our own project, an
-AI-assisted Ethereum wallet built for the Inter IIT Tech Meet 15.0 Ethereum Foundation problem.
+AI-assisted Ethereum wallet built for the Ethereum Foundation problem.
 Testnets and local anvil only. You have two jobs, equally important:
 
 1. **Vulnerabilities:** think like a capable attacker who wants to move funds, bypass caps, get
