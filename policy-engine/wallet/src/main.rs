@@ -542,7 +542,7 @@ struct Hits {
     input_top: usize,
     /// The last frame, to find the word under a click.
     screen: ratatui::buffer::Buffer,
-    /// The inside of each box (chat, side panel, Home's tiles): a drag selects within one.
+    /// The inside of each selectable box: a drag selects within one.
     boxes: Vec<Rect>,
     /// The network badge and the wallet's name, for the lists that drop down under them.
     chain: Rect,
@@ -1730,12 +1730,19 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 let (x, y) = (m.column, m.row);
                 let p = ratatui::layout::Position { x, y };
-                let button = self.hits.borrow().at(x, y).is_some();
-                let b = (self.hits.borrow().boxes.iter())
-                    .find(|b| b.contains(p))
-                    .copied();
-                self.sel = b.filter(|_| !button).map(|b| (b, (x, y), (x, y)));
-                self.click(x, y);
+                let hits = self.hits.borrow();
+                let b = hits
+                    .boxes
+                    .iter()
+                    .copied()
+                    .find(|b| b.contains(p) && hits.at(x, y).is_none());
+                let in_input = b == Some(inside(hits.input));
+                drop(hits);
+                self.sel = b.map(|b| (b, (x, y), (x, y)));
+                // Moving the cursor here could scroll the prompt while a drag is starting.
+                if !in_input {
+                    self.click(x, y);
+                }
             }
             // The selection never leaves the box it started in.
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -1746,7 +1753,19 @@ impl App {
                     );
                 }
             }
-            MouseEventKind::Up(MouseButton::Left) => self.copy_selection(),
+            MouseEventKind::Up(MouseButton::Left) => {
+                let click = self.sel.and_then(|(b, (x, y), to)| {
+                    let hits = self.hits.borrow();
+                    (b == inside(hits.input) && hits.boxes.contains(&b) && (x, y) == to)
+                        .then_some((x, y))
+                });
+                if let Some((x, y)) = click {
+                    self.sel = None;
+                    self.click(x, y);
+                } else {
+                    self.copy_selection();
+                }
+            }
             _ => {}
         }
     }
@@ -1764,11 +1783,18 @@ impl App {
         });
     }
 
-    /// The dragged text, with every shortened address or hash written in full; None for a
-    /// plain click.
+    /// The dragged text, expanding shortened addresses and hashes in wallet output.
     fn selection(&self) -> Option<String> {
         let (b, from, to) = self.sel.filter(|(_, from, to)| from != to)?;
-        let text = selected_text(&self.hits.borrow().screen, b, from, to);
+        let hits = self.hits.borrow();
+        if !hits.boxes.contains(&b) {
+            return None;
+        }
+        let text = selected_text(&hits.screen, b, from, to);
+        if b == inside(hits.input) {
+            return (!text.trim().is_empty()).then_some(text);
+        }
+        drop(hits);
         let lines: Vec<String> = text
             .lines()
             .map(|l| {
@@ -2039,8 +2065,12 @@ impl App {
                 ),
             ]);
         }
-        let safe =
-            |tip: &Rect| tip.intersection(area) == *tip && !tip.contains(Position::new(x, y));
+        let draft_selection = self.sel.is_some_and(|(b, _, _)| b == inside(hits.input));
+        let safe = |tip: &Rect| {
+            tip.intersection(area) == *tip
+                && !tip.contains(Position::new(x, y))
+                && (!draft_selection || tip.intersection(inside(hits.input)).is_empty())
+        };
         let positions: Vec<_> = positions
             .into_iter()
             .map(|(left, top)| Rect::new(left, top, w, h))
@@ -4789,6 +4819,9 @@ impl App {
             block = block.title(title);
         }
         let field = block.inner(input);
+        if !locked && !self.editor.is_empty() && !field.is_empty() {
+            self.hits.borrow_mut().boxes.push(field);
+        }
         f.render_widget(Paragraph::new(typed).style(style).block(block), input);
         if !locked {
             self.draw_paths(f, input);
@@ -4997,7 +5030,9 @@ impl App {
                 hits.composer_outline,
             );
         }
-        if let Some((b, from, to)) = self.sel {
+        if let Some((b, from, to)) = self.sel
+            && self.hits.borrow().boxes.contains(&b)
+        {
             let buf = f.buffer_mut();
             for y in b.top()..b.bottom() {
                 for x in b.left()..b.right() {
@@ -6516,7 +6551,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Click address", "copy it in full"),
     ("Hover address", "see it in full"),
     ("Wheel", "scroll the chat"),
-    ("Drag", "select and copy, inside one box"),
+    ("Drag", "select and copy within one box, including Ask"),
     ("Click network", "switch to another network"),
     ("Click wallet", "default wallet, this session"),
     ("/mouse off", "select text again (/mouse on)"),
@@ -8784,6 +8819,68 @@ code: rpc_failed",
         assert_eq!(fmt::short_addr(lookalike), short);
         app.rows = json!([{"payeeAddress": lookalike}]);
         assert_eq!(app.full_address(&short), None);
+    }
+
+    // regression: D253
+    #[test]
+    fn dragging_in_ask_copies_the_visible_draft_without_scrolling() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.intro = None;
+        let draft = (1..=8)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.editor.set(&draft);
+        let frame = |app: &App, width| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+        };
+        let mouse = |app: &mut App, kind, (column, row)| {
+            app.mouse_event(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        frame(&app, 100);
+        let ask = inside(app.hits.borrow().input);
+        let from = (ask.x + 2, ask.y);
+        let to = (ask.x + 3, ask.y + 1);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+
+        mouse(&mut app, down, from);
+        frame(&app, 100);
+        assert_eq!(app.hits.borrow().input_top, 2);
+        mouse(&mut app, drag, to);
+        assert_eq!(app.selection().as_deref(), Some("ne 3\nline"));
+        mouse(&mut app, up, to);
+        assert_eq!(app.editor.text(), draft);
+        assert!(app.editor.at_end());
+        assert_eq!(app.flash.as_ref().unwrap().1, "Copied 9 characters");
+
+        mouse(&mut app, down, from);
+        mouse(&mut app, up, from);
+        app.editor.insert('X');
+        assert_eq!(app.editor.text(), draft.replace("line 3", "liXne 3"));
+
+        for popup in [false, true] {
+            app.editor.set(&draft);
+            frame(&app, 100);
+            app.flash = None;
+            mouse(&mut app, down, from);
+            mouse(&mut app, drag, to);
+            app.keys_help = popup;
+            frame(&app, if popup { 100 } else { 90 });
+            mouse(&mut app, up, to);
+            assert!(app.sel.is_none() && app.flash.is_none());
+            app.keys_help = false;
+        }
     }
 
     #[test]
