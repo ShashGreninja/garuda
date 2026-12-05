@@ -55,6 +55,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 |---|---|---|---|
 | One or several recurring payments, collected by payees (EIP-7702) | Live | `recurring` intent; `daemon/recurring.rs` | D85 |
 | One or several recurring payments, paid from a deposit | Live | `recurring` with `method: "batch_payer"`; `daemon/autopay.rs` | Executor key, D87, D88 |
+| Asks for a recurring cap the user didn't give | Live | `pllm/planner.py` `needs_cap_question`; prompt rule 21 | The pipeline asks one question in chat instead of setting the cap to the amount (pipeline D143) |
 | Pause, resume, cancel, revoke | Live | `mandate` intent, by payee name, address, ENS name or `#<id>`; typed commands by `#<id>` | Several matches: the user picks (D135) |
 | Fund or withdraw the deposit, rotate the executor key | Live | `deposit` intent (`fund`, `withdraw`, `rotate`) | D87, D88, D135 |
 | Tags on recurring payments | Declared | `recurring.tags[]` | INADEQUACIES #55 |

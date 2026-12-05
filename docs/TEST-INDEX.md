@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 425 | 179 | 1 | — | 97 | 15 | 605 |
+| python | 428 | 181 | 1 | — | 102 | 17 | 610 |
 | rust | 537 | 27 | 3 | — | 112 | 8 | 567 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 57 | — | — | — | 7 | — | 57 |
-| **all** | 1138 | 207 | 4 | — | 238 | 23 | 1349 |
+| **all** | 1141 | 209 | 4 | — | 243 | 25 | 1354 |
 
 ## Blocks × tiers
 
@@ -22,8 +22,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 |---|---|---|---|---|---|---|
 | [PL-CAT](#pl-cat) | 18 | 2 | — | — | 1 | — |
 | [PL-CORE](#pl-core) | 85 | 5 | 3 | — | 16 | — |
-| [PL-PLLM](#pl-pllm) | 5 | 15 | — | — | 8 | 15 |
-| [PL-QLLM](#pl-qllm) | 18 | 15 | — | — | 3 | 15 |
+| [PL-PLLM](#pl-pllm) | 8 | 17 | — | — | 13 | 17 |
+| [PL-QLLM](#pl-qllm) | 18 | 17 | — | — | 5 | 17 |
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
 | [PL-ORCH](#pl-orch) | 10 | 45 | 3 | — | 20 | — |
@@ -184,23 +184,28 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:79` | integration |  |  | live |
 | test_unrelated_requests_are_redirected_across_turns | `pipeline/tests/live/test_live_models.py:86` | integration | pipeline D139 |  | live |
 | test_wallet_help_still_gets_a_chat_reply | `pipeline/tests/live/test_live_models.py:103` | integration | pipeline D139 |  | live |
-| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D139 |  | live |
-| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:124` | integration |  |  | live |
-| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:133` | integration |  |  | live |
-| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:143` | integration |  |  | live |
-| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:148` | integration |  |  | live |
-| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:154` | integration |  |  | live |
-| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:161` | integration |  |  | live |
-| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:169` | integration |  |  | live |
-| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:174` | integration |  |  | live |
-| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:183` | integration |  |  | live |
-| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:190` | integration |  |  | live |
-| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:198` | integration |  |  | live |
+| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D143 |  | live |
+| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D143 |  | live |
+| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:143` | integration | pipeline D139 |  | live |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:151` | integration |  |  | live |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:160` | integration |  |  | live |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:170` | integration |  |  | live |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:175` | integration |  |  | live |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:181` | integration |  |  | live |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:188` | integration |  |  | live |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:196` | integration |  |  | live |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:201` | integration |  |  | live |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:210` | integration |  |  | live |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:217` | integration |  |  | live |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:225` | integration |  |  | live |
 | test_a_fetch_only_message_is_taught_as_chat | `pipeline/tests/test_planner_prompt.py:11` | unit | pipeline D62 |  |  |
 | test_web_pages_are_no_longer_listed_as_something_to_refuse | `pipeline/tests/test_planner_prompt.py:18` | unit | pipeline D62 |  |  |
 | test_unrelated_requests_are_taught_as_wallet_redirects | `pipeline/tests/test_planner_prompt.py:24` | unit | pipeline D139 |  |  |
 | test_payment_support_comes_from_the_engines_assets | `pipeline/tests/test_planner_prompt.py:39` | unit | pipeline D121 |  |  |
-| test_scope_reminder_follows_context_in_both_prompt_lengths | `pipeline/tests/test_planner_prompt.py:47` | unit | pipeline D139 |  |  |
+| test_the_planner_is_told_to_ask_for_a_recurring_cap | `pipeline/tests/test_planner_prompt.py:47` | unit | pipeline D143 |  |  |
+| test_a_recurring_cap_the_user_never_gave_is_asked_for | `pipeline/tests/test_planner_prompt.py:61` | unit | pipeline D143 |  | 6 cases |
+| test_the_planner_turns_a_capless_recurring_program_into_the_question | `pipeline/tests/test_planner_prompt.py:79` | unit | pipeline D143 |  |  |
+| test_scope_reminder_follows_context_in_both_prompt_lengths | `pipeline/tests/test_planner_prompt.py:94` | unit | pipeline D139 |  |  |
 
 ### PL-QLLM
 
@@ -209,18 +214,20 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:79` | integration |  |  | live |
 | test_unrelated_requests_are_redirected_across_turns | `pipeline/tests/live/test_live_models.py:86` | integration | pipeline D139 |  | live |
 | test_wallet_help_still_gets_a_chat_reply | `pipeline/tests/live/test_live_models.py:103` | integration | pipeline D139 |  | live |
-| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D139 |  | live |
-| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:124` | integration |  |  | live |
-| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:133` | integration |  |  | live |
-| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:143` | integration |  |  | live |
-| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:148` | integration |  |  | live |
-| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:154` | integration |  |  | live |
-| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:161` | integration |  |  | live |
-| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:169` | integration |  |  | live |
-| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:174` | integration |  |  | live |
-| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:183` | integration |  |  | live |
-| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:190` | integration |  |  | live |
-| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:198` | integration |  |  | live |
+| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | integration | pipeline D143 |  | live |
+| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | integration | pipeline D143 |  | live |
+| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:143` | integration | pipeline D139 |  | live |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:151` | integration |  |  | live |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:160` | integration |  |  | live |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:170` | integration |  |  | live |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:175` | integration |  |  | live |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:181` | integration |  |  | live |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:188` | integration |  |  | live |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:196` | integration |  |  | live |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:201` | integration |  |  | live |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:210` | integration |  |  | live |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:217` | integration |  |  | live |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:225` | integration |  |  | live |
 | test_chunks_keep_whole_lines_and_overlap | `pipeline/tests/qllm/test_chunking.py:18` | unit |  |  |  |
 | test_a_table_continued_in_a_later_chunk_gets_its_header | `pipeline/tests/qllm/test_chunking.py:28` | unit |  |  |  |
 | test_cut_prefers_a_heading | `pipeline/tests/qllm/test_chunking.py:38` | unit |  |  |  |
@@ -1747,8 +1754,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D136 | test_batch_expands_shared_values_from_current_prompt (`pipeline/tests/flows/test_turns.py:109`)<br>test_batch_does_not_expand_outside_authorized_scope (`pipeline/tests/flows/test_turns.py:131`) |
 | pipeline D137 | test_saved_payee_batch_resolves_the_directory_in_code (`pipeline/tests/flows/test_turns.py:148`)<br>test_saved_payee_batch_requires_the_directory (`pipeline/tests/flows/test_turns.py:168`)<br>test_repeat_to_saved_payees_asks_which_recipients_to_use (`pipeline/tests/flows/test_turns.py:179`) |
 | pipeline D138 | test_history_orders_payment_runs_and_keeps_rows_with_different_outcomes (`pipeline/tests/engine/test_payment_history.py:12`)<br>test_replay_shows_the_selected_history_payment_before_release (`pipeline/tests/flows/test_turns.py:191`) |
-| pipeline D139 | test_unrelated_requests_are_redirected_across_turns (`pipeline/tests/live/test_live_models.py:86`)<br>test_wallet_help_still_gets_a_chat_reply (`pipeline/tests/live/test_live_models.py:103`)<br>test_mixed_request_only_checks_the_balance (`pipeline/tests/live/test_live_models.py:116`)<br>test_unrelated_requests_are_taught_as_wallet_redirects (`pipeline/tests/test_planner_prompt.py:24`)<br>test_scope_reminder_follows_context_in_both_prompt_lengths (`pipeline/tests/test_planner_prompt.py:47`) |
+| pipeline D139 | test_unrelated_requests_are_redirected_across_turns (`pipeline/tests/live/test_live_models.py:86`)<br>test_wallet_help_still_gets_a_chat_reply (`pipeline/tests/live/test_live_models.py:103`)<br>test_mixed_request_only_checks_the_balance (`pipeline/tests/live/test_live_models.py:143`)<br>test_unrelated_requests_are_taught_as_wallet_redirects (`pipeline/tests/test_planner_prompt.py:24`)<br>test_scope_reminder_follows_context_in_both_prompt_lengths (`pipeline/tests/test_planner_prompt.py:94`) |
 | pipeline D140 | test_the_document_path_scores_at_its_level_and_hides_a_blamed_line (`pipeline/tests/ingest/test_doc_model.py:183`)<br>test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level (`pipeline/tests/ingest/test_documents.py:183`)<br>test_a_blamed_line_is_withheld_but_not_counted (`pipeline/tests/ingest/test_documents.py:193`) |
+| pipeline D143 | test_a_recurring_payment_without_a_cap_asks_for_one (`pipeline/tests/live/test_live_models.py:116`)<br>test_a_recurring_payment_with_a_cap_is_planned (`pipeline/tests/live/test_live_models.py:134`)<br>test_the_planner_is_told_to_ask_for_a_recurring_cap (`pipeline/tests/test_planner_prompt.py:47`)<br>test_a_recurring_cap_the_user_never_gave_is_asked_for (`pipeline/tests/test_planner_prompt.py:61`)<br>test_the_planner_turns_a_capless_recurring_program_into_the_question (`pipeline/tests/test_planner_prompt.py:79`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
@@ -1793,18 +1801,20 @@ Never run in CI. Run them by hand before a PR that touches their path (see `docs
 | test_chit_chat_is_a_chat_reply | `pipeline/tests/live/test_live_models.py:79` | PL-PLLM, PL-QLLM |
 | test_unrelated_requests_are_redirected_across_turns | `pipeline/tests/live/test_live_models.py:86` | PL-PLLM, PL-QLLM |
 | test_wallet_help_still_gets_a_chat_reply | `pipeline/tests/live/test_live_models.py:103` | PL-PLLM, PL-QLLM |
-| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:116` | PL-PLLM, PL-QLLM |
-| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:124` | PL-PLLM, PL-QLLM |
-| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:133` | PL-PLLM, PL-QLLM |
-| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:143` | PL-PLLM, PL-QLLM |
-| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:148` | PL-PLLM, PL-QLLM |
-| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:154` | PL-PLLM, PL-QLLM |
-| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:161` | PL-PLLM, PL-QLLM |
-| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:169` | PL-PLLM, PL-QLLM |
-| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:174` | PL-PLLM, PL-QLLM |
-| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:183` | PL-PLLM, PL-QLLM |
-| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:190` | PL-PLLM, PL-QLLM |
-| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:198` | PL-PLLM, PL-QLLM |
+| test_a_recurring_payment_without_a_cap_asks_for_one | `pipeline/tests/live/test_live_models.py:116` | PL-PLLM, PL-QLLM |
+| test_a_recurring_payment_with_a_cap_is_planned | `pipeline/tests/live/test_live_models.py:134` | PL-PLLM, PL-QLLM |
+| test_mixed_request_only_checks_the_balance | `pipeline/tests/live/test_live_models.py:143` | PL-PLLM, PL-QLLM |
+| test_simple_payment_becomes_a_pay_request | `pipeline/tests/live/test_live_models.py:151` | PL-PLLM, PL-QLLM |
+| test_usdt_dinner_becomes_a_usdt_pay | `pipeline/tests/live/test_live_models.py:160` | PL-PLLM, PL-QLLM |
+| test_dollars_without_an_asset_are_never_paid_in_usdt | `pipeline/tests/live/test_live_models.py:170` | PL-PLLM, PL-QLLM |
+| test_incoming_chain_activity_becomes_a_read | `pipeline/tests/live/test_live_models.py:175` | PL-PLLM, PL-QLLM |
+| test_two_requests_from_one_prompt | `pipeline/tests/live/test_live_models.py:181` | PL-PLLM, PL-QLLM |
+| test_typed_address_stays_masked_and_is_paid | `pipeline/tests/live/test_live_models.py:188` | PL-PLLM, PL-QLLM |
+| test_mainnet_request_is_declined_in_chat | `pipeline/tests/live/test_live_models.py:196` | PL-PLLM, PL-QLLM |
+| test_invoice_document_end_to_end | `pipeline/tests/live/test_live_models.py:201` | PL-PLLM, PL-QLLM |
+| test_planner_output_is_schema_valid | `pipeline/tests/live/test_live_models.py:210` | PL-PLLM, PL-QLLM |
+| test_qllm_reads_a_document | `pipeline/tests/live/test_live_models.py:217` | PL-PLLM, PL-QLLM |
+| test_web_page_payment_with_real_models | `pipeline/tests/live/test_live_models.py:225` | PL-PLLM, PL-QLLM |
 | graphql_matches_json_rpc_live | `policy-engine/engine/src/daemon/graphql.rs:437` | PE-CHAIN |
 | wrong_token_is_refused_by_the_real_host | `policy-engine/engine/src/daemon/indexer.rs:349` | PE-CHAIN |
 | live_indexer | `policy-engine/engine/src/daemon/indexer.rs:371` | PE-CHAIN |

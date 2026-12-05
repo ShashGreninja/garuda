@@ -860,3 +860,7 @@ The catalog and planner prompt describe the existing `rate` intent as a market r
 ### D142. Detach one attached file by handle (`fixes`) (2026-12-05)
 
 `detach` takes an optional `handle` (`$docN`). With it, the pipeline removes that one document and keeps the others; without it, every attached file goes, as in D134. Handles are still never reused, so `$doc3` keeps its handle after `$doc2` is removed. Any other handle form is `bad_message`. The wallet's per-file removal uses it (policy engine D249).
+
+### D143. Ask for a recurring cap instead of assuming the amount (`fixes`) (2026-12-05)
+
+A `recurring` request's `caps` is the most one deduction may ever be, and the engine enforces it on every pull. The catalog told the P-LLM to use the amount when the user gave no cap, so the pipeline never asked about it. The field description now says never to assume one, and prompt rule 21 says to ask in chat. qwen2.5:7b ignored the rule in every probe, copying the amount or leaving `caps` out, so `Planner.plan` also checks in code. A planned `recurring` call becomes a code-written question (`CAP_QUESTION`) unless one of the user's messages names a cap (`cap`, `at most`, `max`, `limit`, `up to`, `same` and similar) or an earlier turn already asked it. The answer is grounded by the gate like any number the user typed. The engine's required `caps` is unchanged, and agent scripts (`submit_script`) don't go through the planner, so this check doesn't apply to them.

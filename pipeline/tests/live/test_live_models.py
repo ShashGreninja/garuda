@@ -113,6 +113,33 @@ def test_wallet_help_still_gets_a_chat_reply(settings, daemon):
     assert not sent(state)
 
 
+@pytest.mark.regression("pipeline D143")
+def test_a_recurring_payment_without_a_cap_asks_for_one(settings, daemon):
+    gateway = ModelGateway(settings)
+    session = make_session(settings, ScriptedUI(confirms=[True, True]), engine=daemon, gateway=gateway,
+                           run_interpreter=inprocess_runner(gateway))
+    graph = build(session)
+    state = run_turn(graph, session, "pay alice 0.01 eth every month for 12 months from 2027-01-01")
+    assert state["kind"] == "chat", state
+    assert state["reply"].count("?") == 1, state["reply"]
+    assert not sent(state)
+
+    state = run_turn(graph, session, "at most 0.02 per payment")
+    assert not state.get("error"), (state.get("error"), state.get("script"))
+    request, = sent(state)
+    assert request["intent"] == "recurring" and request["payees"] == ["alice"]
+    assert request["amounts"] == ["0.01"] and request["caps"] == ["0.02"]
+
+
+@pytest.mark.regression("pipeline D143")
+def test_a_recurring_payment_with_a_cap_is_planned(settings, daemon):
+    state, _ = turn(settings, daemon,
+                    "pay alice 0.01 eth every month for 12 months from 2027-01-01, at most 0.02 per payment")
+    assert state["kind"] == "program" and not state.get("error"), (state["reply"], state.get("error"))
+    request, = sent(state)
+    assert request["intent"] == "recurring" and request["caps"] == ["0.02"]
+
+
 @pytest.mark.regression("pipeline D139")
 def test_mixed_request_only_checks_the_balance(settings, daemon):
     state, _ = turn(settings, daemon, "show my balance and tell me a story")
