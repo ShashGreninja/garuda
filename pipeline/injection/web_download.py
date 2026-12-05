@@ -11,10 +11,7 @@ worker (web_worker.py) runs offline.
 
 REVISION and SHA256 pin the released model (D105); a release with no pins refuses to run.
 
-The repository is private, so the download needs a Hugging Face token that can read it. It is
-taken from $HF_TOKEN_WEB, else $HF_TOKEN or a `hf auth login` on this machine; if neither works and this is a
-terminal, the command asks for it (hidden input; hf_token.py). The token is only passed to Hugging Face for
-this download: it is never printed, logged or saved.
+The repository is public (D146): the download is anonymous and never sends a Hugging Face token.
 """
 from __future__ import annotations
 
@@ -23,11 +20,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from .hf_token import TokenSession, ask_token
 from .model_dir import WEB_MODEL_DIR
 
 REPO = "goohhhhhhh/2.9"
-TOKEN_ENV = "HF_TOKEN_WEB"     # this repo's own token variable (D108); HF_TOKEN is the fallback
 SUBFOLDER = "release"
 REVISION = "ebadd4c6cf20ea8d3a8959a84891377bf9d28420"   # the release commit on REPO (mine1, D105)
 SHA256: dict[str, str] = {          # mine1, exported 2026-12-01 (D105)
@@ -52,11 +47,8 @@ def model_ok(folder: Path = WEB_MODEL_DIR, sha256: dict[str, str] | None = None)
 
 
 def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: str = REVISION,
-                 sha256: dict[str, str] | None = None, download=None, token=None) -> Path:
-    """The model folder, downloading the pinned files first if any is missing or doesn't match.
-
-    `token` is a callable that returns a Hugging Face token (or None), asked only if Hugging Face
-    refuses the download without one; the default never asks."""
+                 sha256: dict[str, str] | None = None, download=None) -> Path:
+    """The model folder, downloading the pinned files first if any is missing or doesn't match."""
     sha256 = SHA256 if sha256 is None else sha256
     if not revision or set(sha256) != set(NEEDED):
         raise RuntimeError("the web model has not been released yet (no pinned revision in web_download.py)")
@@ -66,11 +58,10 @@ def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: st
         return folder
     if download is None:
         from huggingface_hub import hf_hub_download
-        hub = TokenSession(repo, token, env=TOKEN_ENV)
 
         def download(name: str, dest: Path) -> Path:
-            return hub.run(lambda tok: Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision,
-                                                            local_dir=dest, token=tok)))
+            return Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision, local_dir=dest,
+                                        token=False))     # anonymous, even with a saved login (D146)
     staging = folder / ".download"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir()
@@ -90,7 +81,7 @@ def ensure_model(folder: Path = WEB_MODEL_DIR, *, repo: str = REPO, revision: st
 def main() -> int:
     already = model_ok()
     try:
-        path = ensure_model(token=lambda: ask_token(REPO))
+        path = ensure_model()
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1

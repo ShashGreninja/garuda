@@ -25,7 +25,7 @@ Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested mode
 ## The offline bundle
 
 ```sh
-uv run python -m pipeline.injection.download        # the document model (private: needs a Hugging Face token)
+uv run python -m pipeline.injection.download        # the document model (public repository, no token)
 uv run python -m pipeline.injection.web_download    # the web and paste model (the same)
 installer/build-bundle.sh                           # makes installer/dist/garuda-RELEASE/ and its .tar
 ```

@@ -68,18 +68,10 @@ jobs:
       - name: Check installer
         working-directory: installer
         run: go vet ./... && go test ./... && bash ./test-release.sh
-      - name: Fetch pinned classifiers
-        env:
-          PRIVATE: ${{ steps.policy.outputs.private }}
-          HF_TOKEN: ${{ steps.policy.outputs.private == 'true' && secrets.GARUDA_HF_READ_TOKEN || '' }}
+      - name: Fetch pinned classifiers (public repositories, anonymous; policy-engine D261)
         run: |
-          HF_TOKEN= uv sync --frozen
-          if [[ $PRIVATE == true ]]; then
-            [[ -n $HF_TOKEN ]] || { echo 'Configure GARUDA_HF_READ_TOKEN with read access to both classifiers.' >&2; exit 1; }
-            uv run --no-sync python -I installer/fetch-classifiers.py
-          else
-            uv run --no-sync python -I installer/fetch-classifiers.py --anonymous
-          fi
+          uv sync --frozen
+          uv run --no-sync python -I installer/fetch-classifiers.py
       - name: Build and sign the bundle
         env:
           ENGINE: docker

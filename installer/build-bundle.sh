@@ -12,7 +12,7 @@
 #
 # Needs: podman (or docker: ENGINE=docker), Go, uv, git, network. The Rust
 # binaries are built in an Ubuntu 22.04 container with glibc 2.35.
-# Run bash installer/setup-builder.sh once. The builder fetches both classifiers together.
+# Run bash installer/setup-builder.sh once. The builder fetches both public classifiers, no token.
 # Output: installer/dist/garuda-RELEASE/ and installer/dist/garuda-RELEASE.tar. Caches go in
 # ~/.cache/garuda-bundle.
 set -euo pipefail
@@ -105,10 +105,9 @@ rm -rf "$OUT" "$W" && mkdir -p "$OUT" "$W" "$CACHE"
 
 step "both injection models, checked against the pipeline's pins"
 if [[ ${GARUDA_CLASSIFIERS_PREFETCHED:-0} != 1 ]]; then
-  HF_TOKEN= HF_TOKEN_DOCS= HF_TOKEN_WEB= uv sync --frozen
-  uv run --no-sync python -I installer/fetch-classifiers.py
+  uv sync --frozen
+  uv run --no-sync python -I installer/fetch-classifiers.py   # public repositories, anonymous (D261)
 fi
-unset HF_TOKEN HF_TOKEN_DOCS HF_TOKEN_WEB
 for m in "document-model injection_classifier pipeline.injection.download" \
          "web-model web_classifier pipeline.injection.web_download"; do
   read -r file dir module <<<"$m"

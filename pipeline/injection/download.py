@@ -12,9 +12,7 @@ is deleted and refused. After this, doc_model.py runs offline.
 MODEL, REVISION and SHA256 pin the released model; a release with no pins refuses to run, so
 documents stay blocked (fail closed).
 
-The repository is private (D108), so the download needs a Hugging Face token that can read it:
-$HF_TOKEN_DOCS, else $HF_TOKEN or a saved `hf auth login`, else, in a terminal, one typed when asked (hidden input;
-hf_token.py). The token is never printed, logged or saved.
+The repository is public (D146): the download is anonymous and never sends a Hugging Face token.
 """
 from __future__ import annotations
 
@@ -22,13 +20,11 @@ import sys
 from pathlib import Path
 
 from . import web_download
-from .hf_token import TokenSession, ask_token
 from .model_dir import MODEL_DIR
 
 # The release (D117): training/document_injection/train/upload.py on MVP_doc_injection uploads it
 # and prints the commit to pin as REVISION.
-MODEL = "goohhhhhhh/650"       # the private document model repository (D108, D117)
-TOKEN_ENV = "HF_TOKEN_DOCS"    # this repo's own token variable (D108); HF_TOKEN is the fallback
+MODEL = "goohhhhhhh/650"       # the document model repository (D117), public (D146)
 SUBFOLDER = "release"
 # The release commit on MODEL. D140 recalibrated the same model (per-level line thresholds), so only
 # calibration.json changed: set REVISION to the commit upload.py prints once it is uploaded.
@@ -47,11 +43,8 @@ def model_present(folder: Path = MODEL_DIR) -> bool:
 
 
 def ensure_model(folder: Path = MODEL_DIR, *, repo: str | None = None, revision: str | None = None,
-                 sha256: dict[str, str] | None = None, download=None, token=None) -> Path:
-    """The model folder, downloading the pinned files first if any is missing or doesn't match.
-
-    `token` is a callable that returns a Hugging Face token (or None), asked only if Hugging Face
-    refuses the download without one; the default never asks."""
+                 sha256: dict[str, str] | None = None, download=None) -> Path:
+    """The model folder, downloading the pinned files first if any is missing or doesn't match."""
     repo = MODEL if repo is None else repo
     revision = REVISION if revision is None else revision
     sha256 = SHA256 if sha256 is None else sha256
@@ -59,18 +52,17 @@ def ensure_model(folder: Path = MODEL_DIR, *, repo: str | None = None, revision:
         raise RuntimeError("the document model has not been released yet (no pinned revision in download.py)")
     if download is None:
         from huggingface_hub import hf_hub_download
-        hub = TokenSession(repo, token, env=TOKEN_ENV)
 
         def download(name: str, dest: Path) -> Path:
-            return hub.run(lambda tok: Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision,
-                                                            local_dir=dest, token=tok)))
+            return Path(hf_hub_download(repo, f"{SUBFOLDER}/{name}", revision=revision, local_dir=dest,
+                                        token=False))     # anonymous, even with a saved login (D146)
     return web_download.ensure_model(Path(folder), repo=repo, revision=revision, sha256=sha256, download=download)
 
 
 def main() -> int:
     already = model_present()
     try:
-        path = ensure_model(token=lambda: ask_token(MODEL))
+        path = ensure_model()
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         return 1

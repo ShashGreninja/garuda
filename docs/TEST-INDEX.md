@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 430 | 182 | 1 | — | 105 | 17 | 613 |
+| python | 420 | 182 | 1 | — | 106 | 17 | 603 |
 | rust | 542 | 27 | 3 | — | 118 | 8 | 572 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 62 | — | — | — | 9 | — | 62 |
-| **all** | 1168 | 210 | 4 | — | 269 | 25 | 1382 |
+| **all** | 1158 | 210 | 4 | — | 270 | 25 | 1372 |
 
 ## Blocks × tiers
 
@@ -27,7 +27,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
 | [PL-ORCH](#pl-orch) | 10 | 46 | 3 | — | 21 | — |
-| [PL-READ](#pl-read) | 87 | 24 | — | — | 13 | — |
+| [PL-READ](#pl-read) | 76 | 24 | — | — | 13 | — |
 | [PL-SERVE](#pl-serve) | 4 | 53 | 4 | — | 8 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 38 | 1 | — | — | — | — |
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [FE-EXT](#fe-ext) | 62 | — | 1 | — | 9 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 61 | 1 | — | — | 29 | — |
+| [IN-GARUDA](#in-garuda) | 62 | 1 | — | — | 30 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 33 | — | — | — | 10 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -485,20 +485,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_real_model_on_the_fixtures | `pipeline/tests/ingest/test_documents.py:286` | integration |  | tesseract |  |
 | test_document_schema_file_matches_the_model | `pipeline/tests/ingest/test_documents.py:296` | unit |  | tesseract |  |
 | test_prepare_runs_as_a_separate_process | `pipeline/tests/ingest/test_documents.py:306` | integration |  | tesseract |  |
-| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:332` | unit |  | tesseract |  |
-| test_a_download_that_does_not_match_its_pin_is_refused | `pipeline/tests/ingest/test_documents.py:344` | unit |  | tesseract |  |
-| test_an_unreleased_document_model_refuses_to_download | `pipeline/tests/ingest/test_documents.py:351` | unit |  | tesseract |  |
-| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
-| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
-| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
-| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:50` | unit |  |  | 3 cases |
-| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:62` | unit |  |  |  |
-| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:69` | unit |  |  |  |
-| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:75` | unit |  |  |  |
-| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:96` | unit |  |  |  |
-| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:104` | unit |  |  |  |
-| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:112` | unit |  |  |  |
-| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:120` | unit |  |  |  |
+| test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:333` | unit |  | tesseract |  |
+| test_a_download_that_does_not_match_its_pin_is_refused | `pipeline/tests/ingest/test_documents.py:345` | unit |  | tesseract |  |
+| test_an_unreleased_document_model_refuses_to_download | `pipeline/tests/ingest/test_documents.py:352` | unit |  | tesseract |  |
 | test_bracketed_markers_split_typed_from_pasted | `pipeline/tests/paste/test_paste.py:21` | unit |  |  |  |
 | test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline/tests/paste/test_paste.py:26` | unit |  |  |  |
 | test_invisible_characters_make_a_white_text_line | `pipeline/tests/paste/test_paste.py:33` | unit |  |  |  |
@@ -1640,7 +1629,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_higher_priority_skill_keeps_other_clients_but_rejects_custom_shadow | `installer/test_connect_agent.py:151` | unit |  |  | 2 cases |
 | test_windows_registration_targets_the_selected_wsl_distribution | `installer/test_connect_agent.py:170` | unit |  |  | 3 cases |
 | test_windows_profile_uses_inherited_permissions | `installer/test_connect_agent.py:185` | unit |  |  |  |
-| test_build_classifiers_share_one_credential | `installer/test_fetch_classifiers.py:9` | unit | policy-engine D251 |  | 4 cases |
+| test_both_classifiers_download_anonymously | `installer/test_fetch_classifiers.py:21` | unit | policy-engine D257, policy-engine D261 |  |  |
+| test_a_failed_download_names_the_repository | `installer/test_fetch_classifiers.py:34` | unit | policy-engine D261 |  |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
 | TestBrowserInstallFollowsDetection | `installer/ui_test.go:91` | unit | policy-engine D258 | go |  |
 | TestLandlockMissingAsksFirst | `installer/ui_test.go:110` | unit |  | go |  |
@@ -1823,15 +1813,16 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:128`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
 | policy-engine D248 | TestMatchKeystore (`installer/wallet_test.go:15`)<br>TestPromptInputLeavesNextLineForNextReader (`installer/wallet_test.go:34`)<br>TestDiscardInputClearsQueuedTerminalLine (`installer/wallet_test.go:47`)<br>TestZkapiReadinessRequiresVerifiedClient (`installer/zkapi_test.go:11`)<br>ready_keeps_the_explicit_payer_with_different_case (`policy-engine/wallet/src/main.rs:8297`) |
-| policy-engine D251 | test_build_classifiers_share_one_credential (`installer/test_fetch_classifiers.py:9`) |
 | policy-engine D252 | TestEmbeddedReleaseRejectsAlteredManifest (`installer/release_test.go:18`)<br>TestCheckBundleRejectsMissingAndCorruptPayload (`installer/release_test.go:44`)<br>TestPlatformChecksTheWalletSandboxMinimum (`installer/release_test.go:70`) |
 | policy-engine D253 | TestUnpackReplacesRunningExecutable (`installer/install_test.go:92`) |
 | policy-engine D254 | TestTorWaitBoundsUnresponsiveHandshake (`installer/install_test.go:423`)<br>test_empty_antigravity_settings_can_be_initialized (`installer/test_connect_agent.py:69`) |
 | policy-engine D255 | TestTemporarySwapThresholdsAndOwnership (`installer/resources_test.go:12`)<br>TestBuilderSwapHelperCleansUpOnPipeClose (`installer/resources_test.go:32`) |
 | policy-engine D256 | TestBuilderHandoffWorksFromRepoRoot (`installer/builder_host_test.go:13`)<br>TestSetupBuilderReusesWorkingTools (`installer/builder_host_test.go:40`) |
+| policy-engine D257 | test_both_classifiers_download_anonymously (`installer/test_fetch_classifiers.py:21`) |
 | policy-engine D258 | TestBrowserInstallFollowsDetection (`installer/ui_test.go:91`) |
 | policy-engine D259 | TestCompletedInstallDropsStagedArchives (`installer/install_test.go:439`) |
 | policy-engine D260 | a_dead_anvil_provider_says_how_to_start_it (`policy-engine/engine/src/daemon/net.rs:425`) |
+| policy-engine D261 | test_both_classifiers_download_anonymously (`installer/test_fetch_classifiers.py:21`)<br>test_a_failed_download_names_the_repository (`installer/test_fetch_classifiers.py:34`) |
 
 ## Live and manual tests
 

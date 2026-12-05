@@ -1773,3 +1773,7 @@ Garuda stages each selected archive under `/opt/garuda/.downloads` so an interru
 ### D260. Say how to start Anvil when its provider is unreachable (`MVP-garuda-installer`) (2026-12-05)
 
 The wallet's `/network anvil` check failed with cast's connection error when the local chain wasn't running, which doesn't say that Anvil starts on demand. The network check now adds the `garuda anvil` command when it can't read the anvil provider's chain ID. Other networks keep the plain error.
+
+### D261. Build Garuda without a Hugging Face token (`MVP-garuda-installer`) (2026-12-05)
+
+Both classifier repositories are public (pipeline D146), so `installer/fetch-classifiers.py` downloads them anonymously and has no token, prompt or `--anonymous` mode. `build-bundle.sh` no longer clears token variables, and the release workflow drops `GARUDA_HF_READ_TOKEN`: private test tags and public drafts fetch the classifiers the same way. This replaces D257's one in-memory credential session. The redistribution and tester-access approvals in the workflow are unchanged. Tests: `installer/test_fetch_classifiers.py`.

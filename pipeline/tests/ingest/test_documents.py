@@ -319,6 +319,7 @@ def _fake_hub(monkeypatch, content=lambda name: name):
     calls = []
 
     def hf_hub_download(repo, filename, revision, local_dir, token=None):
+        assert token is False                                 # public repos: always anonymous (pipeline D146)
         calls.append((repo, filename, revision))
         out = Path(local_dir) / filename
         out.parent.mkdir(parents=True, exist_ok=True)

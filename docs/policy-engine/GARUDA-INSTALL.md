@@ -34,7 +34,7 @@ If the browser is missing from an existing install, run `sh ./garuda-linux-amd64
 
 ### Get a private test artifact
 
-Use a private source repository whose readers are authorized to receive both classifier weights. Configure a protected `garuda-test` environment and restrict it to the test tags. Set its `GARUDA_PRIVATE_ARTIFACT_APPROVED` variable to `true` after checking repository access. Store `GARUDA_HF_READ_TOKEN` with read access to both pins and the Ed25519 `GARUDA_RELEASE_SIGNING_KEY` as environment secrets.
+Use a private source repository whose readers are authorized to receive both classifier weights. Configure a protected `garuda-test` environment and restrict it to the test tags. Set its `GARUDA_PRIVATE_ARTIFACT_APPROVED` variable to `true` after checking repository access. Store the Ed25519 `GARUDA_RELEASE_SIGNING_KEY` as an environment secret. Both classifier repositories are public, so the build needs no Hugging Face token (D261).
 
 Push a `garuda-test-vX.Y.Z` tag from a clean commit to start **Build Garuda Linux release**. Download `garuda-private-test-linux-amd64` from that run's Actions artifacts. It expires after 14 days. Transfer `garuda-linux-amd64.run` from the downloaded archive to the VM and run `sh ./garuda-linux-amd64.run`. The guest needs no model token or source build tools. The private run publishes neither a bootstrap nor a GitHub release. Use the trusted build run to obtain the file, or verify the detached checksum with the signing public key obtained independently.
 
@@ -44,7 +44,7 @@ After redistribution is approved, set `GARUDA_REDISTRIBUTION_APPROVED=true` and 
 
 ### Developer source build
 
-Run `bash installer/setup-builder.sh` on an x86-64 Ubuntu or Debian **builder**. It checks RAM and disk before downloading, reuses a working Podman or Docker engine, `uv`, and the Go version in `installer/go.mod`, and installs missing tools. Run the build command it prints. The build verifies cached classifiers and may prompt once for a Hugging Face read token that can access both repositories. Alternatively, give the build `HF_TOKEN` through your shell environment. At completion use the exact printed verification command on the builder, or copy the archive at the printed absolute path to the guest.
+Run `bash installer/setup-builder.sh` on an x86-64 Ubuntu or Debian **builder**. It checks RAM and disk before downloading, reuses a working Podman or Docker engine, `uv`, and the Go version in `installer/go.mod`, and installs missing tools. Run the build command it prints. The build downloads both classifiers anonymously (the repositories are public, D261) and checks them, and any cached copies, against the pipeline's pins. At completion use the exact printed verification command on the builder, or copy the archive at the printed absolute path to the guest.
 
 ### Record qualification
 
@@ -56,7 +56,7 @@ Record the commit, tag, run ID, SHA-256 of the exact `.run`, Ubuntu image and ke
 | Repeat install | The matching Chromium executable is reused, and no staged archives remain under `/opt/garuda/.downloads`. |
 | Interrupted run and retry | Resume pending onboarding, then verify the setgid wallet, real policy-engine socket, sandboxed pipeline hello, and a read-only testnet request. |
 | Resource constraints | Insufficient disk stops early. Under memory pressure, swap cleanup leaves active Garuda swap available and gives a retry command. |
-| Build handoff and authentication | Paste the emitted command at the repo root. With a rejected shared HF token, the build stops at the named repository and prompts at most once. |
+| Build handoff | Paste the emitted command at the repo root. If Hugging Face can't be reached, the build stops and names the classifier repository it could not download. |
 
 Repeat the signed installation check on Ubuntu WSL 2, Debian and Fedora. Exercise all privacy levels, slow and blocked Tor, cached sudo, case-folded wallet names, deferred zkAPI, Anvil chain ID, a corrupt bundle, a disabled systemd manager, and uninstall preserving wallet state. Verify the HTTPS bootstrap after publication.
 

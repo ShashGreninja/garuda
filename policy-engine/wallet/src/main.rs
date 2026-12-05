@@ -1572,7 +1572,7 @@ impl App {
         if self.caps().is_some_and(|(documents, _)| !documents) {
             let mode = self.mode();
             return Err(match mode {
-                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
+                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download`.".into(),
                 helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
             });
         }
