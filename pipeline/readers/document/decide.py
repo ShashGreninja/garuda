@@ -203,16 +203,19 @@ def report_text(d: Decision, name: str, label: str = "Document") -> str:
     `label` names the kind of source ("Document", "Web page", "Pasted text")."""
     s = d.signals
     mode = FILTERING_LABELS[d.level]
-    out = [f"{label} {name}  ·  Document filtering · {mode}  ·  risk S = {s.S:.2f} -> {d.band.upper()}",
-           f"lines {s.N}, injection {s.Ic}, white text {s.WT}, counted I = {s.I} ({s.r:.0%}), "
-           f"unverified {s.U}/{s.T} ({s.u:.0%}), highest chunk score M = {s.M:.2f}"
-           + (", whole chunk blamed" if s.W else "")]
+    out = [f"{label} {name}  ·  {d.band.upper()}  (risk {s.S:.2f}, {mode} filtering)",
+           f"Lines {s.N}  ·  injection {s.Ic}  ·  white text {s.WT}  ·  counted {s.I} ({s.r:.0%})  ·  "
+           f"not confirmed by OCR {s.U}/{s.T} ({s.u:.0%})",
+           f"Highest chunk score {s.M:.2f}" + ("  ·  whole chunk blamed" if s.W else "")]
+    if d.report:
+        out += ["", "Flagged lines"]
     for r in d.report:
         what = ("LIKELY INJECTION (whole chunk blamed)" if r.get("blamed") else
                 "INJECTION DETECTED" if r["tag"] == "injection" else "WHITE TEXT DETECTED")
         fate = f"read in {mode} mode" if r["read"] else "will NOT be read"
-        out.append(f"  line {r['line']} (page {r['page']}) {what}, {fate}: \"{r['text']}\"")
-    out += [f"  - {x}" for x in d.reasons]
+        out += [f"  line {r['line']} (page {r['page']})  {what}, {fate}", f"      \"{r['text']}\""]
+    if d.reasons:
+        out += ["", "Why"] + [f"  - {x}" for x in d.reasons]
     return "\n".join(out)
 
 

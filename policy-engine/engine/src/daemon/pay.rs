@@ -1377,11 +1377,11 @@ fn publish(
                     t.asset.show(cap)
                 );
             }
-            json!({"payee_address": t.payee_address.to_string(), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "summary": summary})
+            json!({"payee_address": t.payee_address.to_string(), "payee": who, "amount": t.asset.show(t.amount_wei), "status": s, "tx_hash": h, "tag": p.tag, "tag_source": p.source, "summary": summary})
         })
         .collect();
     let sent = status.iter().filter(|(s, _)| *s == "sent").count();
-    let data = json!({ "txs": results });
+    let data = json!({ "txs": results, "payer": payer.name, "network": net.name });
     if status.iter().any(|(s, _)| *s == "unknown") {
         let mut message = "a payment may have gone out; it stays pending until reconciled                            (`speed up <hash>` or `cancel <hash>` if it is stuck)"
             .to_string();

@@ -2719,7 +2719,8 @@ impl App {
                     self.thinking = !self.attaching.is_empty();
                     self.otel_code(&code);
                 }
-                self.say(Who::Error, format!("{message} ({code})"));
+                // The code on its own dimmed line, so a long message never splits it.
+                self.say(Who::Error, format!("{message}\ncode: {code}"));
                 if self.agent.as_ref().is_some_and(|j| j.id == re) {
                     let outcome = if code == "E_CANCELLED" {
                         "cancelled"
@@ -3834,8 +3835,9 @@ impl App {
                 // The words first; the engine's code under them, for reports.
                 _ => self.say(Who::Error, format!("{message}\ncode: {code}")),
             }
-            if let Some(txs) = data.get("txs") {
-                self.say(Who::Wallet, show_txs(txs));
+            if data.get("txs").is_some() {
+                let (who, text) = show_txs(&data);
+                self.say(who, text);
             }
             for (who, text) in show_steps(&data["steps"]) {
                 self.say(who, text);
@@ -3884,7 +3886,7 @@ impl App {
             Some(Kind::Rate) => wallet(show_rate(&data)),
             // `context` and `recent` are for debugging: JSON is what they are.
             Some(Kind::Json) => wallet(serde_json::to_string_pretty(&data).unwrap_or(message)),
-            Some(Kind::Submit) if data.get("txs").is_some() => wallet(show_txs(&data["txs"])),
+            Some(Kind::Submit) if data.get("txs").is_some() => vec![show_txs(&data)],
             Some(Kind::Submit) if data.get("steps").is_some() => show_steps(&data["steps"]),
             _ => wallet(message),
         };
@@ -7464,8 +7466,8 @@ fn show_steps(steps: &Value) -> Vec<(Who, String)> {
                 s["message"].as_str().unwrap_or(""),
                 s["code"].as_str().unwrap_or("?")
             );
-            if let Some(txs) = s["data"].get("txs") {
-                line += &format!("\n{}", show_txs(txs));
+            if s["data"].get("txs").is_some() {
+                line += &format!("\n{}", show_txs(&s["data"]).1);
             }
             if s["code"] == "refused" && s["data"]["pool_quotes"].is_array() {
                 return (
@@ -7481,10 +7483,50 @@ fn show_steps(steps: &Value) -> Vec<(Who, String)> {
         .collect()
 }
 
-fn show_txs(txs: &Value) -> String {
-    txs.as_array()
-        .into_iter()
-        .flatten()
+/// A pay's `txs`: a batch (several sharing one hash) as one table, else a line per payment.
+fn show_txs(data: &Value) -> (Who, String) {
+    let txs = data["txs"].as_array().map_or(&[][..], Vec::as_slice);
+    let hash = txs.first().and_then(|t| t["tx_hash"].as_str());
+    if let (true, Some(hash), Some(payer), Some(network)) = (
+        txs.len() > 1 && txs.iter().all(|t| t["tx_hash"].as_str() == hash),
+        hash,
+        data["payer"].as_str(),
+        data["network"].as_str(),
+    ) {
+        let s = |t: &Value, k: &str| t[k].as_str().unwrap_or("?").to_string();
+        let sent = txs.iter().filter(|t| t["status"] == "sent").count();
+        let title = if sent == txs.len() {
+            format!("Sent {sent} payments from {payer} on {network} in one transaction · tx {hash}")
+        } else {
+            format!(
+                "{sent} of {} payments from {payer} on {network} went through · tx {hash}",
+                txs.len()
+            )
+        };
+        let rows = (txs.iter().enumerate())
+            .map(|(i, t)| {
+                let to = s(t, "payee");
+                let to = if to.starts_with("0x") {
+                    fmt::short_addr(&to)
+                } else {
+                    to
+                };
+                let tag = match t["tag"].as_str() {
+                    None | Some("uncategorized") => "-".into(),
+                    Some(tag) => tag.to_string(),
+                };
+                vec![(i + 1).to_string(), s(t, "amount"), to, tag, s(t, "status")]
+            })
+            .collect();
+        if let Some(t) = table::table(&title, &["#", "Amount", "To", "Tag", "Status"], rows) {
+            return (Who::Table, t);
+        }
+    }
+    (Who::Wallet, show_tx_lines(txs))
+}
+
+fn show_tx_lines(txs: &[Value]) -> String {
+    txs.iter()
         .map(|t| {
             format!(
                 "{}{}",
@@ -7511,6 +7553,41 @@ mod e2e;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_is_one_table_and_single_payments_keep_their_lines() {
+        let tx = |payee: &str, hash: &str| {
+            json!({"payee": payee, "payee_address": "0x47AF000000000000000000000000000000aD7a",
+                   "amount": "0.004 ETH", "status": "sent", "tx_hash": hash, "tag": "uncategorized",
+                   "summary": format!("Sent 0.004 ETH to {payee} from savings on anvil.")})
+        };
+        let batch = json!({"payer": "savings", "network": "anvil",
+            "txs": [tx("vinay", "0xab"), tx("0x47AF000000000000000000000000000000aD7a", "0xab")]});
+        let (who, text) = show_txs(&batch);
+        assert_eq!(who, Who::Table);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "Sent 2 payments from savings on anvil in one transaction · tx 0xab"
+        );
+        assert!(lines[1].starts_with("#  Amount"), "{text}");
+        assert!(
+            lines[2].contains("vinay") && lines[2].ends_with("sent"),
+            "{text}"
+        );
+        assert!(lines[3].contains(&fmt::short_addr("0x47AF000000000000000000000000000000aD7a")));
+        assert!(
+            !text.contains("from savings on anvil."),
+            "no repeated summaries: {text}"
+        );
+
+        let mut apart = batch.clone();
+        apart["txs"][1]["tx_hash"] = json!("0xcd");
+        let (who, text) = show_txs(&apart);
+        assert_eq!(who, Who::Wallet);
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.ends_with("anvil.  tx 0xcd"), "{text}");
+    }
 
     // regression: pipeline D132
     #[test]
