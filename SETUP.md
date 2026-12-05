@@ -102,7 +102,7 @@ ollama --version          # if you use local models
 ```sh
 git clone https://github.com/ShashGreninja/EthereumFoundation.git
 cd EthereumFoundation
-git switch MVP-doc1       # the submission branch with the Garuda guide
+git switch MVP      # the submission branch with the Garuda guide
 ```
 
 Every command below runs from this folder unless it says otherwise.
@@ -414,7 +414,7 @@ When the checkout itself is in a bad state. First see what would go, then delete
 git status
 git clean -xdn                   # dry run: lists every untracked and ignored file
 git clean -xdf                   # deletes them, including .venv, target/ and the classifier
-git reset --hard origin/MVP-doc1 # drops local commits and changes on this branch
+git reset --hard origin/MVP # drops local commits and changes on this branch
 ```
 
 Both `git clean -xdf` and `git reset --hard` permanently delete work, so read the dry run first. If in doubt, clone again into a new folder (section 2) and delete the old one once you've copied what you need.
