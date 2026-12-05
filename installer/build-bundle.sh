@@ -106,7 +106,7 @@ rm -rf "$OUT" "$W" && mkdir -p "$OUT" "$W" "$CACHE"
 step "both injection models, checked against the pipeline's pins"
 if [[ ${GARUDA_CLASSIFIERS_PREFETCHED:-0} != 1 ]]; then
   uv sync --frozen
-  uv run --no-sync python -I installer/fetch-classifiers.py   # public repositories, anonymous (D261)
+  uv run --no-sync python -I installer/fetch-classifiers.py   # public repositories, anonymous (D273)
 fi
 for m in "document-model injection_classifier pipeline.injection.download" \
          "web-model web_classifier pipeline.injection.web_download"; do

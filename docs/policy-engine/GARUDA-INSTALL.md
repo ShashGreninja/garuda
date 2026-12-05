@@ -34,7 +34,7 @@ If the browser is missing from an existing install, run `sh ./garuda-linux-amd64
 
 ### Get a private test artifact
 
-Use a private source repository whose readers are authorized to receive both classifier weights. Configure a protected `garuda-test` environment and restrict it to the test tags. Set its `GARUDA_PRIVATE_ARTIFACT_APPROVED` variable to `true` after checking repository access. Store the Ed25519 `GARUDA_RELEASE_SIGNING_KEY` as an environment secret. Both classifier repositories are public, so the build needs no Hugging Face token (D261).
+Use a private source repository whose readers are authorized to receive both classifier weights. Configure a protected `garuda-test` environment and restrict it to the test tags. Set its `GARUDA_PRIVATE_ARTIFACT_APPROVED` variable to `true` after checking repository access. Store the Ed25519 `GARUDA_RELEASE_SIGNING_KEY` as an environment secret. Both classifier repositories are public, so the build needs no Hugging Face token (D273).
 
 Push a `garuda-test-vX.Y.Z` tag from a clean commit to start **Build Garuda Linux release**. Download `garuda-private-test-linux-amd64` from that run's Actions artifacts. It expires after 14 days. Transfer `garuda-linux-amd64.run` from the downloaded archive to the VM and run `sh ./garuda-linux-amd64.run`. The guest needs no model token or source build tools. The private run publishes neither a bootstrap nor a GitHub release. Use the trusted build run to obtain the file, or verify the detached checksum with the signing public key obtained independently.
 
@@ -44,7 +44,7 @@ After redistribution is approved, set `GARUDA_REDISTRIBUTION_APPROVED=true` and 
 
 ### Developer source build
 
-Run `bash installer/setup-builder.sh` on an x86-64 Ubuntu or Debian **builder**. It checks RAM and disk before downloading, reuses a working Podman or Docker engine, `uv`, and the Go version in `installer/go.mod`, and installs missing tools. Run the build command it prints. The build downloads both classifiers anonymously (the repositories are public, D261) and checks them, and any cached copies, against the pipeline's pins. At completion use the exact printed verification command on the builder, or copy the archive at the printed absolute path to the guest.
+Run `bash installer/setup-builder.sh` on an x86-64 Ubuntu or Debian **builder**. It checks RAM and disk before downloading, reuses a working Podman or Docker engine, `uv`, and the Go version in `installer/go.mod`, and installs missing tools. Run the build command it prints. The build downloads both classifiers anonymously (the repositories are public, D273) and checks them, and any cached copies, against the pipeline's pins. At completion use the exact printed verification command on the builder, or copy the archive at the printed absolute path to the guest.
 
 ### Record qualification
 

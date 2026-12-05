@@ -88,7 +88,7 @@ func TestUnpackTarGz(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D253
+// regression: policy-engine D265
 func TestUnpackReplacesRunningExecutable(t *testing.T) {
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
@@ -419,7 +419,7 @@ func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D254
+// regression: policy-engine D266
 func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -435,7 +435,7 @@ func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D259
+// regression: policy-engine D271
 func TestCompletedInstallDropsStagedArchives(t *testing.T) {
 	old := downloads
 	downloads = filepath.Join(t.TempDir(), ".downloads")

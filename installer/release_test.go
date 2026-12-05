@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D252
+// regression: policy-engine D264
 func TestEmbeddedReleaseRejectsAlteredManifest(t *testing.T) {
 	oldManifest, oldSignature, oldKey := releaseManifest, releaseSignature, releasePublicKey
 	t.Cleanup(func() { releaseManifest, releaseSignature, releasePublicKey = oldManifest, oldSignature, oldKey })
@@ -40,7 +40,7 @@ func TestEmbeddedReleaseRejectsAlteredManifest(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D252
+// regression: policy-engine D264
 func TestCheckBundleRejectsMissingAndCorruptPayload(t *testing.T) {
 	dir := t.TempDir()
 	content := []byte("core archive")
@@ -66,7 +66,7 @@ func TestCheckBundleRejectsMissingAndCorruptPayload(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D252
+// regression: policy-engine D264
 func TestPlatformChecksTheWalletSandboxMinimum(t *testing.T) {
 	for _, tc := range []struct {
 		name string

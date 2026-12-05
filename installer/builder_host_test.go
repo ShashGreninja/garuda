@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D256
+// regression: policy-engine D268
 func TestBuilderHandoffWorksFromRepoRoot(t *testing.T) {
 	root := t.TempDir()
 	bundle := filepath.Join(root, "path with spaces", "garuda-vm-test")
@@ -36,7 +36,7 @@ func TestBuilderHandoffWorksFromRepoRoot(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D256
+// regression: policy-engine D268
 func TestSetupBuilderReusesWorkingTools(t *testing.T) {
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")

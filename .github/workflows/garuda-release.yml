@@ -68,7 +68,7 @@ jobs:
       - name: Check installer
         working-directory: installer
         run: go vet ./... && go test ./... && bash ./test-release.sh
-      - name: Fetch pinned classifiers (public repositories, anonymous; policy-engine D261)
+      - name: Fetch pinned classifiers (public repositories, anonymous; policy-engine D273)
         run: |
           uv sync --frozen
           uv run --no-sync python -I installer/fetch-classifiers.py

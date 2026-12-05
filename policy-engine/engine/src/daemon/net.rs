@@ -420,7 +420,7 @@ mod tests {
         }
     }
 
-    // regression: policy-engine D260
+    // regression: policy-engine D272
     #[test]
     fn a_dead_anvil_provider_says_how_to_start_it() {
         let e = anyhow::anyhow!("cast chain-id failed: connection refused");

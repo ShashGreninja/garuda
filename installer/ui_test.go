@@ -87,7 +87,7 @@ func TestFlowToDone(t *testing.T) {
 	t.Log("\n" + m.View())
 }
 
-// regression: policy-engine D258
+// regression: policy-engine D270
 func TestBrowserInstallFollowsDetection(t *testing.T) {
 	for _, installed := range []bool{false, true} {
 		s := sys(4, true)

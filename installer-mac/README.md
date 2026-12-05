@@ -2,9 +2,44 @@
 
 Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs in the terminal and does the same job as Garuda for Linux (`installer/` on `MVP-garuda-installer`): it reads the Mac, suggests an installation map you can change, asks which privacy level you want, and then installs what the manifest lists for that map. The code is a separate copy of the Linux installer with the platform parts rewritten. The decision behind it is policy-engine D195.
 
-The built-in manifest is a demo: its URLs, checksums and sizes are placeholders. Run it with `--demo` to walk through the whole flow without changing anything. A real install needs a real manifest (`--manifest FILE`) and root, which Garuda asks `sudo` for.
+## Install from a bundle
 
-## Build and run
+1. Unpack the archive, open its folder in Terminal, and run `sudo ./garuda`. Garuda reads `manifest.json` from that folder. Use `--manifest FILE` to select a different manifest.
+2. Review the model choices and pick a privacy level. Garuda verifies each component's SHA-256 before installing it.
+3. Set a policy password if prompted. Choose, create, or import a Foundry keystore. Garuda starts the policy engine and registers the keystore through `wallet add-wallet`.
+4. Optionally select Claude Code, Codex, Antigravity, or Gemini CLI. Garuda adds its skill and MCP server to the selected clients. Run `garuda --agent` in a new terminal for agent requests, or run `garuda` to open the wallet.
+5. For Chrome, open `chrome://extensions`, turn on **Developer mode**, and choose **Load unpacked**. Select `/opt/garuda/chrome`. Garuda registers the native host under `/Library/Google/Chrome/NativeMessagingHosts`.
+
+## Build a bundle
+
+Build on a Mac of the target architecture with Go, Rust, Xcode Command Line Tools, Git, and uv. From the repo root, run `installer-mac/install.sh --build-only` to download the pinned classifiers and save the verified archive and its SHA-256 file without sudo. Both files go in `installer-mac/dist/` by default. Set `GARUDA_BUNDLE_DIST` to change the location. Run `installer-mac/install.sh` to build and install on this Mac.
+
+For a custom build, download the classifiers first using [the macOS setup guide](../setup-mac.md#build-with-custom-assets), then run the builder from the repo root. The builder downloads Python, Foundry, Tor, and Ollama for the build Mac and checks them against pinned publisher checksums. It caches the original archives in `~/.cache/garuda-bundle-mac` and repairs invalid Tor code signatures in the bundle copy.
+
+Apple Silicon builds include zkAPI for Maximum privacy. The builder fetches the pinned zkAPI source unless you pass a local checkout. Intel builds support Regular and Enhanced.
+
+```sh
+installer-mac/build-bundle.sh
+```
+
+To use your own release archives, put these files in one folder. Add a `<filename>.sha256` sidecar for each file, with its trusted release digest in the first field.
+
+| File | Contents |
+|---|---|
+| `python.tar.gz` | Python 3.14 standalone install-only archive |
+| `foundry.tar.gz` | Foundry release archive containing `cast` |
+| `tor.tar.gz` | Signed macOS Tor expert bundle |
+| `Ollama-darwin.zip` | Ollama release archive containing `Ollama.app` |
+
+```sh
+installer-mac/build-bundle.sh /path/to/verified-assets
+# On Apple Silicon, use a local checkout of the pinned zkAPI source.
+installer-mac/build-bundle.sh /path/to/verified-assets /path/to/zkapi-source
+```
+
+The archive and its checksum go in `installer-mac/dist`. Set `GARUDA_BUNDLE_CACHE` or `GARUDA_BUNDLE_DIST` to use a different cache or output directory. The builder also downloads the locked wheels and Chromium headless shell. Users can install the bundled Python and wheels without Homebrew or uv.
+
+## Try the demo
 
 You need Go, at the version in `go.mod` (`GOTOOLCHAIN=auto` downloads it).
 
@@ -29,7 +64,7 @@ Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested mode
 | Memory (unified on Apple Silicon) | `sysctl hw.memsize` |
 | Free disk | `/opt` |
 | The sandbox (Seatbelt) | runs `/usr/bin/true` under a deny-by-default `sandbox-exec` profile |
-| Ollama, the headless browser | `PATH`, `/opt/garuda/browsers` |
+| Ollama, the headless browser | `PATH`, `/opt/ef-pipeline/browsers` |
 
 ## The installation map
 
@@ -42,7 +77,7 @@ On Apple Silicon the GPU shares the machine's memory, and Ollama runs models on 
 | Intel, 16 GB and AVX2 | `qwen3.5:4b` on the processor |
 | Anything less | remote |
 
-The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. zkAPI's client ships only for Linux x86_64, so a Mac gets Regular and Enhanced privacy but not Maximum. If Seatbelt doesn't work (a managed Mac can block it), Garuda warns first, and its first choice is to quit.
+The planner stays remote unless the Mac has 64 GB, which is enough for `qwen3.8:27b` and the Q-LLM together. If macOS blocks Seatbelt, Garuda asks whether to quit or continue.
 
 ## Privacy levels
 
@@ -54,11 +89,15 @@ The privacy screen has the same three levels as Garuda for Linux (policy-engine 
 | Enhanced (the default) | Through Tor | Through Tor |
 | Maximum | Through zkAPI, over Tor | Through Tor |
 
-Maximum needs zkAPI, which has no macOS build yet, so its card is greyed out. Enhanced needs a manifest with a Tor bundle for your Mac. Regular works with older manifests and skips Tor setup. To change levels, run Garuda again. It ships the Tor Project's expert bundle and runs it under a hidden `_garudator` account through the LaunchDaemon `org.ethereumfoundation.tor`, listening only on `127.0.0.1:9050`. If another Tor already listens there (one from Homebrew, say), Garuda leaves its own off and the wallet uses that one. With Enhanced, Garuda waits up to two minutes after the install for Tor to connect, and tells you if your network blocks it. You can also turn Tor on or off later in the wallet's Preferences (F6).
+Maximum requires Apple Silicon, working Seatbelt, and a bundle built with zkAPI. With Enhanced or Maximum, Garuda waits up to two minutes for Tor. If Tor connects and you chose Maximum, you can set up zkAPI on Sepolia and defer funding until later in the wallet's zkAPI panel (F7). Regular skips Tor setup. To change levels, run Garuda again.
+
+Garuda runs its bundled Tor as `_garudator` through the `org.ethereumfoundation.tor` LaunchDaemon. It listens on `127.0.0.1:9050`. If Tor is already listening there, Garuda uses it. You can turn Tor on or off in the wallet's Preferences (F6).
 
 ## The manifest
 
-`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so an app can come as its signed disk image (`.dmg`). Garuda mounts the image read-only, copies the app into `dest` with `ditto`, which keeps its code signature, and unmounts it. `when` keys are `accel`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
+`manifest.mac.demo.json` is built into the binary. Each component is a file (`url`, `sha256`, and either `dest` or `run`) or an Ollama model (`model`). File URLs can be HTTP(S) URLs or names of files beside the manifest. For a custom `.dmg` component, Garuda mounts the image read-only, copies the app into `dest` with `ditto` to preserve its signature, then unmounts it. A component can select on `accel`, `browser`, `arch`, `ollama`, `qllm`, `pllm`, `qmodel`, `pmodel`, or `privacy`.
+
+Word (`.docx`) and Excel (`.xlsx`) files are unsupported attachments.
 
 ## The system setup
 

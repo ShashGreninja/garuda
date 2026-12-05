@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// regression: policy-engine D255
+// regression: policy-engine D267
 func TestTemporarySwapThresholdsAndOwnership(t *testing.T) {
 	const checks = `
 source ./resources.sh
@@ -28,7 +28,7 @@ can_release_swap 512000 1600000 1048576 || exit 19
 	}
 }
 
-// regression: policy-engine D255
+// regression: policy-engine D267
 func TestBuilderSwapHelperCleansUpOnPipeClose(t *testing.T) {
 	const checks = `
 source ./resources.sh

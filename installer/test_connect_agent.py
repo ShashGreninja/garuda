@@ -66,7 +66,7 @@ def test_existing_invalid_or_custom_config_is_preserved(tmp_path, agent, content
     assert not list(config.parent.glob("*.bak"))
 
 
-@pytest.mark.regression("policy-engine D254")
+@pytest.mark.regression("policy-engine D266")
 def test_empty_antigravity_settings_can_be_initialized(tmp_path):
     config_name, _ = setup["TARGETS"]["antigravity"]
     config = tmp_path / config_name

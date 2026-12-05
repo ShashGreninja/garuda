@@ -49,7 +49,7 @@ func Detect() System {
 		_, err := exec.LookPath(name)
 		s.Has[name] = err == nil
 	}
-	s.Has["browser"] = len(glob(InstallRoot+"/browsers/chromium_headless_shell-*")) > 0
+	s.Has["browser"] = len(glob(pipelineRoot+"/browsers/chromium_headless_shell-*")) > 0
 	return s
 }
 

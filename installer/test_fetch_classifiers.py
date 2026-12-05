@@ -18,7 +18,7 @@ def _load(monkeypatch, download):
     return fetch, module
 
 
-@pytest.mark.regression("policy-engine D257", "policy-engine D261")
+@pytest.mark.regression("policy-engine D269", "policy-engine D273")
 def test_both_classifiers_download_anonymously(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "must-not-be-sent")
     observed = []
@@ -31,7 +31,7 @@ def test_both_classifiers_download_anonymously(tmp_path, monkeypatch):
     assert observed == [(module["document"].MODEL, False), (module["web"].REPO, False)]
 
 
-@pytest.mark.regression("policy-engine D261")
+@pytest.mark.regression("policy-engine D273")
 def test_a_failed_download_names_the_repository(tmp_path, monkeypatch):
     def download(repo, name, **kwargs):
         raise OSError("network down")
