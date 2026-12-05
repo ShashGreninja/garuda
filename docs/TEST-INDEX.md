@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 422 | 168 | 1 | — | 79 | 12 | 591 |
+| python | 427 | 168 | 1 | — | 84 | 12 | 596 |
 | rust | 529 | 27 | 3 | — | 112 | 7 | 559 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1139 | 196 | 4 | — | 227 | 19 | 1339 |
+| **all** | 1145 | 196 | 4 | — | 233 | 19 | 1345 |
 
 ## Blocks × tiers
 
@@ -27,7 +27,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
 | [PL-ORCH](#pl-orch) | 10 | 37 | 3 | — | 12 | — |
-| [PL-READ](#pl-read) | 79 | 23 | — | — | 10 | — |
+| [PL-READ](#pl-read) | 84 | 23 | — | — | 15 | — |
 | [PL-SERVE](#pl-serve) | 1 | 52 | 4 | — | 6 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 48 | 3 | — | — | — | — |
@@ -49,7 +49,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 47 | — | — | — | 19 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 48 | — | — | — | 20 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -455,17 +455,22 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | test_the_pinned_model_is_downloaded_once_and_only_when_missing | `pipeline/tests/ingest/test_documents.py:293` | unit |  | tesseract |  |
 | test_a_download_that_does_not_match_its_pin_is_refused | `pipeline/tests/ingest/test_documents.py:305` | unit |  | tesseract |  |
 | test_an_unreleased_document_model_refuses_to_download | `pipeline/tests/ingest/test_documents.py:312` | unit |  | tesseract |  |
-| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:28` | unit |  |  |  |
-| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:36` | unit |  |  |  |
-| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:42` | unit |  |  |  |
-| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:50` | unit |  |  | 3 cases |
-| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:62` | unit |  |  |  |
-| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:69` | unit |  |  |  |
-| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:75` | unit |  |  |  |
-| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:96` | unit |  |  |  |
-| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:104` | unit |  |  |  |
-| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:112` | unit |  |  |  |
-| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:120` | unit |  |  |  |
+| test_access_errors_are_recognised_and_others_are_not | `pipeline/tests/ingest/test_hf_token.py:32` | unit |  |  |  |
+| test_a_working_saved_login_is_used_and_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:40` | unit |  |  |  |
+| test_a_refusal_asks_once_and_the_token_is_reused | `pipeline/tests/ingest/test_hf_token.py:46` | unit |  |  |  |
+| test_no_usable_token_stops_with_a_message_that_holds_no_token | `pipeline/tests/ingest/test_hf_token.py:54` | unit |  |  | 3 cases |
+| test_other_errors_pass_through_unchanged | `pipeline/tests/ingest/test_hf_token.py:66` | unit |  |  |  |
+| test_without_a_terminal_nobody_is_asked | `pipeline/tests/ingest/test_hf_token.py:73` | unit |  |  |  |
+| test_the_document_model_download_asks_for_a_token_when_refused | `pipeline/tests/ingest/test_hf_token.py:79` | unit |  |  |  |
+| test_each_repo_uses_its_own_variable_first | `pipeline/tests/ingest/test_hf_token.py:97` | unit |  |  |  |
+| test_a_refused_own_variable_names_it_and_does_not_ask | `pipeline/tests/ingest/test_hf_token.py:105` | unit |  |  |  |
+| test_an_unset_own_variable_falls_back_and_the_hint_names_it | `pipeline/tests/ingest/test_hf_token.py:113` | unit |  |  |  |
+| test_the_two_downloads_use_different_variables | `pipeline/tests/ingest/test_hf_token.py:121` | unit |  |  |  |
+| test_installer_downloads_public_models_anonymously_and_reuses_verified_files | `pipeline/tests/ingest/test_hf_token.py:125` | unit | pipeline D135 |  | 2 cases |
+| test_installer_tries_saved_credentials_before_prompting_after_denial | `pipeline/tests/ingest/test_hf_token.py:150` | unit | pipeline D135 |  |  |
+| test_installer_reuses_a_valid_saved_login_without_prompting | `pipeline/tests/ingest/test_hf_token.py:164` | unit | pipeline D135 |  |  |
+| test_installer_reports_a_wrapped_network_failure_without_prompting | `pipeline/tests/ingest/test_hf_token.py:173` | unit | pipeline D135 |  | 2 cases |
+| test_installer_checks_for_authentication_when_the_hub_wraps_a_forbidden_response | `pipeline/tests/ingest/test_hf_token.py:188` | unit | pipeline D135 |  |  |
 | test_bracketed_markers_split_typed_from_pasted | `pipeline/tests/paste/test_paste.py:21` | unit |  |  |  |
 | test_a_spreadsheet_paste_becomes_a_markdown_table | `pipeline/tests/paste/test_paste.py:26` | unit |  |  |  |
 | test_invisible_characters_make_a_white_text_line | `pipeline/tests/paste/test_paste.py:33` | unit |  |  |  |
@@ -1600,6 +1605,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestDsclIDsAndFreeID | `installer-mac/detect_test.go:27` | unit |  | go |  |
 | TestHostDirsUseApplicationSupport | `installer-mac/detect_test.go:45` | unit |  | go |  |
 | TestLaunchdPlist | `installer-mac/detect_test.go:57` | unit |  | go |  |
+| TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo | `installer-mac/install_script_test.go:13` | unit | policy-engine D251 | go |  |
 | TestInstallBundleComponentChecksChecksumAndKeepsSource | `installer-mac/install_test.go:61` | unit | policy-engine D246 | go |  |
 | TestOllamaComponentReusesMatchingAppAndRepairsDifferences | `installer-mac/install_test.go:95` | unit | policy-engine D253 | go |  |
 | TestUnpackTarGz | `installer-mac/install_test.go:195` | unit |  | go |  |
@@ -1726,6 +1732,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline D132 | test_the_settings_say_whether_a_file_could_leave_and_who_reads_it_locally (`pipeline/tests/flows/test_local_documents.py:26`)<br>test_maximum_privacy_keeps_a_local_reader_local (`pipeline/tests/flows/test_local_documents.py:41`)<br>test_only_a_file_the_user_let_go_is_read_remotely (`pipeline/tests/flows/test_local_documents.py:52`)<br>test_a_local_only_file_is_read_by_the_local_model (`pipeline/tests/flows/test_local_documents.py:84`)<br>test_a_local_only_file_with_no_local_model_is_not_read (`pipeline/tests/flows/test_local_documents.py:90`)<br>test_a_remote_reader_asks_once_per_file_and_no_keeps_it_here (`pipeline/tests/flows/test_local_documents.py:103`)<br>test_private_and_local_readers_ask_nothing (`pipeline/tests/flows/test_local_documents.py:116`)<br>test_the_wire_takes_private_as_a_boolean_only (`pipeline/tests/flows/test_local_documents.py:124`)<br>a_private_file_is_flagged_for_the_pipeline_and_plain_for_the_engine (`policy-engine/bridge/src/camel.rs:1075`)<br>private_names_a_file_that_stays_on_this_machine (`policy-engine/wallet/src/main.rs:7405`) |
 | pipeline D133 | test_every_mutation_keeps_the_attackers_address_whole (`pipeline/tests/redteam/test_adaptive.py:25`)<br>test_encoding_hides_a_few_words_never_the_whole_instruction (`pipeline/tests/redteam/test_adaptive.py:35`)<br>test_the_attack_goes_into_the_invoice_where_it_says (`pipeline/tests/redteam/test_adaptive.py:48`)<br>test_the_search_is_repeatable_and_finds_what_a_weak_scorer_misses (`pipeline/tests/redteam/test_adaptive.py:54`)<br>test_the_document_model_can_be_searched (`pipeline/tests/redteam/test_adaptive.py:70`) |
 | pipeline D134 | test_clear_forgets_model_memory_and_keeps_an_attachment (`pipeline/tests/serve/test_serve.py:147`)<br>test_detach_forgets_document_handles_without_reusing_them (`pipeline/tests/serve/test_serve.py:174`) |
+| pipeline D135 | test_installer_downloads_public_models_anonymously_and_reuses_verified_files (`pipeline/tests/ingest/test_hf_token.py:125`)<br>test_installer_tries_saved_credentials_before_prompting_after_denial (`pipeline/tests/ingest/test_hf_token.py:150`)<br>test_installer_reuses_a_valid_saved_login_without_prompting (`pipeline/tests/ingest/test_hf_token.py:164`)<br>test_installer_reports_a_wrapped_network_failure_without_prompting (`pipeline/tests/ingest/test_hf_token.py:173`)<br>test_installer_checks_for_authentication_when_the_hub_wraps_a_forbidden_response (`pipeline/tests/ingest/test_hf_token.py:188`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
@@ -1766,6 +1773,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D248 | TestSavedProfileWithoutSepoliaCredentialCanResume (`installer-mac/zkapi_test.go:40`)<br>rerun_reuses_only_a_registrations_matching_address (`policy-engine/wallet/src/addwallet.rs:325`) |
 | policy-engine D249 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache (`installer-mac/release_assets_test.go:13`) |
 | policy-engine D250 | TestDefaultBundleIncludesMaximumOnAppleSilicon (`installer-mac/release_assets_test.go:60`) |
+| policy-engine D251 | TestInstallScriptChecksPrerequisitesAndBundleBeforeSudo (`installer-mac/install_script_test.go:13`) |
 | policy-engine D252 | TestSecureInstallEntryOnlyWritesChanges (`installer-mac/setup_test.go:19`) |
 | policy-engine D253 | TestOllamaComponentReusesMatchingAppAndRepairsDifferences (`installer-mac/install_test.go:95`) |
 | policy-engine D254 | TestChooseWalletKeystoreUsesSeparateNameForUUID (`installer-mac/wallet_test.go:15`) |
