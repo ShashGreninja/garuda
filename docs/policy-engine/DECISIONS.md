@@ -1710,3 +1710,7 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 ### D246. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
 
 The Linux release uses a signed production manifest embedded in the launcher and a single `.run` handoff. The HTTPS bootstrap verifies the signed release checksum. The release workflow builds from a clean tag and creates a draft for host testing. Garuda requires x86-64, glibc 2.35, systemd and Landlock ABI 4. It verifies and stages selected files before changing system packages, records completed steps, and verifies the setgid wallet, engine connection and sandboxed pipeline hello before completing onboarding. Maximum privacy sets up zkAPI on Sepolia. Non-systemd support requires its own hardened service integration.
+
+### D247. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
+
+Reinstalling Garuda could fail with `text file busy` when a wallet MCP process was using the bundled Python interpreter. Garuda now writes each regular file to a sibling temporary file and renames it into place once the write is complete. Linux keeps the old executable available to running processes and uses the replacement for new launches.

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -343,18 +344,25 @@ func put(root *os.Root, name string, mode fs.FileMode, link string, r io.Reader)
 		_ = root.Remove(name)
 		return root.Symlink(link, name)
 	case mode.IsRegular():
-		f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+		// Linux rejects writing to a running executable. Replace its directory entry only
+		// after the new file is complete so existing processes can keep using the old inode.
+		tmp := path.Join(path.Dir(name), ".garuda-"+rand.Text())
+		f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
+		defer root.Remove(tmp)
 		_, err = io.Copy(f, r)
+		if err == nil {
+			err = f.Chmod(perm)
+		}
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
-		if err == nil {
-			err = root.Chmod(name, perm) // an existing file keeps its old mode otherwise
+		if err != nil {
+			return err
 		}
-		return err
+		return root.Rename(tmp, name)
 	}
 	return nil // devices, fifos: never needed, never written
 }

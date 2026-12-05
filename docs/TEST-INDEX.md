@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 525 | 27 | 3 | — | 109 | 7 | 555 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1113 | 194 | 4 | — | 217 | 19 | 1311 |
+| **all** | 1114 | 194 | 4 | — | 218 | 19 | 1312 |
 
 ## Blocks × tiers
 
@@ -48,7 +48,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-EXT](#fe-ext) | 56 | — | 1 | — | 6 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
-| [IN-GARUDA](#in-garuda) | 46 | 1 | — | — | 14 | — |
+| [IN-GARUDA](#in-garuda) | 47 | 1 | — | — | 15 | — |
 | [IN-GARUDA-MAC](#in-garuda-mac) | 32 | — | — | — | 9 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
@@ -1538,18 +1538,19 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestParseNvidiaSMI | `installer/detect_test.go:38` | unit |  | go |  |
 | TestParseKFDTarget | `installer/detect_test.go:45` | unit |  | go |  |
 | TestUnpackTarGz | `installer/install_test.go:63` | unit |  | go |  |
-| TestUnpackRefusesToLeaveDest | `installer/install_test.go:91` | unit | policy-engine D192 | go |  |
-| TestUnpackTarZst | `installer/install_test.go:115` | unit |  | go |  |
-| TestUnpackZipAndPlainFile | `installer/install_test.go:130` | unit |  | go |  |
-| TestComponentChecksTheHash | `installer/install_test.go:154` | unit | policy-engine D192 | go |  |
-| TestComponentFromTheBundle | `installer/install_test.go:196` | unit | policy-engine D235 | go |  |
-| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:226` | unit | policy-engine D226 | go |  |
-| TestPullModelStartsAndStopsOllama | `installer/install_test.go:247` | unit |  | go |  |
-| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:273` | unit | policy-engine D228 | go |  |
-| TestUnknownFamilyIsAnError | `installer/install_test.go:291` | unit |  | go |  |
-| TestAccessACL | `installer/install_test.go:298` | unit |  | go |  |
-| TestOwnerWriteStaysInHome | `installer/install_test.go:317` | unit |  | go |  |
-| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:347` | unit | policy-engine D232 | go |  |
+| TestUnpackReplacesRunningExecutable | `installer/install_test.go:91` | unit | policy-engine D246 | go |  |
+| TestUnpackRefusesToLeaveDest | `installer/install_test.go:125` | unit | policy-engine D192 | go |  |
+| TestUnpackTarZst | `installer/install_test.go:149` | unit |  | go |  |
+| TestUnpackZipAndPlainFile | `installer/install_test.go:164` | unit |  | go |  |
+| TestComponentChecksTheHash | `installer/install_test.go:188` | unit | policy-engine D192 | go |  |
+| TestComponentFromTheBundle | `installer/install_test.go:230` | unit | policy-engine D235 | go |  |
+| TestComponentKeepsTheManifestsFileName | `installer/install_test.go:260` | unit | policy-engine D226 | go |  |
+| TestPullModelStartsAndStopsOllama | `installer/install_test.go:281` | unit |  | go |  |
+| TestPackagesPickTheFirstAvailableAlternative | `installer/install_test.go:307` | unit | policy-engine D228 | go |  |
+| TestUnknownFamilyIsAnError | `installer/install_test.go:325` | unit |  | go |  |
+| TestAccessACL | `installer/install_test.go:332` | unit |  | go |  |
+| TestOwnerWriteStaysInHome | `installer/install_test.go:351` | unit |  | go |  |
+| TestTorWorksOnlyWhenACircuitOpens | `installer/install_test.go:381` | unit | policy-engine D232 | go |  |
 | TestDemoManifestLoads | `installer/manifest_test.go:17` | unit |  | go |  |
 | TestManifestRejects | `installer/manifest_test.go:24` | unit |  | go |  |
 | TestSelect | `installer/manifest_test.go:56` | unit |  | go |  |
@@ -1712,7 +1713,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | pipeline I59 | test_extract_object_treats_too_deep_nesting_as_no_object (`pipeline/tests/core/test_models_config.py:543`) |
 | pipeline I63 | the_child_gets_both_model_folders_readable_and_named (`policy-engine/wallet/src/helper.rs:1360`) |
 | pipeline I64 | test_screen_reader_labels_are_page_furniture_but_longer_text_counts (`pipeline/tests/web/test_browser_check.py:119`) |
-| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:91`)<br>TestComponentChecksTheHash (`installer/install_test.go:154`) |
+| policy-engine D192 | TestUnpackRefusesToLeaveDest (`installer-mac/install_test.go:86`)<br>TestComponentChecksTheHash (`installer-mac/install_test.go:133`)<br>TestUnpackRefusesToLeaveDest (`installer/install_test.go:125`)<br>TestComponentChecksTheHash (`installer/install_test.go:188`) |
 | policy-engine D194 | TestModelSettings (`installer-mac/plan_test.go:90`)<br>TestModelSettings (`installer/plan_test.go:80`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1168`)<br>a_garuda_install_uses_its_own_ollama_port (`policy-engine/wallet/src/models.rs:499`) |
 | policy-engine D211 | an_orphaned_keystore_is_set_aside_and_a_used_one_is_kept (`policy-engine/engine/src/daemon/mod.rs:1826`)<br>wrapped_values_use_their_column_and_keep_exact_hover_on_each_row (`policy-engine/wallet/src/look.rs:552`)<br>an_agent_plan_needs_no_picked_models_but_typed_words_do (`policy-engine/wallet/src/main.rs:7445`)<br>narrow_prompt_scrolls_its_details_and_keeps_all_action_buttons_clickable (`policy-engine/wallet/src/main.rs:9857`) |
 | policy-engine D213 | header_navigation_stays_put_as_wallet_details_and_history_change (`policy-engine/wallet/src/main.rs:9091`) |
@@ -1723,16 +1724,16 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:8967`) |
 | policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
 | policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8759`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9171`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9200`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9246`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1625`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2026`) |
-| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
+| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:260`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
 | policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1305`) |
-| policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
+| policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:307`) |
 | policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
 | policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:159`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1120`) |
-| policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
-| policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
+| policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:381`) |
+| policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:230`) |
 | policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
-| policy-engine D246 | TestEmbeddedReleaseRejectsAlteredManifest (`installer/release_test.go:18`)<br>TestCheckBundleRejectsMissingAndCorruptPayload (`installer/release_test.go:44`)<br>TestPlatformChecksTheWalletSandboxMinimum (`installer/release_test.go:70`) |
+| policy-engine D246 | TestUnpackReplacesRunningExecutable (`installer/install_test.go:91`)<br>TestEmbeddedReleaseRejectsAlteredManifest (`installer/release_test.go:18`)<br>TestCheckBundleRejectsMissingAndCorruptPayload (`installer/release_test.go:44`)<br>TestPlatformChecksTheWalletSandboxMinimum (`installer/release_test.go:70`) |
 
 ## Live and manual tests
 

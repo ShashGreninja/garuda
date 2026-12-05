@@ -87,6 +87,40 @@ func TestUnpackTarGz(t *testing.T) {
 	}
 }
 
+// regression: policy-engine D246
+func TestUnpackReplacesRunningExecutable(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.ReadFile(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	binary := filepath.Join(dest, "tool")
+	if err := os.WriteFile(binary, executable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	running := exec.Command(binary, "60")
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = running.Process.Kill()
+		_ = running.Wait()
+	})
+	const replacement = "#!/bin/sh\nprintf updated"
+	archive := writeTemp(t, "update.tar.gz", tarGz(t, entry{name: "tool", body: replacement, mode: 0o755}))
+	if err := unpack(archive, dest); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(binary).Output()
+	if err != nil || string(out) != "updated" {
+		t.Fatalf("updated tool returned %q: %v", out, err)
+	}
+}
+
 // regression: policy-engine D192
 func TestUnpackRefusesToLeaveDest(t *testing.T) {
 	for name, e := range map[string]entry{
