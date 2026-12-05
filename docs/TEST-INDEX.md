@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 425 | 179 | 1 | — | 97 | 15 | 605 |
-| rust | 539 | 27 | 3 | — | 114 | 8 | 569 |
+| python | 428 | 182 | 1 | — | 103 | 17 | 611 |
+| rust | 540 | 27 | 3 | — | 116 | 8 | 570 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 60 | — | — | — | 7 | — | 60 |
-| **all** | 1143 | 207 | 4 | — | 240 | 23 | 1354 |
+| js | 62 | — | — | — | 9 | — | 62 |
+| **all** | 1149 | 210 | 4 | — | 250 | 25 | 1363 |
 
 ## Blocks × tiers
 
@@ -42,10 +42,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
 | [PE-DAEMON](#pe-daemon) | 30 | 5 | 3 | — | 18 | 2 |
-| [FE-WALLET](#fe-wallet) | 185 | — | 3 | — | 30 | 1 |
+| [FE-WALLET](#fe-wallet) | 186 | — | 3 | — | 31 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 9 | 3 | 3 | — | 5 | — |
-| [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 10 | — |
-| [FE-EXT](#fe-ext) | 60 | — | 1 | — | 7 | — |
+| [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 11 | — |
+| [FE-EXT](#fe-ext) | 62 | — | 1 | — | 9 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 44 | 1 | — | — | 12 | — |
