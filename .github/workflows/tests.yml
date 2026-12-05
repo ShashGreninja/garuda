@@ -129,6 +129,19 @@ jobs:
           node-version: 22
       - run: node --test extension/tests/*.test.js
 
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+      - run: go vet ./... && go test ./...
+        working-directory: installer
+      # The real install and uninstall, as root in throwaway Debian and Fedora containers.
+      - run: ./container-test.sh
+        working-directory: installer
+
   # macOS (policy-engine D195): the wallet, engine and wallet-host on Apple Silicon, the pipeline
   # in its Seatbelt sandbox (wallet/tests/sandbox.rs, and the e2e tests through it), and Garuda
   # for macOS.

@@ -18,6 +18,10 @@ Use the unpacked extension ZIP, companion archive, and checksum file with the sa
 
 The wallet supports pinned test networks only. Use the terminal wallet for external-agent access and pre-approved automatic note-expiry withdrawals.
 
+## Open from the local Garuda site
+
+In `frontend`, run `npm ci` and `npm run dev -- --host localhost --port 4321`. Load or reload the extension in Chrome, then visit `http://localhost:4321/demo/` and click **Open Chrome wallet**. Chrome opens the same side panel as the toolbar icon. If the button shows setup help, use AI Wallet in Chrome's Extensions menu. Hosted copies also use the Extensions menu.
+
 ## Connection and funding support
 
 - If Chrome cannot reach the wallet, check `systemctl status policy-engine.service` in Ubuntu and reopen the side panel. In WSL, check that Windows Chrome is running under the same Windows user who installed the companion. Re-run the companion installer if Chrome lost its native host registration.
@@ -41,6 +45,7 @@ Rehearse on the companion's isolated Anvil. In the extension, select **Anvil** a
 | `sidePanel` | Opens the wallet's chat and controls beside the current tab. |
 | `nativeMessaging` | Sends wallet requests to the locally installed Ubuntu companion and receives confirmations and results. |
 | `storage` | Saves browser-profile preferences, onboarding progress, and conversations. |
+| Localhost demo content script | Opens the Chrome side panel on a click at `http://localhost:4321/demo/`. The message carries only the launch command. |
 
 ## Data handling
 

@@ -445,9 +445,14 @@ pub fn ensure_account(
     binary: &Path,
     config_dir: &Path,
     setup: &mut impl AccountSetup,
+    open_setup: bool,
 ) -> io::Result<()> {
     match setup.status(binary, config_dir)? {
         AccountStatus::Configured => Ok(()),
+        // At launch the wallet doesn't set zkAPI up: Garuda does, at install (D230).
+        AccountStatus::NotConfigured if !open_setup => Err(io::Error::other(
+            "zkAPI isn't set up: run garuda again and choose enhanced privacy, or zkapi-clientd config",
+        )),
         AccountStatus::NotConfigured => {
             let exit = setup.launch_interactive(binary, config_dir)?;
             if exit.cancelled {
@@ -1243,7 +1248,7 @@ mod tests {
     #[test]
     fn configured_account_skips_setup_and_only_explicit_missing_launches_it() {
         let mut configured = fake(vec![Ok(AccountStatus::Configured)], true);
-        ensure_account(Path::new("client"), Path::new("cfg"), &mut configured).unwrap();
+        ensure_account(Path::new("client"), Path::new("cfg"), &mut configured, true).unwrap();
         assert_eq!(configured.launched, 0);
 
         let mut missing = fake(
@@ -1253,14 +1258,14 @@ mod tests {
             ],
             true,
         );
-        ensure_account(Path::new("client"), Path::new("cfg"), &mut missing).unwrap();
+        ensure_account(Path::new("client"), Path::new("cfg"), &mut missing, true).unwrap();
         assert_eq!(missing.launched, 1);
     }
 
     #[test]
     fn setup_failure_cancel_and_failed_reverification_are_errors() {
         let mut failed = fake(vec![Ok(AccountStatus::NotConfigured)], false);
-        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut failed).is_err());
+        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut failed, true).is_err());
         assert_eq!(failed.launched, 1);
 
         let mut incomplete = fake(
@@ -1270,12 +1275,28 @@ mod tests {
             ],
             true,
         );
-        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut incomplete).is_err());
+        assert!(
+            ensure_account(Path::new("client"), Path::new("cfg"), &mut incomplete, true).is_err()
+        );
 
         let mut cancelled = fake(vec![Ok(AccountStatus::NotConfigured)], true);
         cancelled.cancelled = true;
-        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut cancelled).is_err());
+        assert!(
+            ensure_account(Path::new("client"), Path::new("cfg"), &mut cancelled, true).is_err()
+        );
         assert_eq!(cancelled.launched, 1);
+    }
+
+    // tier: unit
+    // At launch a missing profile is an error, not a setup terminal: Garuda sets zkAPI up.
+    // regression: policy-engine D230
+    #[test]
+    fn launch_never_opens_zkapi_setup() {
+        let mut missing = fake(vec![Ok(AccountStatus::NotConfigured)], true);
+        let error =
+            ensure_account(Path::new("client"), Path::new("cfg"), &mut missing, false).unwrap_err();
+        assert!(error.to_string().contains("garuda"), "{error}");
+        assert_eq!(missing.launched, 0);
     }
 
     #[test]
@@ -1284,7 +1305,7 @@ mod tests {
             vec![Err(io::Error::other("temporary service failure"))],
             true,
         );
-        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut network).is_err());
+        assert!(ensure_account(Path::new("client"), Path::new("cfg"), &mut network, true).is_err());
         assert_eq!(network.launched, 0);
     }
 

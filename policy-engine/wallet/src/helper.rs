@@ -572,13 +572,26 @@ pub fn loopback(url: &str) -> bool {
     matches!(host_of(url), "127.0.0.1" | "localhost" | "[::1]")
 }
 
+/// Whether either role's primary or fallback runs on Ollama.
+fn any_local(config: &Value) -> bool {
+    ["pllm", "qllm"].iter().any(|r| {
+        ["primary", "fallback"]
+            .iter()
+            .any(|k| config[r][k]["backend"] == "local")
+    })
+}
+
 /// The TCP ports the child may connect to under `config`: 443, the local model's port, the
 /// port of every remote endpoint on this machine (a local OpenAI-compatible server), and the
 /// Tor proxy's while model calls go through Tor (D185). zkAPI uses its Unix socket
-/// for inference and only keeps the HTTPS port for web reading.
+/// for inference, but a local role still runs on Ollama, so its port stays (D227).
 pub fn ports(config: &Value) -> Vec<u16> {
     if config["inference"]["mode"] == "zkapi" {
-        return vec![443];
+        let mut ports = vec![443];
+        if any_local(config) {
+            ports.push(port_of(config["local"]["host"].as_str().unwrap_or(OLLAMA)));
+        }
+        return ports;
     }
     let mut ports = vec![
         443,
@@ -1054,25 +1067,38 @@ impl Ollama {
 
     /// Whether `config` sends anything to this Ollama.
     pub fn wanted(&self, config: &Value) -> bool {
-        config["inference"]["mode"] != "zkapi"
-            && config["local"]["host"] == self.host.as_str()
-            && ["pllm", "qllm"].iter().any(|r| {
-                ["primary", "fallback"]
-                    .iter()
-                    .any(|k| config[r][k]["backend"] == "local")
-            })
+        config["local"]["host"] == self.host.as_str() && any_local(config)
     }
 
-    fn up(&self) -> bool {
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(&self.host)));
+    fn up(host: &str) -> bool {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(host)));
         std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    }
+
+    /// The managed listener to wait for, without borrowing the Ollama process owner.
+    pub fn wait_host(&self, config: &Value) -> Option<String> {
+        (self.wanted(config) && self.bin.is_file()).then(|| self.host.clone())
+    }
+
+    pub fn wait_until_ready(host: &str) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !Self::up(host) {
+            if Instant::now() > until {
+                bail!("Ollama didn't answer on {host} within 20 s");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     /// Starts Ollama if `config` wants it and none answers; with `wait`, until it answers
     /// (at most 20 s), so the turn that follows finds it. Never with the `pe-clients` group:
     /// the child gets only the real gid, so it can't reach the engine's socket.
     pub fn ensure(&mut self, config: &Value, wait: bool) -> Result<()> {
-        if !self.wanted(config) || !self.bin.is_file() || self.up() {
+        let Some(host) = self.wait_host(config) else {
+            return Ok(());
+        };
+        if Self::up(&host) {
             return Ok(());
         }
         let exited = match &mut self.child {
@@ -1097,12 +1123,8 @@ impl Ollama {
                 .with_context(|| format!("starting {}", self.bin.display()))?;
             self.child = Some(child);
         }
-        let until = Instant::now() + Duration::from_secs(20);
-        while wait && !self.up() {
-            if Instant::now() > until {
-                bail!("Ollama didn't answer on {} within 20 s", self.host);
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if wait {
+            Self::wait_until_ready(&host)?;
         }
         Ok(())
     }
@@ -1156,7 +1178,7 @@ mod tests {
     }
     use super::*;
 
-    // regression: policy-engine D194, PR #124
+    // regression: policy-engine D194, D227, PR #124
     #[test]
     fn garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner() {
         if Command::new("python3").arg("-V").output().is_err() {
@@ -1209,11 +1231,14 @@ PY
 
         let mut owner = Ollama::new(&fake, dir.join("models"), &host);
         owner.ensure(&config("remote", "normal"), true).unwrap();
-        owner.ensure(&config("local", "zkapi"), true).unwrap();
+        owner.ensure(&config("remote", "zkapi"), true).unwrap();
         assert!(
-            !owner.up() && owner.child.is_none(),
+            !Ollama::up(&owner.host) && owner.child.is_none(),
             "nothing local: not started"
         );
+        // regression: policy-engine D227
+        // zkAPI carries only remote inference, so a local role still needs Ollama.
+        assert!(owner.wanted(&config("local", "zkapi")));
         let mut other = Ollama::new(&fake, dir.join("models"), "http://127.0.0.1:11434");
         assert!(
             !other.wanted(&config("local", "normal")),
@@ -1229,7 +1254,7 @@ PY
                 });
         };
         start(&mut owner);
-        assert!(owner.up());
+        assert!(Ollama::up(&owner.host));
         let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
         assert_eq!(
             ran.trim(),
@@ -1241,13 +1266,13 @@ PY
         assert!(other.child.is_none());
         drop(owner);
         let until = Instant::now() + Duration::from_secs(5);
-        while other.up() && Instant::now() < until {
+        while Ollama::up(&other.host) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!other.up(), "stopped with its owner");
+        assert!(!Ollama::up(&other.host), "stopped with its owner");
         // ...and starts its own when it next needs one.
         start(&mut other);
-        assert!(other.up() && other.child.is_some());
+        assert!(Ollama::up(&other.host) && other.child.is_some());
         drop(other);
     }
 
@@ -1287,6 +1312,22 @@ PY
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    // regression: policy-engine D227
+    // zkAPI carries only remote inference, so a local extractor still reaches Ollama.
+    #[test]
+    fn zkapi_mode_keeps_a_local_roles_ollama_port() {
+        let c = |qllm: &str| {
+            json!({
+                "inference": {"mode": "zkapi", "proxy_socket": "/tmp/zkapi.sock"},
+                "pllm": {"primary": {"backend": "remote"}},
+                "qllm": {"primary": {"backend": qllm}},
+                "local": {"host": "http://127.0.0.1:11435"}
+            })
+        };
+        assert_eq!(ports(&c("local")), [443, 11435]);
+        assert_eq!(ports(&c("remote")), [443]);
     }
 
     #[test]

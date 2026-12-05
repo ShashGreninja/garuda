@@ -85,6 +85,7 @@ class GateInput:
     # value of every request, free fields included, with the gate's own lines. A plan of reads
     # only moves nothing and shows its answer only in the wallet, so it isn't asked.
     confirm_all: str | None = None
+    confirmed_replay: bool = False  # one payment built and confirmed by the orchestrator, outside the model
 
 
 @dataclass
@@ -290,7 +291,8 @@ class Gate:
             self._check_fields(intent, args, g, amounts, docs, confirm_lines)
             plain = {"intent": intent, **project(args, choose)}
             plains.append(self._finish(plain, g))
-        _ground_assets(plains, g.user_texts, g.prompt)
+        if not g.confirmed_replay:
+            _ground_assets(plains, g.user_texts, g.prompt)
         _check_rate_request(plains, g.user_texts)
         ifs = {cid: self._condition(c, g, amounts, docs, confirm_lines) for cid, c in conds.items()}
         acts = any(_INTENT_KIND.get(p["intent"]) != "read" for p in plains)

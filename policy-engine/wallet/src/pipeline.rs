@@ -59,7 +59,6 @@ fn stale(text: &str, w: &[&str]) -> bool {
             ["send", ..]
                 | ["ask", _, "for", ..]
                 | ["swap", ..]
-                | ["rate", ..]
                 | ["every", "day" | "week" | "month", "pay", ..]
                 | ["revoke", "mandates", ..]
                 | ["rotate", "executor", ..]
@@ -320,6 +319,10 @@ pub const TOPICS: &[Topic] = &[
         "balances and wallet status",
         &[
             ("/balance", "show balances for the saved wallets"),
+            (
+                "/rate USDT USDC [amount]",
+                "show a market reference conversion",
+            ),
             ("/policy", "show the spending rules and policy hash"),
             (
                 "/status",
@@ -341,6 +344,19 @@ pub const TOPICS: &[Topic] = &[
                 "add a Foundry keystore wallet",
             ),
             ("/wallet", "pick the default wallet for this session"),
+            (
+                "/add ledger cold",
+                "add your Ledger's first account as a wallet",
+            ),
+            (
+                "/lock wallet savings",
+                "stop all signing for it, scheduled payments too",
+            ),
+            ("/unlock wallet savings", "sign again (policy password)"),
+            (
+                "/move out of savings",
+                "send everything in a locked wallet to another of yours",
+            ),
             (
                 "/use wallet [travel]",
                 "pick the default wallet or select it by name",
@@ -417,6 +433,10 @@ pub const TOPICS: &[Topic] = &[
                 "check and attach a file (Ctrl+O); --private keeps it on this machine",
             ),
             ("/detach", "drop all attachments (Ctrl+D)"),
+            (
+                "/detach $doc2",
+                "drop one attachment, by handle or file name",
+            ),
             (
                 "/filter [regular|enhanced|maximum]",
                 "view or change filtering for files, pasted text and web pages",
@@ -559,6 +579,9 @@ pub fn is_command(text: &str) -> bool {
             | ["set", "password"]
             | ["allow" | "deny", "reads"]
             | ["add", "wallet", _, _]
+            | ["lock" | "unlock", "wallet", _]
+            | ["move", "out", "of", _]
+            | ["add", "ledger", _]
             | ["clear", "pending"]
             | ["batch", "mode", _]
             | ["recurring", "method", _]
@@ -716,6 +739,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["rate", base, quote, amount] => {
             Reply::Submit(json!({"intent": "rate", "base": base, "quote": quote, "amount": amount}))
         }
+        ["rate", ..] => Reply::Chat("Usage: /rate <base> <quote> [amount]".into()),
         ["help"] | ["?"] => Reply::Table(help(None)),
         ["help", topic] => Reply::Table(help(Some(topic))),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
@@ -948,6 +972,20 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         // The `wallet` intent (D105): only the name; the file is picked on the engine's prompt.
         ["add", "wallet", name] => {
             Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
+        }
+        // Key management (policy engine D226, D227): only the wallet's name; where a move goes
+        // is picked on the engine's prompt, and a Ledger's address is read from the device.
+        ["lock", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "lock", "name": name}))
+        }
+        ["unlock", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "unlock", "name": name}))
+        }
+        ["move", "out", "of", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "move_out", "name": name}))
+        }
+        ["add", "ledger", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "add_ledger", "name": name}))
         }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
@@ -1669,7 +1707,6 @@ mod tests {
             "pay vinay 1 from savings",
             "ask alice for 0.5",
             "swap 1 eth to usdc",
-            "rate eth usd",
             "every week pay vinay 0.01 4 times",
             "resume mandate 3 missed",
             "revoke mandates",
@@ -1768,6 +1805,24 @@ mod tests {
         ));
         assert!(slash("pay vinay 0.01", Some("savings")).is_none());
         assert!(slash("/nope", Some("savings")).is_none());
+    }
+
+    // regression: policy engine D247
+    #[test]
+    fn slash_rate_submits_the_requested_conversion() {
+        for (command, expected) in [
+            (
+                "/rate USDT USDC 10.25",
+                json!({"intent":"rate","base":"usdt","quote":"usdc","amount":"10.25"}),
+            ),
+            (
+                "/rate USDC ETH",
+                json!({"intent":"rate","base":"usdc","quote":"eth"}),
+            ),
+        ] {
+            assert_eq!(slash(command, None), Some(Reply::Submit(expected)));
+        }
+        assert!(matches!(slash("/rate USDC", None), Some(Reply::Chat(_))));
     }
 
     fn submitted(text: &str) -> Value {
@@ -2203,6 +2258,24 @@ mod tests {
                 path: "/tmp/Key".into()
             }
         );
+    }
+
+    // regression: policy engine D226 D227
+    #[test]
+    fn key_management_commands_name_only_the_wallet() {
+        for (typed, action) in [
+            ("lock wallet savings", "lock"),
+            ("unlock wallet savings", "unlock"),
+            ("move out of savings", "move_out"),
+            ("add ledger savings", "add_ledger"),
+        ] {
+            assert!(is_command(typed), "{typed}");
+            assert_eq!(
+                interpret(typed, None),
+                Reply::Submit(json!({"intent": "wallet", "action": action, "name": "savings"})),
+                "{typed}"
+            );
+        }
     }
 
     #[test]

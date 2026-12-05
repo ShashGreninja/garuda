@@ -103,7 +103,7 @@ impl Speed {
 /// The card's line about the speeds, the same whichever the user picks.
 fn speed_note() -> String {
     format!(
-        "Speed (pick on this card): a run that isn't mined is re-sent at higher fees, every 30 minutes up to 2x the first fee (Economy), every 10 up to 4x (Normal), or every 5 up to 8x (Express); never above {}% of what the run pays.",
+        "Speed (pick on this card): a run that isn't mined is re-sent at higher fees; never above {}% of what the run pays.",
         VALUE_CAP_BPS as f64 / 100.0
     )
 }
@@ -227,6 +227,8 @@ fn password(store_path: &Path) -> anyhow::Result<Zeroizing<String>> {
         let pw = alloy_primitives::hex::encode(&*sign::random(32)?);
         write_private(&path, pw.as_bytes())?;
     }
+    // The executor keys' password: as private as the keys it opens (D225).
+    sign::check_private(&path)?;
     Ok(Zeroizing::new(
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?,
     ))
@@ -467,7 +469,7 @@ pub fn create(
 
     // The card: resolved data only.
     let mut notes = vec![format!(
-        "Nothing goes to the payees now. The engine's executor key ({exec}) pays each payment below from your deposit as it falls due, without asking you again."
+        "Nothing goes to the payees now. The engine's executor key ({exec}) pays each payment below from your deposit as it falls due, without asking you again. Pause or cancel any time (`mandates`)."
     )];
     notes.extend(s.schedule);
     notes.push(if funded == all {
@@ -497,10 +499,13 @@ pub fn create(
             "First time: this deploys your RecurringPayer ({contract}), which holds the deposit. Only you can add, pause or cancel payments or withdraw; the executor can only pay what is due."
         ));
     }
-    notes.push(format!(
-        "{} ETH over the whole schedule. Pause or cancel any time (`mandates`).",
-        fmt_eth(s.lifetime)
-    ));
+    // A full deposit already states the lifetime total.
+    if funded != all {
+        notes.push(format!(
+            "{} ETH over the whole schedule.",
+            fmt_eth(s.lifetime)
+        ));
+    }
     notes.push(speed_note());
     let mut card = card(net, payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(out);
@@ -571,7 +576,17 @@ pub fn create(
 /// Runs every wallet's due cycles with its executor key. Called by reconcile; a failure for
 /// one wallet is reported and never stops the others or the reconcile.
 pub fn tick(net: &Network, store_path: &Path, history: &mut storage::Writer) -> anyhow::Result<()> {
+    // A locked wallet's scheduled payments don't run (D226).
+    let locked: Vec<Address> = store::load(store_path)?
+        .payers
+        .iter()
+        .filter(|p| p.locked)
+        .map(|p| p.address)
+        .collect();
     for (wallet, contract) in contracts(&history.meta_like(&format!("rp:{}:", net.chain_id))?)? {
+        if locked.contains(&wallet) {
+            continue;
+        }
         if let Err(e) = run_wallet(net, store_path, history, wallet, contract) {
             eprintln!("recurring runs of {wallet:#x}: {e:#}");
         }

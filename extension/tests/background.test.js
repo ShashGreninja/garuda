@@ -8,11 +8,12 @@ const ID = "extid";
 const url = (p) => `chrome-extension://${ID}/${p}`;
 
 /** The service worker with a fake `chrome`; `sent` collects every message to the native host. */
-function worker(saved = {}) {
+function worker(saved = {}, open = async () => {}) {
     const sent = [];
+    let onMessage;
     const ev = () => ({ addListener() { } });
     const chrome = {
-        sidePanel: { setPanelBehavior: async () => { } },
+        sidePanel: { setPanelBehavior: async () => { }, open },
         storage: {
             local: { get: async () => ({ ...saved }), set: async data => Object.assign(saved, data), remove: async () => { } },
             session: { get: async () => ({}), set: async () => { } },
@@ -21,14 +22,58 @@ function worker(saved = {}) {
             id: ID,
             getURL: url,
             onConnect: ev(),
+            onMessage: { addListener: (listener) => { onMessage = listener; } },
             connectNative: () => ({ postMessage: (m) => sent.push(m), onMessage: ev(), onDisconnect: ev() }),
         },
         windows: { create: async () => ({ id: 1 }), update: async () => { }, remove: async () => { }, onRemoved: ev() },
     };
     const c = load(["background.js"], { chrome, crypto: { randomUUID: () => "s1" } });
     c.sent = sent;
+    c.onMessage = onMessage;
     return c;
 }
+
+const launch = { type: "open_wallet_panel" };
+const demoSender = {
+    id: ID, frameId: 0, origin: "http://localhost:4321",
+    url: "http://localhost:4321/demo/", tab: { windowId: 7 },
+};
+
+test("the local demo opens the existing side panel without sending a native message", async () => {
+    const opened = [];
+    const c = worker({}, async (options) => { opened.push(options.windowId); });
+    const startup = c.sent.slice();
+    const result = await new Promise((resolve) => {
+        assert.equal(c.onMessage(launch, demoSender, resolve), true);
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(opened, [7]);
+    assert.deepEqual(c.sent, startup);
+});
+
+test("the launch handler ignores other senders, pages and payloads", () => {
+    const c = worker({}, () => assert.fail("unexpected panel open"));
+    const startup = c.sent.slice();
+    const reply = () => assert.fail("unexpected reply");
+    for (const sender of [
+        { ...demoSender, id: "other" },
+        { ...demoSender, frameId: 1 },
+        { ...demoSender, origin: "http://localhost:4322", url: "http://localhost:4322/demo/" },
+        { ...demoSender, origin: "https://garuda.example", url: "https://garuda.example/demo/" },
+        { ...demoSender, url: "http://localhost:4321/about/" },
+        { ...demoSender, tab: undefined },
+    ]) {
+        assert.equal(c.onMessage(launch, sender, reply), undefined);
+    }
+    assert.equal(c.onMessage({ ...launch, text: "pay" }, demoSender, reply), undefined);
+    assert.deepEqual(c.sent, startup);
+});
+
+test("a Chrome launch failure returns a fallback response", async () => {
+    const c = worker({}, async () => { throw new Error("side panel unavailable"); });
+    const result = await new Promise((resolve) => c.onMessage(launch, demoSender, resolve));
+    assert.equal(result.ok, false);
+});
 
 test("hideUrls keeps only scheme and host of a URL (D125)", () => {
     const c = worker();
@@ -57,6 +102,36 @@ test("trusted accepts only the extension's own pages, each in its own role", () 
 const PROMPT = { type: "prompt", id: "p1", re: "u1", prompt: { kind: "approve", card: {} } };
 const ANSWER = { t: "answer", re: "p1", answer: { kind: "secret", secret: "pw" } };
 const answers = (c) => c.sent.filter((m) => m.type === "answer");
+
+// regression: D252
+test("cancel targets only the current cancellable chat turn", () => {
+    const c = worker();
+    const cancel = { t: "cancel_turn" };
+    const requests = () => c.sent.filter((m) => m.type === "cancel_turn");
+    c.onView("panel", { t: "user_text", text: "show my balance" });
+    const first = c.sent.at(-1).id;
+    c.onView("panel", cancel);
+    assert.equal(requests().length, 0, "an older host has no cancel capability");
+    c.onHost({ type: "turn_state", re: first, cancellable: true });
+    c.onView("approve", cancel);
+    assert.equal(requests().length, 0);
+    c.onView("panel", { ...cancel, re: "wrong" });
+    c.onView("panel", cancel);
+    assert.deepEqual(requests().map((m) => m.re), [first]);
+    c.onHost({ type: "idle", re: "stale", cancelled: true });
+    assert.equal(c.get("state.thinking"), true);
+    c.onHost({ type: "idle", re: first, cancelled: true });
+    assert.equal(c.get("state.thinking"), false);
+    assert.equal(c.get("events.at(-1).m.text"), "Request cancelled.");
+    c.onView("panel", { t: "zk_turn", text: "try again" });
+    const second = c.sent.at(-1).id;
+    c.onHost({ type: "turn_state", re: second, cancellable: true });
+    c.onHost({ ...PROMPT, re: second });
+    c.onView("panel", cancel);
+    assert.equal(requests().length, 1, "the open approval takes precedence");
+    c.onHost({ type: "turn_state", re: second, cancellable: false });
+    c.onHost({ type: "idle", re: second });
+});
 
 test("only the approval window answers, and only the open prompt", () => {
     const c = worker();
@@ -135,21 +210,13 @@ test("a connected engine without Chain Tor support gets no privacy writes", asyn
     assert.equal(c.sent.length, before);
 });
 
-async function hostPrivacy(c, requestType, reply) {
-    const request = c.sent.at(-1);
-    assert.equal(request.type, requestType);
-    c.onHost({ re: request.id, ...reply });
-    await nextTask();
-    return request;
-}
-
 test("privacy changes preserve routing when Chain Tor approval is declined", async () => {
     const saved = {};
     const c = worker(saved);
     await c.get("loaded");
     c.get('setState({ ready: {tor: true} })');
     const change = c.onView("panel", { t: "privacy_set", mode: "regular" });
-    await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: true } });
+    await nextTask();
     const request = c.sent.at(-1);
     assert.equal(request.action, "chain_tor");
     assert.equal(request.args.on, false);
@@ -163,32 +230,19 @@ test("privacy changes preserve routing when Chain Tor approval is declined", asy
     assert.equal(c.sent.some(m => m.type === "model_tor"), false);
 });
 
-test("a partial privacy change is saved for retry and Maximum routes chat to zkAPI", async () => {
-    const saved = {};
-    const c = worker(saved);
-    await c.get("loaded");
-    c.get('setState({ ready: {tor: false} })');
-    const change = c.onView("panel", { t: "privacy_set", mode: "maximum" });
-    await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
-    assert.equal(c.sent.at(-1).args.on, true);
-    await hostPrivacy(c, "action", { type: "done", ok: true });
-    assert.equal(c.sent.at(-1).on, true);
-    await hostPrivacy(c, "model_tor", { type: "model_settings", ok: false });
-    await change;
-    assert.equal(saved.extension_privacy.pending, "maximum");
-    assert.equal(c.get("state.privacy.blocked"), true);
+// regression: policy-engine D231
+test("an interrupted privacy change resumes with the engine's Tor preference", async () => {
+    const saved = { extension_privacy: { pending: "maximum" } };
     const reopened = worker(saved);
     await reopened.get("loaded");
     reopened.onHost({type: "ready", tor: true});
     await nextTask();
-    await hostPrivacy(reopened, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
     assert.equal(reopened.get("state.privacy.blocked"), true);
     reopened.onView("panel", { t: "user_text", text: "Hello" });
     assert.equal(reopened.sent.some(m => m.type === "user_text"), false);
     const retry = reopened.onView("panel", { t: "privacy_set", mode: "maximum" });
-    await hostPrivacy(reopened, "model_get", { type: "model_settings", ok: true, settings: { tor: false } });
-    await hostPrivacy(reopened, "model_tor", { type: "model_settings", ok: true, settings: { tor: true } });
     await retry;
+    assert.equal(reopened.sent.some(m => m.type === "model_get" || m.type === "model_tor"), false);
     assert.equal(saved.extension_privacy.mode, "maximum");
     assert.equal(saved.extension_privacy.pending, undefined);
     reopened.onView("panel", { t: "user_text", text: "Hello" });
@@ -201,11 +255,8 @@ test("applied Enhanced and Regular use the configured models even with a legacy 
         const c = worker(saved);
         await c.get("loaded");
         c.get(`setState({ ready: {tor: ${tor}} })`);
-        const change = c.onView("panel", { t: "privacy_set", mode });
-        await hostPrivacy(c, "model_get", { type: "model_settings", ok: true, settings: { tor: !tor } });
-        assert.equal(c.sent.at(-1).on, tor);
-        await hostPrivacy(c, "model_tor", { type: "model_settings", ok: true, settings: { tor } });
-        await change;
+        await c.onView("panel", { t: "privacy_set", mode });
+        assert.equal(c.sent.some(m => m.type === "model_tor"), false);
         assert.equal(saved.extension_privacy.mode, mode);
         c.onView("panel", { t: "zk_turn", text: "Hello" });
         assert.equal(c.sent.at(-1).type, "user_text");

@@ -74,7 +74,7 @@ pipeline/
                          (the safety table, DOCUMENT-SAFETY.md), sanitize.py, __main__.py (child-process entry)
     web/                 urls.py, fetch.py, browser.py (Playwright Chromium), page.py, normalize.py, prepare.py (WEB.md)
     paste/               terminal.py (bracketed paste, burst timing), prepare.py (PASTE.md)
-  ocr/extract.py         text and lines from PDFs, images, Office files
+  ocr/extract.py         text and lines from PDFs, images, text files
   injection/             classifier.py (prompt-injection scan), model_dir.py, download.py (fetches the pinned model)
   gate/release.py        the release gate
   engine/

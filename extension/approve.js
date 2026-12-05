@@ -163,16 +163,19 @@ function renderApprove(p) {
     }
     main.append(row("Total", `${c.total_eth} ETH + gas up to ${c.max_fee_eth} ETH`));
 
+    // A Ledger signs it (D227): no password here; the device shows each transaction to confirm.
+    const ledger = c.signer === "ledger";
     const pw = passwordField(`Keystore password for ${c.payer_name}`);
     const tries = triesLine(p);
     const err = el("div", "tries");
-    main.append(pw.wrap);
+    if (ledger) main.append(el("div", "banner", "Approve here, then check and confirm each transaction on your Ledger."));
+    else main.append(pw.wrap);
     if (tries) main.append(tries);
     main.append(err);
 
     const go = () => {
-        const secret = pw.input.value;
-        if (!secret) { err.textContent = "Type the keystore password."; return; }
+        const secret = ledger ? "" : pw.input.value;
+        if (!secret && !ledger) { err.textContent = "Type the keystore password."; return; }
         const tags = [];
         for (const e of edits) {
             const t = e.read();
@@ -183,9 +186,11 @@ function renderApprove(p) {
         answer(tags.length ? { kind: "approve", secret, tags } : { kind: "secret", secret });
     };
     pw.input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-    main.append(actions(btn("Decline", "", () => answer({ kind: "cancel" })), btn("Approve and sign", "primary", go)));
-    main.append(el("div", "fine", "The password goes only to your wallet engine. It is never sent to the assistant."));
-    pw.input.focus();
+    main.append(actions(btn("Decline", "", () => answer({ kind: "cancel" })), btn(ledger ? "Approve, then sign on Ledger" : "Approve and sign", "primary", go)));
+    if (!ledger) {
+        main.append(el("div", "fine", "The password goes only to your wallet engine. It is never sent to the assistant."));
+        pw.input.focus();
+    }
 }
 
 function tagPicker(pay, index, tagNames, edits) {

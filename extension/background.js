@@ -9,6 +9,25 @@
  */
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message?.type !== "open_wallet_panel" || Object.keys(message).length !== 1) return;
+    const windowId = sender.tab?.windowId;
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0
+        || sender.origin !== "http://localhost:4321" || !Number.isInteger(windowId)) return;
+    if (sender.url?.split(/[?#]/, 1)[0] !== "http://localhost:4321/demo/") return;
+
+    // Open before any await to preserve Chrome's user gesture.
+    if (!chrome.sidePanel.open) {
+        reply({ ok: false });
+        return;
+    }
+    chrome.sidePanel.open({ windowId }).then(
+        () => reply({ ok: true }),
+        () => reply({ ok: false }),
+    );
+    return true;
+});
+
 const HOST = "com.ef.wallet";
 const EVENTS_MAX = 300;
 const HISTORY_TURNS = 10;
@@ -25,6 +44,7 @@ let events = []; // the open conversation's display records
 let sessions = { active: null, items: {} };
 let state = { conn: "connecting", why: "", ready: null, prompt: null, thinking: false, open: false, steps: [] };
 let thinkTimer = null;
+let activeTurn = null;
 let approveWin = null;
 let approveOpening = null;
 const panelBounds = new Map();
@@ -34,7 +54,6 @@ const modelReads = new Map();
 const setupActions = new Map();
 const privacyRequests = new Map();
 let privacyRecord = {};
-let privacyModel = null;
 let privacyChanging = false;
 let privacyTarget = null;
 let privacyError = "";
@@ -213,7 +232,10 @@ function thinking(on) {
     clearTimeout(thinkTimer);
     // A safety net only: the host's `idle` ends a turn. It restarts at every step, so a plan waiting
     // on approvals, or a local model still thinking, keeps the composer closed.
-    if (on) thinkTimer = setTimeout(() => setState({ thinking: false, steps: [] }), 300000);
+    if (on) thinkTimer = setTimeout(() => {
+        activeTurn = null;
+        setState({ thinking: false, steps: [], cancellable: false, cancelling: false });
+    }, 300000);
     setState({ thinking: on });
 }
 
@@ -242,8 +264,8 @@ function publishPrivacy() {
     const { mode, pending } = privacyRecord;
     const chain = state.ready?.tor ?? null;
     const target = mode === "regular" ? false : true;
-    const mismatch = !!mode && (chain !== target || privacyModel !== target);
-    setState({ privacy: { mode, pending, chain, model: privacyModel, changing: privacyChanging, target: privacyTarget,
+    const mismatch = !!mode && chain !== target;
+    setState({ privacy: { mode, pending, chain, model: chain, changing: privacyChanging, target: privacyTarget,
         blocked: privacyChanging || !!pending || mismatch, error: privacyError } });
 }
 
@@ -264,21 +286,6 @@ function privacyRequest(message) {
     });
 }
 
-async function refreshPrivacy() {
-    if (!state.ready || privacyChanging) return;
-    const connection = port;
-    const record = privacyRecord;
-    try {
-        const reply = await privacyRequest({ type: "model_get" });
-        if (port !== connection || privacyChanging || record !== privacyRecord) return;
-        privacyModel = reply.ok && typeof reply.settings?.tor === "boolean" ? reply.settings.tor : null;
-    } catch {
-        if (port !== connection || privacyChanging || record !== privacyRecord) return;
-        privacyModel = null;
-    }
-    publishPrivacy();
-}
-
 async function changePrivacy(mode) {
     if (!state.ready) return toast("Connect to the wallet to change privacy mode.");
     if (typeof state.ready.tor !== "boolean") return toast("Update the wallet companion to change privacy modes.");
@@ -290,12 +297,6 @@ async function changePrivacy(mode) {
     const previous = privacyRecord;
     const on = mode !== "regular";
     try {
-        const model = await privacyRequest({ type: "model_get" });
-        if (model.type === "notice" || (model.ok && typeof model.settings?.tor !== "boolean")) {
-            throw Error("Update the wallet companion to change privacy modes.");
-        }
-        if (!model.ok) throw Error(model.message || "Could not read the wallet’s privacy settings.");
-        privacyModel = model.settings.tor;
         const pending = { ...previous, pending: mode };
         await chrome.storage.local.set({ [PRIVACY_KEY]: pending });
         privacyRecord = pending;
@@ -309,11 +310,6 @@ async function changePrivacy(mode) {
             }
             if (!state.ready) throw Error("The wallet disconnected. Reconnect and retry the privacy change.");
             state = { ...state, ready: { ...state.ready, tor: on } };
-        }
-        if (privacyModel !== on) {
-            const result = await privacyRequest({ type: "model_tor", on });
-            if (!result.ok || result.settings?.tor !== on) throw Error("Could not update Tor for remote models. Retry the privacy change.");
-            privacyModel = on;
         }
         if (state.ready?.tor !== on) throw Error("Chain routing changed. Retry the privacy change.");
         await chrome.storage.local.set({ [PRIVACY_KEY]: { mode } });
@@ -342,6 +338,8 @@ function connect() {
     p.onDisconnect.addListener(() => {
         const why = chrome.runtime.lastError?.message || "closed";
         port = null;
+        activeTurn = null;
+        clearTimeout(thinkTimer);
         const hadPrompt = !!state.prompt;
         reads.clear();
         for (const target of modelReads.values()) {
@@ -357,8 +355,7 @@ function connect() {
             request.reject(Error("The wallet disconnected. Reconnect and retry the privacy change."));
         }
         privacyRequests.clear();
-        privacyModel = null;
-        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
+        setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [], cancellable: false, cancelling: false });
         publishPrivacy();
         closeApprove();
         if (hadPrompt) pushEvent({ t: "host", m: { type: "notice", text: "The connection to the wallet closed, so the open approval ended. Nothing was sent." } });
@@ -413,10 +410,7 @@ function onHost(m) {
         const first = !state.ready;
         setState({ ready: m });
         publishPrivacy();
-        if (first) loaded.then(() => {
-            publishPrivacy();
-            refreshPrivacy();
-        });
+        if (first) loaded.then(publishPrivacy);
     } else if (m.type === "stage") {
         if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
@@ -432,16 +426,28 @@ function onHost(m) {
         setState({ prompt: closing || state.prompt ? null : state.prompt, open: false, steps: [] });
         pushEvent({ t: "host", m });
         closeApprove();
+    } else if (m.type === "turn_state") {
+        if (activeTurn === m.re) setState({ cancellable: m.cancellable === true });
+    } else if (m.type === "turn_cancel_rejected") {
+        if (activeTurn === m.re && state.cancelling) setState({ cancelling: false });
     } else if (m.type === "idle") {
+        if (m.re !== activeTurn) return;
+        activeTurn = null;
+        setState({ cancellable: false, cancelling: false });
         thinking(false);
         if (!state.open) setState({ steps: [] });
+        if (m.cancelled === true) pushEvent({ t: "host", m: { type: "notice", text: "Request cancelled." } });
     } else if (m.type === "assistant" || m.type === "notice" || m.type === "submitted" || m.type === "networks") {
         if (m.type === "submitted") {
             if (state.thinking) thinking(true);
             setState({ open: true });
             addStep("sub:" + (m.intent || "request"));
         }
-        if (m.type === "notice") thinking(false);
+        if (m.type === "notice" && (!activeTurn || m.re === activeTurn)) {
+            activeTurn = null;
+            setState({ cancellable: false, cancelling: false });
+            thinking(false);
+        }
         pushEvent({ t: "host", m });
     }
 }
@@ -582,7 +588,7 @@ function onView(role, m, source) {
             }
             return;
         }
-        if (m.t === "privacy_get") return refreshPrivacy();
+        if (m.t === "privacy_get") return publishPrivacy();
         if (m.t === "privacy_set" && PRIVACY_MODES.includes(m.mode)) return changePrivacy(m.mode);
         if (m.t === "setup_network" && typeof m.id === "string" && ["sepolia", "ephemery", "hoodi", "anvil"].includes(m.network)) {
             if (busy()) return source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Finish the open request first." });
@@ -609,7 +615,11 @@ function onView(role, m, source) {
                 modelReads.delete(id);
                 source.postMessage({ k: "model_settings", tag: m.id, ok: false, message: "Not connected to the wallet." });
             }
+        } else if (m.t === "cancel_turn") {
+            if (activeTurn && state.cancellable && !state.cancelling && !state.open && !state.prompt &&
+                toHost({ type: "cancel_turn", id: nid("u"), re: activeTurn })) setState({ cancelling: true });
         } else if ((m.t === "user_text" || m.t === "zk_turn") && typeof m.text === "string" && m.text.trim()) {
+            if (busy()) return toast("Finish the open request first.");
             if (state.privacy?.blocked || privacyRecord.pending) return toast("Finish applying a privacy mode before sending a message.");
             const text = m.text.trim().slice(0, 4000);
             const files = Array.isArray(m.files)
@@ -630,7 +640,8 @@ function onView(role, m, source) {
                 pushEvent({ t: "host", m: { type: "notice", text: "Not connected to the wallet yet." } });
                 return;
             }
-            setState({ steps: [] });
+            activeTurn = msg.id;
+            setState({ steps: [], cancellable: false, cancelling: false });
             thinking(true);
             pushEvent({ t: "user", text: hideUrls(text), files: files.map((f) => f.filename), n: typeof m.n === "number" ? m.n : undefined });
         } else if (m.t === "read" && typeof m.id === "string" && m.id.length < 40) {

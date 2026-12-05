@@ -37,7 +37,7 @@ from ..readers.paste.terminal import Segment
 from ..ui import UI
 from .intake import split_input
 
-SUPPORTED_DOCS = {".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp",
+SUPPORTED_DOCS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp",
                   ".txt", ".md", ".csv", ".tsv"}
 WEB_TIMEOUT = 180.0
 PASTE_TIMEOUT = 300.0
@@ -110,9 +110,11 @@ class Session:
         self.unusable.clear()
         self.documents = {handle: doc for handle, doc in self.documents.items() if handle.startswith("$doc")}
 
-    def remove_documents(self) -> None:
-        """Detach explicitly attached files while retaining sources in conversation turns."""
-        self.documents = {handle: doc for handle, doc in self.documents.items() if not handle.startswith("$doc")}
+    def remove_documents(self, handle: str | None = None) -> None:
+        """Detach explicitly attached files, or only `handle`, while retaining sources in
+        conversation turns. Handles are never reused, so the other files keep theirs."""
+        self.documents = {h: doc for h, doc in self.documents.items()
+                          if not (h == handle if handle else h.startswith("$doc"))}
 
     def ingest(self, raw: str | list[Segment]) -> str | None:
         """Raw user input -> masked text, or raise. The raw text goes no further than this.

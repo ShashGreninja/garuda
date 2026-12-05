@@ -27,6 +27,13 @@ struct Peer {
     files: HashMap<String, Value>,
 }
 
+struct PendingTurn {
+    hello_id: String,
+    segments: Value,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+}
+
 enum Item {
     Submit(Value, Vec<String>),
     Check(Value, Vec<Item>, Vec<Item>),
@@ -39,11 +46,13 @@ pub(super) struct State {
     fallback_pending: bool,
     launch: Launch,
     ready: Option<Value>,
+    pending_turn: Option<PendingTurn>,
     peer: Option<Peer>,
     /// Garuda's Ollama, started while the host runs (policy-engine D194).
     ollama: camel_helper::Ollama,
     pub(super) reset: bool,
     uid: String,
+    cancellable: bool,
     turn_id: String,
     query: Option<(String, String)>,
     confirm: Option<(String, String)>,
@@ -103,6 +112,7 @@ impl State {
             fallback_pending: false,
             launch,
             ready: None,
+            pending_turn: None,
             peer: None,
             ollama: camel_helper::Ollama::new(
                 camel_models::GARUDA_OLLAMA_BIN,
@@ -111,6 +121,7 @@ impl State {
             ),
             reset: false,
             uid: String::new(),
+            cancellable: false,
             turn_id: String::new(),
             query: None,
             confirm: None,
@@ -148,7 +159,14 @@ fn assistant(s: &Shared, text: &str, error: bool) {
 }
 
 fn finish(s: &mut Shared) {
+    finish_turn(s, false);
+}
+
+fn finish_turn(s: &mut Shared, cancelled: bool) {
     s.turn = false;
+    s.camel.cancellable = false;
+    s.camel.pending_turn = None;
+    s.camel.turn_id.clear();
     s.camel.plan.clear();
     s.camel.condition = None;
     s.camel.intents.clear();
@@ -165,7 +183,26 @@ fn finish(s: &mut Shared) {
         log(&format!("CaMeL result feedback: {e:#}"));
         s.camel.peer = None;
     }
-    to_chrome(&json!({"type":"idle","re":s.camel.uid}));
+    let mut idle = json!({"type":"idle","re":s.camel.uid});
+    if cancelled {
+        idle["cancelled"] = json!(true);
+    }
+    to_chrome(&idle);
+}
+
+pub(super) fn cancel_turn(s: &mut Shared, re: &str) -> bool {
+    if !s.turn
+        || !s.camel.cancellable
+        || s.camel.uid != re
+        || s.busy.is_some()
+        || s.camel.confirm.is_some()
+    {
+        return false;
+    }
+    s.camel.peer = None;
+    s.camel.otel_code("E_CANCELLED");
+    finish_turn(s, true);
+    true
 }
 
 fn fail(s: &mut Shared, message: &str) {
@@ -211,7 +248,7 @@ fn stored_models(dir: &std::path::Path) -> Result<Models> {
 /// Fixed settings operations; model credentials are never included in the reply.
 pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
     let dir = model_dir().context("model settings directory unavailable")?;
-    let writes = matches!(m["type"].as_str(), Some("model_set" | "model_tor"));
+    let writes = matches!(m["type"].as_str(), Some("model_set"));
     if writes {
         ensure!(!s.turn && s.busy.is_none(), "finish the open request first");
     }
@@ -224,10 +261,7 @@ pub(super) fn model_settings(s: &mut Shared, m: &Value) -> Result<Value> {
 
 fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
     let mut models = stored_models(dir)?;
-    if m["type"] == "model_tor" {
-        models.tor = m["on"].as_bool().context("say on or off")?;
-        models.save(dir)?;
-    } else if m["type"] == "model_set" {
+    if m["type"] == "model_set" {
         let role = m["role"].as_str().context("choose a role")?;
         ensure!(role == "planner" || role == "extractor", "unknown role");
         let provider = m["provider"].as_str().context("choose a provider")?;
@@ -274,9 +308,7 @@ fn model_settings_in(dir: &std::path::Path, m: &Value) -> Result<Value> {
             "has_key": camel_models::key(dir, &role.provider).is_some()
         })
     };
-    Ok(
-        json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show), "tor": models.tor}),
-    )
+    Ok(json!({"planner": show(&models.planner), "extractor": models.extractor.as_ref().map(show)}))
 }
 
 fn configure_fallback(config: &mut Value, model: &str) {
@@ -290,16 +322,19 @@ fn configure_fallback(config: &mut Value, model: &str) {
 
 // A managed Ollama used only as fallback can warm up without holding the remote primary.
 // The pipeline reports an unavailable local backend if it actually tries the fallback.
-fn prepare_ollama(
-    config: &Value,
-    wait: bool,
-    start: impl FnOnce(bool) -> Result<()>,
-) -> Result<()> {
-    let primary_is_local = ["pllm", "qllm"]
+fn primary_is_local(config: &Value) -> bool {
+    ["pllm", "qllm"]
         .iter()
-        .any(|role| config[role]["primary"]["backend"] == "local");
-    let result = start(wait && primary_is_local);
-    if primary_is_local { result } else { Ok(()) }
+        .any(|role| config[role]["primary"]["backend"] == "local")
+}
+
+fn prepare_ollama(config: &Value, start: impl FnOnce() -> Result<()>) -> Result<()> {
+    let result = start();
+    if primary_is_local(config) {
+        result
+    } else {
+        Ok(())
+    }
 }
 
 fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
@@ -315,6 +350,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
             .map_err(anyhow::Error::msg)?;
     }
     let mut config = models.to_config(dir.as_deref(), &s.camel.safety, &json!(wallet));
+    camel_models::configure_tor(&mut config, ready["tor"].as_bool().unwrap_or(true));
     configure_fallback(&mut config, &s.camel.fallback_model);
     config["local"]["timeout"] = json!(240);
     let epoch = s.n + 1;
@@ -328,7 +364,7 @@ fn start_peer(sh: &Sh, s: &mut Shared, wallet: Option<String>) -> Result<()> {
         None
     };
     // Starting now, without waiting: it is usually up by the first turn.
-    prepare_ollama(&config, false, |wait| s.camel.ollama.ensure(&config, wait))?;
+    prepare_ollama(&config, || s.camel.ollama.ensure(&config, false))?;
     let launch = &s.camel.launch;
     let cmd = launch.command(&session.0, &camel_helper::ports(&config))?;
     let (tx, rx) = mpsc::channel();
@@ -382,6 +418,8 @@ pub(super) fn start_turn(
 ) {
     s.camel.uid = uid.to_owned();
     s.turn = true;
+    s.camel.cancellable = true;
+    to_chrome(&json!({"type":"turn_state","re":uid,"cancellable":true}));
     let (safety, fallback, zk) = settings;
     if std::mem::take(&mut s.camel.reset)
         || s.camel.safety != safety
@@ -393,11 +431,38 @@ pub(super) fn start_turn(
         s.camel.zk = zk;
         s.camel.fallback_model = fallback.to_owned();
     }
+    if zk {
+        run_turn(sh, s, segments, wallet, attachments);
+        return;
+    }
+
+    // The TUI can change Tor while the browser is open. Ask the engine before inference.
+    let hello_id = next_id(s, "ct:");
+    if let Err(e) = send_engine(s, &json!({"type":"hello","id":hello_id,"version":2})) {
+        log(&format!("refreshing CaMeL routing: {e:#}"));
+        fail(s, "Could not read the wallet's Tor preference.");
+        return;
+    }
+    s.camel.pending_turn = Some(PendingTurn {
+        hello_id,
+        segments,
+        wallet,
+        attachments,
+    });
+}
+
+fn run_turn(
+    sh: &Sh,
+    s: &mut Shared,
+    segments: Value,
+    wallet: Option<String>,
+    attachments: Vec<Value>,
+) {
     if let Err(e) = queue_turn(sh, s, segments, wallet, attachments) {
         log(&format!("starting CaMeL turn: {e:#}"));
         fail(
             s,
-            if zk {
+            if s.camel.zk {
                 "zkAPI unavailable. In the zkAPI tab, check components and start the configured client or open setup, then retry your message."
             } else {
                 "Could not start the CaMeL turn. Check the native host setup and extension model settings."
@@ -426,6 +491,14 @@ fn queue_turn(
         let mut config =
             peer.models
                 .to_config(model_dir().as_deref(), &s.camel.safety, &json!(wallet));
+        camel_models::configure_tor(
+            &mut config,
+            s.camel
+                .ready
+                .as_ref()
+                .and_then(|r| r["tor"].as_bool())
+                .unwrap_or(true),
+        );
         configure_fallback(&mut config, &s.camel.fallback_model);
         if let Some(proxy) = &peer.proxy {
             crate::zk::configure(&mut config, proxy.path());
@@ -462,14 +535,39 @@ fn queue_turn(
             .send(json!({"type":"attach","id":id,"path":path,"name":name,"private":private}))?;
         peer.attaching.insert(id, attachment);
     }
-    // Only a local primary waits for a cold start before the turn.
-    let config = &s
+    let peer = s.camel.peer.as_ref().context("missing pipeline peer")?;
+    let config = &peer.config;
+    prepare_ollama(config, || s.camel.ollama.ensure(config, false))?;
+    if let Some(host) = s
         .camel
-        .peer
-        .as_ref()
-        .context("missing pipeline peer")?
-        .config;
-    prepare_ollama(config, true, |wait| s.camel.ollama.ensure(config, wait))?;
+        .ollama
+        .wait_host(config)
+        .filter(|_| primary_is_local(config))
+    {
+        let generation = peer.helper.epoch;
+        let sh = sh.clone();
+        std::thread::spawn(move || {
+            let ready = camel_helper::Ollama::wait_until_ready(&host);
+            let mut s = sh.lock().unwrap();
+            if !s.camel.cancellable
+                || s.camel.peer.as_ref().map(|peer| peer.helper.epoch) != Some(generation)
+            {
+                return;
+            }
+            if let Err(e) = ready.and_then(|()| send_turn(&mut s, segments)) {
+                log(&format!("starting CaMeL turn: {e:#}"));
+                fail(
+                    &mut s,
+                    "Could not start the CaMeL turn. Check the local model settings.",
+                );
+            }
+        });
+        return Ok(());
+    }
+    send_turn(s, segments)
+}
+
+fn send_turn(s: &mut Shared, segments: Value) -> Result<()> {
     let id = next_id(s, "w:");
     s.camel.turn_id = id.clone();
     let mut turn = json!({"type":"turn","id":id,"segments":segments});
@@ -489,11 +587,44 @@ fn queue_turn(
     send(s, turn)
 }
 
-pub(super) fn ready(s: &mut Shared, ready: Value) {
+pub(super) fn stale_ready(s: &Shared, re: &str) -> bool {
+    re.starts_with("ct:")
+        && !s
+            .camel
+            .pending_turn
+            .as_ref()
+            .is_some_and(|turn| turn.hello_id == re)
+}
+
+pub(super) fn ready(sh: &Sh, s: &mut Shared, ready: Value) -> bool {
+    let for_turn = s
+        .camel
+        .pending_turn
+        .as_ref()
+        .is_some_and(|turn| ready["re"] == turn.hello_id);
+    if let Some(peer) = &s.camel.peer {
+        let mut config = peer.config.clone();
+        camel_models::configure_tor(&mut config, ready["tor"].as_bool().unwrap_or(true));
+        if config["proxy"] != peer.config["proxy"] {
+            // The port is part of the child's sandbox. Restart before sending the next turn.
+            if for_turn || !s.turn {
+                s.camel.peer = None;
+            } else {
+                s.camel.reset = true;
+            }
+        }
+    }
     s.camel.ready = Some(ready.clone());
     if s.camel.peer.is_some() && send(s, json!({"type":"ready","ready":ready})).is_err() {
+        s.camel.pending_turn = None;
         fail(s, "The CaMeL session ended. Try again.");
+        return for_turn;
     }
+    if for_turn {
+        let turn = s.camel.pending_turn.take().expect("matched pending turn");
+        run_turn(sh, s, turn.segments, turn.wallet, turn.attachments);
+    }
+    for_turn
 }
 
 fn answered(s: &mut Shared, re: &str) -> Result<()> {
@@ -560,7 +691,12 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
             s.camel.confirm = Some((prompt, id));
         }
         FromPipe::Query { id, mut query } => {
-            if !s.turn || s.camel.query.is_some() || !allowed_query(&query) {
+            let active_chain = s
+                .camel
+                .ready
+                .as_ref()
+                .and_then(|ready| ready["chain_id"].as_u64());
+            if !s.turn || s.camel.query.is_some() || !allowed_query(&query, active_chain) {
                 return send(
                     s,
                     json!({"type":"done","re":id,"ok":false,"code":"refused","message":"That grounding query is unavailable."}),
@@ -589,6 +725,8 @@ fn receive(s: &mut Shared, message: FromPipe) -> Result<()> {
         FromPipe::Reply { re, reply, attach } => {
             ensure!(s.turn && re == s.camel.turn_id, "unexpected turn reply");
             answered(s, &re)?;
+            s.camel.cancellable = false;
+            to_chrome(&json!({"type":"turn_state","re":s.camel.uid,"cancellable":false}));
             if let Err(e) = released(s, reply, attach) {
                 assistant(
                     s,
@@ -895,6 +1033,18 @@ fn submit(s: &mut Shared, mut frame: Value, intent: &str, intents: Vec<String>) 
 }
 
 pub(super) fn engine_private(s: &mut Shared, ty: &str, re: &str, message: &Value) -> bool {
+    if re.starts_with("ct:") {
+        if ty == "done"
+            && s.camel
+                .pending_turn
+                .as_ref()
+                .is_some_and(|turn| turn.hello_id == re)
+        {
+            s.camel.pending_turn = None;
+            fail(s, "Could not read the wallet's Tor preference.");
+        }
+        return true;
+    }
     if re.starts_with("cq:") {
         if ty == "done" && s.camel.query.as_ref().is_some_and(|(id, _)| id == re) {
             let (_, pid) = s.camel.query.take().unwrap();
@@ -978,19 +1128,9 @@ mod model_settings_tests {
             "pllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
             "qllm": {"primary": {"backend": "remote"}, "fallback": {"backend": "local"}},
         });
-        for wait in [false, true] {
-            prepare_ollama(&config, wait, |wait| {
-                assert!(!wait);
-                bail!("Ollama is unavailable");
-            })
-            .unwrap();
-        }
+        prepare_ollama(&config, || bail!("Ollama is unavailable")).unwrap();
         config["qllm"]["primary"]["backend"] = json!("local");
-        let err = prepare_ollama(&config, true, |wait| {
-            assert!(wait);
-            bail!("Ollama is unavailable");
-        })
-        .unwrap_err();
+        let err = prepare_ollama(&config, || bail!("Ollama is unavailable")).unwrap_err();
         assert_eq!(err.to_string(), "Ollama is unavailable");
     }
 
@@ -1039,20 +1179,15 @@ mod model_settings_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    // regression: policy-engine D231
     #[test]
-    fn model_tor_persists_without_changing_model_roles() {
+    fn model_settings_have_no_tor_switch() {
         let session = Session::new().unwrap();
         let dir = &session.0;
         let get = json!({"type":"model_get"});
         let before = model_settings_in(dir, &get).unwrap();
-        assert_eq!(before["tor"], false);
-        let saved = model_settings_in(dir, &json!({"type":"model_tor","on":true})).unwrap();
-        assert_eq!(saved["planner"], before["planner"]);
-        assert_eq!(saved["extractor"], before["extractor"]);
-        assert_eq!(saved["tor"], true);
-        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
-        assert!(model_settings_in(dir, &json!({"type":"model_tor","on":"false"})).is_err());
-        assert_eq!(model_settings_in(dir, &get).unwrap(), saved);
+        assert!(before.get("tor").is_none());
+        // An old panel's `model_tor` changes nothing.
         assert_eq!(
             model_settings_in(dir, &json!({"type":"model_tor","on":false})).unwrap(),
             before

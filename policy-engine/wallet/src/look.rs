@@ -57,7 +57,7 @@ pub fn ascii(symbol: &str) -> &'static str {
     }
 }
 
-// Dark terminal surfaces with a trace of green. The wordmark uses Ownrail's lime and sky.
+// Dark terminal surfaces with a trace of green. The wordmark uses Garuda's lime and sky.
 pub const CANVAS: Color = Color::Rgb(25, 28, 27);
 pub const SURFACE: Color = Color::Rgb(35, 41, 38);
 pub const FOCUS: Color = Color::Rgb(51, 63, 56);

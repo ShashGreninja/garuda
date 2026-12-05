@@ -58,6 +58,10 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 [policy-engine/README.md](policy-engine/README.md) covers the wallet's commands, the model and onboarding steps, and the demo in detail.
 
+[Browser extension](extension/README.md)
+
+![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](docs/images/extension-side-panel.png)
+
 ## Install
 
 [SETUP.md](SETUP.md) covers every prerequisite, both install paths, what to do when something breaks, and how to wipe everything and start again. Since there are no prebuilt packages yet, install from a checkout:
@@ -101,7 +105,7 @@ See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension valid
 | [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
 | [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
-| [`frontend/ownrail/`](frontend/ownrail/) | The project's website (Astro). It isn't part of the wallet |
+| [`frontend/`](frontend/) | The project's website (Astro). It isn't part of the wallet |
 | [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
 The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.

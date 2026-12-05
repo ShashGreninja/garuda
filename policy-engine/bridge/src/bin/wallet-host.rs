@@ -884,11 +884,16 @@ fn handle_engine_line(line: &str, sh: &Sh) {
     let re = m["re"].as_str().unwrap_or("");
     let mut s = sh.lock().unwrap();
     if ty == "ready" {
+        if camel::stale_ready(&s, re) {
+            return;
+        }
         s.network = m["network"]
             .as_str()
             .filter(|n| NETWORKS.contains(n))
             .map(str::to_string);
-        camel::ready(&mut s, m.clone());
+        if camel::ready(sh, &mut s, m.clone()) {
+            return;
+        }
     }
     if camel::engine_private(&mut s, ty, re, &m) {
         return;
@@ -1109,7 +1114,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                 &json!({"type":"model_settings","re":id,"ok":true,"message":"Released the client managed by the extension."}),
             );
         }
-        "model_get" | "model_set" | "model_tor" => {
+        "model_get" | "model_set" => {
             let result = camel::model_settings(&mut s, &m);
             wipe(&mut m);
             match result {
@@ -1117,7 +1122,7 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
                     &json!({"type":"model_settings", "re":id, "ok":true, "settings":settings}),
                 ),
                 Err(_) => to_chrome(&json!({"type":"model_settings", "re":id, "ok":false,
-                    "message": if ty == "model_tor" {"Could not save Model Tor. Finish any open request and try again."} else {"Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."}})),
+                    "message": "Could not save or load model settings. Check the provider, model, URL and API key, and finish any open request."})),
             }
         }
         "hello" => {
@@ -1230,6 +1235,15 @@ fn handle_chrome(raw: &[u8], sh: &Sh) -> Result<(), String> {
             let (_, request) = stamp(&req, "(menu)", now()).map_err(str::to_string)?;
             log(&format!("read {id} -> engine"));
             send_engine(&mut s, &json!({"type":"submit","id":id,"request":request}))?;
+        }
+        "cancel_turn" => {
+            let re = m["re"]
+                .as_str()
+                .filter(|re| browser_id_ok(re))
+                .unwrap_or("");
+            if !camel::cancel_turn(&mut s, re) {
+                to_chrome(&json!({"type":"turn_cancel_rejected","re":re}));
+            }
         }
         "user_text" | "zk_turn" => {
             let text = m["text"].as_str().unwrap_or("").trim().to_string();

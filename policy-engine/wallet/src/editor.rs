@@ -26,6 +26,10 @@ impl Editor {
         self.buf.is_empty()
     }
 
+    pub fn at_end(&self) -> bool {
+        self.cur == self.buf.len()
+    }
+
     pub fn clear(&mut self) {
         self.buf.clear();
         self.cur = 0;

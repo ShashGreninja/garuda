@@ -12,6 +12,53 @@
 //! before it sends it. This is a lexical check of the top level only: anything it can't read
 //! with confidence (a CTE, a compound SELECT, a window function, a join) is left alone.
 
+/// The only history SELECT that the front ends may relay for payment replay.
+pub fn is_payment_history(sql: &str, active_chain: u64) -> bool {
+    let template =
+        include_str!("../../../pipeline/engine/payment_history.sql").replace("\r\n", "\n");
+    let (prefix, tail) = template
+        .trim_end()
+        .split_once("@chain@")
+        .expect("history chain marker");
+    let (middle, suffix) = tail.split_once("@offset@").expect("history offset marker");
+    let Some((chain, offset)) = sql
+        .strip_prefix(prefix)
+        .and_then(|sql| sql.strip_suffix(suffix))
+        .and_then(|sql| sql.split_once(middle))
+    else {
+        return false;
+    };
+    active_chain > 0
+        && active_chain.to_string() == chain
+        && offset.parse::<u32>().is_ok_and(|n| n.to_string() == offset)
+}
+
+#[cfg(test)]
+mod payment_history_tests {
+    use super::is_payment_history;
+
+    #[test]
+    fn only_fixed_payment_history_sql_is_accepted() {
+        let template =
+            include_str!("../../../pipeline/engine/payment_history.sql").replace("\r\n", "\n");
+        let sql = template
+            .trim_end()
+            .replace("@chain@", "31337")
+            .replace("@offset@", "1");
+        assert!(is_payment_history(&sql, 31337));
+        assert!(!is_payment_history(&sql, 11155111));
+        assert!(!is_payment_history("SELECT * FROM transactions", 31337));
+        assert!(!is_payment_history(
+            &sql.replace("OFFSET 1", "OFFSET 1; SELECT 1"),
+            31337
+        ));
+        assert!(!is_payment_history(
+            &sql.replace("31337", "31337 OR 1"),
+            31337
+        ));
+    }
+}
+
 /// What [`aggregate_limit`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AggregateLimit {
