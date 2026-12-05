@@ -1,0 +1,132 @@
+name: Build Garuda Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing garuda-v tag to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment: garuda-release
+    outputs:
+      release_repo: ${{ steps.destination.outputs.repo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+          cache-dependency-path: installer/go.sum
+      - uses: astral-sh/setup-uv@v6
+      - name: Validate tag
+        env:
+          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
+        run: '[[ $GARUDA_RELEASE_TAG =~ ^garuda-v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]'
+      - name: Select the public release repository
+        id: destination
+        env:
+          CONFIGURED_REPO: ${{ vars.GARUDA_PUBLIC_RELEASE_REPOSITORY }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          repo=${CONFIGURED_REPO:-$SOURCE_REPO}
+          [[ $repo =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          if ! curl -fsS "https://api.github.com/repos/$repo" | jq -e '.private == false' >/dev/null; then
+            echo "::error::Set GARUDA_PUBLIC_RELEASE_REPOSITORY to an anonymously accessible GitHub repository"
+            exit 1
+          fi
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+      - name: Check installer
+        working-directory: installer
+        run: go vet ./... && go test ./... && bash ./test-release.sh
+      - name: Fetch the public pinned classifiers
+        run: |
+          uv sync --frozen
+          HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run --no-sync python -I - <<'PY'
+          from pathlib import Path
+
+          from huggingface_hub import hf_hub_download
+          from pipeline.injection import download as doc, web_download as web
+
+          for module, repo, target in (
+              (doc, doc.MODEL, Path("pipeline/injection/models/injection_classifier")),
+              (web, web.REPO, Path("pipeline/injection/models/web_classifier")),
+          ):
+              def download(name, dest, module=module, repo=repo):
+                  return Path(hf_hub_download(
+                      repo, f"{module.SUBFOLDER}/{name}", revision=module.REVISION,
+                      local_dir=dest, token=False,
+                  ))
+              module.ensure_model(target, download=download)
+          PY
+      - name: Build and sign the bundle
+        env:
+          ENGINE: docker
+          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
+          GARUDA_RELEASE_REPOSITORY: ${{ steps.destination.outputs.repo }}
+          GARUDA_SIGNING_PEM: ${{ secrets.GARUDA_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$GARUDA_SIGNING_PEM" ]; then
+            echo "::error::Configure an Ed25519 signing key in the garuda-release environment"
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$GARUDA_SIGNING_PEM" >"$key"
+          unset GARUDA_SIGNING_PEM
+          GARUDA_RELEASE_SIGNING_KEY="$key" installer/build-bundle.sh
+      - name: Verify the shipped file
+        working-directory: installer/dist
+        run: |
+          openssl pkeyutl -verify -pubin -rawin -inkey garuda-release.pub \
+            -in garuda-linux-amd64.run.sha256 -sigfile garuda-linux-amd64.run.sha256.sig
+          sha256sum --strict -c garuda-linux-amd64.run.sha256
+          sh ./garuda-linux-amd64.run --check-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: garuda-linux-amd64
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            installer/dist/install.sh
+            installer/dist/garuda-release.pub
+            installer/dist/garuda-linux-amd64.run*
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: garuda-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: garuda-linux-amd64
+      - name: Create a draft release for compatibility testing
+        env:
+          GH_TOKEN: ${{ needs.build.outputs.release_repo == github.repository && github.token || secrets.GARUDA_PUBLIC_RELEASE_TOKEN }}
+          GH_REPO: ${{ needs.build.outputs.release_repo }}
+          SOURCE_REPO: ${{ github.repository }}
+          GARUDA_RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          verify_tag=()
+          if [[ $GH_REPO == "$SOURCE_REPO" ]]; then
+            verify_tag=(--verify-tag)
+          elif [[ -z $GH_TOKEN ]]; then
+            echo "::error::Set GARUDA_PUBLIC_RELEASE_TOKEN with Contents write access to the public release repository"
+            exit 1
+          fi
+          gh release create "$GARUDA_RELEASE_TAG" "${verify_tag[@]}" --draft \
+            --title "Garuda $GARUDA_RELEASE_TAG" \
+            --notes "Verify the release on the Linux and WSL 2 targets before publishing." \
+            install.sh garuda-release.pub garuda-linux-amd64.run \
+            garuda-linux-amd64.run.sha256 garuda-linux-amd64.run.sha256.sig

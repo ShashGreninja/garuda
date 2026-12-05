@@ -52,9 +52,9 @@ def main() -> None:
     def c(id: str, name: str, version: str, **kw) -> dict:
         return {"id": id, "name": name, "version": version, "source": "upstream", "size_mb": 1, **kw}
 
-    browser_check = ("for b in {dest}/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell; do "
-                     "m=$(ldd \"$b\" | grep 'not found'); [ -z \"$m\" ] || "
-                     "{ echo \"the headless browser is missing system libraries:\"; echo \"$m\"; exit 1; }; done")
+    browser_check = ("set -eu; set -- {dest}/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell; "
+                     "for b in \"$@\"; do [ -x \"$b\" ] || { echo \"Headless Chromium is missing: $b\" >&2; exit 1; }; "
+                     "\"$b\" --version; done")
     comps = [
         c("core", "Garuda wallet: policy engine, wallet, native host", release, dest="/opt/garuda/core", **ours("core.tar.gz")),
         c("cast", "Foundry cast", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),

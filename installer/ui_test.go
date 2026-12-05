@@ -178,12 +178,15 @@ func TestMaximumPrivacyPreviewsTheZkapiSetup(t *testing.T) {
 		return strings.Join(strings.Fields(strings.NewReplacer("│", " ", "┃", " ").Replace(ansi.Strip(m.View()))), " ")
 	}
 	v := plain(m)
-	for _, want := range []string{"What zkAPI setup involves", "Sepolia (test ETH, the default) or mainnet (real ETH)",
+	for _, want := range []string{"What zkAPI setup involves", "Sepolia (test ETH)",
 		"testnet password", "Back that folder up", "network fees are extra", "checks every 5 seconds",
 		"maximum network fee", "wallet's zkAPI panel (F7)", "run garuda again"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("the preview lacks %q:\n%s", want, m.View())
 		}
+	}
+	if strings.Contains(strings.ToLower(v), "mainnet") {
+		t.Error("Maximum privacy offered mainnet")
 	}
 	if strings.Contains(plain(press(m, "left", "left")), "What zkAPI setup involves") {
 		t.Error("the preview shows with regular privacy highlighted")

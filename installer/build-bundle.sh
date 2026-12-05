@@ -44,7 +44,14 @@ fetch() {
   fi
 }
 
-RELEASE=$(date +%Y%m%d)-$(git -C "$R" rev-parse --short HEAD)
+RELEASE=${GARUDA_RELEASE_TAG:-$(date +%Y%m%d)-$(git -C "$R" rev-parse --short HEAD)}
+[[ $RELEASE =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo "Invalid release name" >&2; exit 1; }
+if [[ -n ${GARUDA_RELEASE_SIGNING_KEY:-} ]]; then
+  [[ -z $(git -C "$R" status --porcelain) ]] || { echo "Release builds need a clean checkout" >&2; exit 1; }
+  [[ $(git -C "$R" rev-parse "refs/tags/$RELEASE^{commit}") == "$(git -C "$R" rev-parse HEAD)" ]] ||
+    { echo "Check out the release tag before building" >&2; exit 1; }
+  [[ $# == 0 && $(uname -m) == x86_64 ]] || { echo "Signed releases require the x86-64 local bundle" >&2; exit 1; }
+fi
 if [[ -n $(git -C "$R" status --porcelain -- policy-engine pipeline schemas installer pyproject.toml uv.lock) ]]; then
   echo "note: uncommitted changes; the pipeline comes from HEAD, the binaries from the working tree" >&2
 fi
@@ -67,9 +74,11 @@ done
 
 step "zkAPI source at its pinned commit"
 eval "$(grep -E '^readonly (ZKAPI_SOURCE_COMMIT|ZKAPI_VERSION)=' "$R/policy-engine/scripts/install-zkapi-clientd.sh")"
-git init -q "$W/zksrc"
-git -C "$W/zksrc" fetch -q --depth 1 "$(git -C "$R" remote get-url origin)" "$ZKAPI_SOURCE_COMMIT"
-git -C "$W/zksrc" checkout -q --detach FETCH_HEAD
+if ! git -C "$R" cat-file -e "$ZKAPI_SOURCE_COMMIT^{commit}" 2>/dev/null; then
+  git -C "$R" fetch -q origin "$ZKAPI_SOURCE_COMMIT"
+fi
+mkdir -p "$W/zksrc"
+git -C "$R" archive "$ZKAPI_SOURCE_COMMIT" zkapi-clientd zkapi-walletd | tar -xf - -C "$W/zksrc"
 
 step "Rust binaries in Ubuntu 22.04 (glibc 2.35)"
 mkdir -p "$CACHE/rust"
@@ -82,7 +91,13 @@ mkdir -p "$CACHE/rust"
     cargo build -q --release --locked --manifest-path /src/policy-engine/Cargo.toml --workspace --bins --target-dir /cache/target
     cargo build -q --release --locked --manifest-path /src/policy-engine/bridge/Cargo.toml --target-dir /cache/target-bridge
     cargo build -q --release --locked --manifest-path /zk/zkapi-walletd/Cargo.toml --bin zkapi --target-dir /cache/target-zk'
-newest_glibc() { objdump -T "$1" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1; }
+check_glibc() {
+  local newest
+  newest=$(objdump -T "$1" 2>/dev/null | awk 'match($0, /GLIBC_[0-9.]+/) {print substr($0, RSTART+6, RLENGTH-6)}' | sort -Vu | tail -1) || true
+  [[ -n $newest ]] || return 0 # static executable or object with no glibc version dependency
+  [[ $(printf '%s\n' 2.35 "$newest" | sort -V | tail -1) == 2.35 ]] ||
+    { echo "$1 requires glibc $newest (release maximum is 2.35)" >&2; exit 1; }
+}
 
 step core
 mkdir -p "$W/core"
@@ -103,7 +118,7 @@ cp "$W/zksrc/zkapi-walletd/protocol/setup/v2/"* "$z/share/zkapi-clientd/proof-se
 tar czf "$OUT/zkapi.tar.gz" -C "$z" .
 
 for b in "$W/core/"{policy-engine,wallet,wallet-host} "$z/bin/zkapi-walletd" "$W/cast/cast"; do
-  echo "   $(basename "$b") needs $(newest_glibc "$b")"
+  check_glibc "$b"
 done
 
 step "Python $PY_VERSION"
@@ -125,17 +140,35 @@ for v in $(seq 5 35); do plats+=(--platform "manylinux_2_${v}_x86_64"); done
 tar czf "$OUT/wheels.tar.gz" -C "$W/wheels" .
 
 step "headless browser"
-(cd "$R" && PLAYWRIGHT_BROWSERS_PATH=$W/browsers uv run -q --no-sync python -m playwright install --only-shell chromium >/dev/null)
+(cd "$R" && PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64 PLAYWRIGHT_BROWSERS_PATH=$W/browsers \
+  uv run -q --no-sync python -m playwright install --only-shell chromium >/dev/null)
 tar czf "$OUT/browsers.tar.gz" -C "$W/browsers" .
+while IFS= read -r -d '' b; do
+  check_glibc "$b"
+done < <(find "$W/py/python" "$W/browsers" -type f \( -name '*.so*' -o -name 'python3.14' -o -name 'chrome-headless-shell' \) -print0)
 
 step garuda
-(cd "$R/installer" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/garuda" .)
 install -m 0644 "$R/installer/Connect-CodexDesktop.ps1" "$OUT/Connect-CodexDesktop.ps1"
 install -m 0644 "$R/installer/Connect-AgentWindows.ps1" "$OUT/Connect-AgentWindows.ps1"
 uv run -q --no-project python -I "$R/installer/bundle-manifest.py" "$OUT" "$RELEASE" "$@"
+ldflags="-s -w"
+if [[ -n ${GARUDA_RELEASE_SIGNING_KEY:-} ]]; then
+  openssl pkey -in "$GARUDA_RELEASE_SIGNING_KEY" -pubout -outform DER -out "$W/release-key.der"
+  openssl pkeyutl -sign -rawin -inkey "$GARUDA_RELEASE_SIGNING_KEY" -in "$OUT/manifest.json" -out "$W/manifest.sig"
+  ldflags+=" -X main.releaseManifest=$(base64 -w0 "$OUT/manifest.json")"
+  ldflags+=" -X main.releaseSignature=$(base64 -w0 "$W/manifest.sig")"
+  ldflags+=" -X main.releasePublicKey=$(base64 -w0 "$W/release-key.der")"
+fi
+(cd "$R/installer" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$ldflags" -o "$OUT/garuda" .)
+if [[ $# == 0 ]]; then
+  "$OUT/garuda" --check-bundle
+fi
 
 step "the bundle"
 tar cf "$OUT.tar" -C "$(dirname "$OUT")" "$(basename "$OUT")"
 (cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT").tar" > "$(basename "$OUT").tar.sha256")
 du -sh "$OUT.tar" && cat "$OUT.tar.sha256"
 echo "Hand over $OUT.tar; on the other machine: tar xf garuda-$RELEASE.tar && cd garuda-$RELEASE && sudo ./garuda"
+if [[ -n ${GARUDA_RELEASE_SIGNING_KEY:-} ]]; then
+  bash "$R/installer/package-release.sh" "$OUT" "$RELEASE"
+fi

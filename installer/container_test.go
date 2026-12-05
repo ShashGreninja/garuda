@@ -229,28 +229,28 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	// The test made ~/.config as root; a real one is alice's. Sepolia, fund now: $0 and -5 are
 	// refused, then the default $20.
 	os.Chown("/home/alice/.config", auid, agid)
-	if o := zkRun("1\n1\n0\n-5\n\n"); !strings.Contains(o, "zkAPI is set up") {
+	if o := zkRun("1\n0\n-5\n\n"); !strings.Contains(o, "zkAPI is set up") {
 		t.Errorf("Sepolia, fund now:\n%s", o)
 	}
 	if o := zkRun("2\n1\n7.5\n"); !strings.Contains(o, "already set up") {
 		t.Errorf("a second run touched the existing profile:\n%s", o)
 	}
 	os.RemoveAll(zdir)
-	if o := zkRun("3\n2\n2\n"); !strings.Contains(o, "press Ctrl+C") || strings.Contains(o, "Sepolia password") {
-		t.Errorf("mainnet, fund later:\n%s", o)
+	if o := zkRun("3\n2\n"); !strings.Contains(o, "press Ctrl+C") || !strings.Contains(o, "Sepolia password") || strings.Contains(o, "Mainnet") {
+		t.Errorf("Sepolia only, fund later:\n%s", o)
 	}
 	os.RemoveAll(zdir)
 	if o := zkRun("1\n"); !strings.Contains(o, "input ended") {
 		t.Errorf("ended input:\n%s", o)
 	}
 	os.WriteFile("/tmp/zkapi-broken", nil, 0o644)
-	if o := zkRun("1\n2\n"); !strings.Contains(o, "isn't set up") || !strings.Contains(o, "--network sepolia") {
+	if o := zkRun("2\n"); !strings.Contains(o, "isn't set up") || !strings.Contains(o, "--network sepolia") {
 		t.Errorf("failed setup:\n%s", o)
 	}
 	os.Remove("/tmp/zkapi-broken")
 	calls, _ = os.ReadFile("/tmp/zkapi.calls")
 	want = fmt.Sprintf("%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s --usd 20\n"+
-		"%[1]d --config-dir %[2]s config --network mainnet --relay-url %[3]s\n"+
+		"%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s\n"+
 		"%[1]d --config-dir %[2]s config --network sepolia --relay-url %[3]s\n", auid, zdir, torRelay)
 	if string(calls) != want {
 		t.Errorf("zkapi-clientd calls:\n%s\nwant:\n%s", calls, want)

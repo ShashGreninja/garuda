@@ -71,6 +71,7 @@ fn main() -> Result<()> {
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut add_wallet = None;
+    let mut check_install = false;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -85,6 +86,7 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
+            "--check-install" => check_install = true,
             // Garuda's install (D229): register a keystore without the TUI.
             "add-wallet" => {
                 let name = args.next().context("add-wallet needs a name")?;
@@ -98,7 +100,8 @@ fn main() -> Result<()> {
             "-h" | "--help" => {
                 println!(
                     "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
-                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\
+                     wallet [--socket PATH] --check-install\n\n\
                      add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
                      passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
@@ -117,6 +120,9 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    if check_install {
+        return check_installed_pipeline(mode);
+    }
     if let Some((name, path)) = add_wallet {
         let keystore = read_keystore(&path)?;
         let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
@@ -219,6 +225,45 @@ fn main() -> Result<()> {
 }
 
 const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
+
+/// Garuda verifies the engine connection under the owner's credentials and sends a local
+/// hello through the same sandboxed launcher used by the interactive wallet.
+fn check_installed_pipeline(mode: helper::Mode) -> Result<()> {
+    use std::process::Stdio;
+
+    if mode != helper::Mode::Setgid {
+        bail!("the installed wallet did not start in setgid mode");
+    }
+    let session = helper::Session::new()?;
+    let mut child = helper::Launch::new(mode, None)
+        .command(&session.0, &[])?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("start the installed pipeline")?;
+    let sent = child
+        .stdin
+        .take()
+        .context("open pipeline input")?
+        .write_all(
+            b"{\"type\":\"hello\",\"id\":\"garuda-check\",\"version\":1,\"mode\":\"setgid\"}\n",
+        );
+    if let Err(err) = sent {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err).context("send the pipeline hello");
+    }
+    let out = child
+        .wait_with_output()
+        .context("read the pipeline hello")?;
+    let ready = std::str::from_utf8(&out.stdout)?.lines().any(|line| {
+        matches!(helper::parse(line), Ok(FromPipe::Hello { re, documents: true, web: true }) if re == "garuda-check")
+    });
+    if !out.status.success() || !ready {
+        bail!("the sandboxed pipeline did not confirm its document and web dependencies");
+    }
+    Ok(())
+}
 
 /// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
 /// Dropping it for good right after means files the user names (`attach`, `add wallet`) are

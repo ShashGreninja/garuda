@@ -23,14 +23,20 @@ func main() {
 	fs := flag.NewFlagSet("garuda", flag.ExitOnError)
 	demo := fs.Bool("demo", false, "walk through the whole install without changing anything")
 	manifestPath := fs.String("manifest", "", "read the component list from this file (default: manifest.json next to garuda, else the built-in demo)")
+	check := fs.Bool("check-bundle", false, "verify the release files beside Garuda and exit")
+	browser := fs.Bool("add-browser", false, "install the optional browser from the release used for this wallet")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: garuda [--demo] [--manifest FILE]\n       garuda uninstall [--demo]")
 		fs.PrintDefaults()
 	}
 	_ = fs.Parse(args)
+	if *browser && (*demo || *check || uninstall) {
+		fail(fmt.Errorf("--add-browser must be used on its own"))
+	}
 
-	// An offline bundle is garuda with its manifest.json and files beside it: `sudo ./garuda`.
-	if *manifestPath == "" {
+	// A release carries a signed manifest. Development builds can still use a sidecar.
+	signed := releaseManifest != "" && !*demo && !uninstall
+	if !signed && !uninstall && *manifestPath == "" {
 		if exe, err := os.Executable(); err == nil {
 			if p := filepath.Join(filepath.Dir(exe), "manifest.json"); exists(p) {
 				*manifestPath = p
@@ -38,7 +44,16 @@ func main() {
 		}
 	}
 	raw := demoManifest
-	if *manifestPath != "" {
+	if signed {
+		if *manifestPath != "" {
+			fail(fmt.Errorf("this release uses its signed embedded manifest"))
+		}
+		var err error
+		raw, err = embeddedManifest()
+		if err != nil {
+			fail(err)
+		}
+	} else if !uninstall && *manifestPath != "" {
 		b, err := os.ReadFile(*manifestPath)
 		if err != nil {
 			fail(err)
@@ -49,7 +64,13 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if *manifestPath != "" {
+	if signed {
+		exe, err := os.Executable()
+		if err != nil {
+			fail(err)
+		}
+		man.Dir = filepath.Dir(exe)
+	} else if !uninstall && *manifestPath != "" {
 		if man.Dir, err = filepath.Abs(filepath.Dir(*manifestPath)); err != nil {
 			fail(err)
 		}
@@ -59,8 +80,37 @@ func main() {
 	if man.Demo && !*demo && !uninstall {
 		fail(fmt.Errorf("the built-in manifest (%s) is a demo: run with --demo, or give a real one with --manifest", man.Release))
 	}
+	if *check {
+		if man.Demo || uninstall {
+			fail(fmt.Errorf("--check-bundle requires a production bundle"))
+		}
+		if err := checkBundle(man); err != nil {
+			fail(err)
+		}
+		fmt.Println("Verified Garuda bundle", man.Release)
+		return
+	}
+	if !*demo && !uninstall {
+		if err := checkHost(man); err != nil {
+			fail(err)
+		}
+		if os.Geteuid() != 0 {
+			if err := checkBundle(man); err != nil {
+				fail(err)
+			}
+		} else if err := checkTargetACL(); err != nil {
+			fail(err)
+		}
+	}
 	if !*demo && os.Geteuid() != 0 {
 		elevate()
+	}
+	if !*demo {
+		lock, err := acquireInstallLock()
+		if err != nil {
+			fail(err)
+		}
+		defer lock.Close()
 	}
 	if uninstall {
 		fmt.Print(uninstallPlan(*demo))
@@ -71,6 +121,13 @@ func main() {
 			fail(err)
 		}
 		fmt.Println("Removed. Your wallet data is still in " + engineHome + ".")
+		return
+	}
+	if *browser {
+		if err := installBrowser(man); err != nil {
+			fail(err)
+		}
+		fmt.Println("Garuda's headless Chromium is installed.")
 		return
 	}
 	privacy, err := runUI(man, *demo)
@@ -93,6 +150,12 @@ func main() {
 		if err := finish(os.Stdin, os.Stdout, privacy); err != nil {
 			fail(err)
 		}
+		if err := waitEngine(15 * time.Second); err != nil {
+			fail(err)
+		}
+		if err := checkInstalledWallet(owner); err != nil {
+			fail(err)
+		}
 		input := bufio.NewReader(os.Stdin)
 		wallet, err := ownerWallet(owner, input, os.Stdout)
 		if err != nil {
@@ -102,17 +165,22 @@ func main() {
 		// Tor leaves the wallet unable to reach the chain, and zkAPI goes over Tor too: say so.
 		torOK := privacy == "regular" || waitTor(torAddr, 2*time.Minute, os.Stdout)
 		if !torOK {
-			fmt.Println("\nTor can't connect from this network: it may block Tor. Until it can, the wallet can't\n" +
-				"reach the chain or remote models. Try another network, or run garuda again and pick Regular\n" +
-				"(or turn Tor off in the wallet's Preferences, F6).")
+			fail(fmt.Errorf("setup is incomplete: Tor could not connect. Your %s privacy setting is saved. Rerun Garuda to retry on a network that allows Tor or explicitly choose Regular", privacy))
 		}
-		if privacy == "maximum" && !torOK {
-			fmt.Println("zkAPI isn't set up: its traffic goes through Tor. Once Tor connects, run:\n" +
-				"  zkapi-clientd config --network sepolia --relay-url " + torRelay)
-		} else if privacy == "maximum" {
+		if privacy == "maximum" {
 			if err := zkapiSetup(owner, input, os.Stdout); err != nil {
 				fail(err)
 			}
+			home, _, _, err := ownerHome(owner)
+			if err != nil {
+				fail(err)
+			}
+			if !exists(filepath.Join(home, ".config", "zkapi-clientd", "config.json")) {
+				fail(fmt.Errorf("Maximum privacy is saved. Finish the pending Sepolia zkAPI setup and rerun Garuda"))
+			}
+		}
+		if err := markInstallComplete(); err != nil {
+			fail(err)
 		}
 		agents, err := runHarnessUI()
 		if err != nil {

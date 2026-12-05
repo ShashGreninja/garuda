@@ -1706,3 +1706,7 @@ Selecting Codex installs its CLI if missing and registers the skill and MCP serv
 ### D245. Install and verify each Garuda coding client (`MVP-garuda-installer-harness`) (2026-12-04)
 
 Garuda installs missing Claude Code and Antigravity CLIs with the vendor installers and installs Gemini CLI with a private Node.js runtime and the official npm package. Claude Code and Antigravity expose the skill as a slash command. Gemini CLI receives a separate user command and a prompt to trust its workspace. The Windows connector writes host-side MCP settings that launch the existing WSL wallet server. Garuda reports conflicts with higher-priority user skills and keeps custom commands intact.
+
+### D246. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
+
+The Linux release uses a signed production manifest embedded in the launcher and a single `.run` handoff. The HTTPS bootstrap verifies the signed release checksum. The release workflow builds from a clean tag and creates a draft for host testing. Garuda requires x86-64, glibc 2.35, systemd and Landlock ABI 4. It verifies and stages selected files before changing system packages, records completed steps, and verifies the setgid wallet, engine connection and sandboxed pipeline hello before completing onboarding. Maximum privacy sets up zkAPI on Sepolia. Non-systemd support requires its own hardened service integration.

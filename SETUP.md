@@ -2,6 +2,8 @@
 
 This guide takes a fresh Linux machine to a working wallet. It also covers what to do when setup goes wrong, up to wiping everything and starting again.
 
+For an installer on Linux or WSL 2, see the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md). The sections below cover building and setting up the wallet from source.
+
 There are two ways to run the wallet:
 
 | Way | Root needed | What it's for |

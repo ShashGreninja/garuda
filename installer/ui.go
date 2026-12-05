@@ -146,6 +146,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case detectedMsg:
 		m.sys, m.detected = System(msg), true
+		if m.inst != nil {
+			record, err := loadRecord()
+			m.sys.Has["browser"] = m.sys.Has["browser"] && err == nil && record.Release == m.manifest.Release
+		}
 		m.plan = Recommend(m.sys)
 		m.rec = m.plan
 		return m.afterSplash(), nil
@@ -292,11 +296,15 @@ func (m model) rows() []mapRow {
 	if p.Office != "present" {
 		office = []string{"install", "skip"}
 	}
+	browser := []string{"install", "skip"}
+	if m.rec.Browser == "present" {
+		browser = []string{"present", "install"}
+	}
 	rows = append(rows,
 		mapRow{label: "LibreOffice (docx, xlsx)", opts: office,
 			get: func(p Plan) string { return p.Office }, set: func(p *Plan, v string) { p.Office = v }},
-		mapRow{label: "Web page reader", opts: []string{p.Browser},
-			get: func(p Plan) string { return p.Browser }, set: func(*Plan, string) {}})
+		mapRow{label: "Headless Chromium", opts: browser,
+			get: func(p Plan) string { return p.Browser }, set: func(p *Plan, v string) { p.Browser = v }})
 	return rows
 }
 
@@ -555,7 +563,7 @@ func (m model) viewDone() string {
 		b.WriteString(sMuted.Render("Press enter for the whole error.") + "\n")
 		return sPanel.Render(strings.TrimRight(b.String(), "\n")) + "\n" + keys("enter quit")
 	}
-	b.WriteString(sTitle.Render("Garuda is installed") + "\n")
+	b.WriteString(sTitle.Render("Garuda files are installed") + "\n")
 	if m.demo {
 		b.WriteString(sMuted.Render("Demo run: every step above was simulated.") + "\n\n")
 	}
@@ -586,7 +594,16 @@ func gb(mb int) float64 { return float64(mb) / 1024 }
 // setup-engine-user.sh does today.
 func (m model) installSteps() []step {
 	var out []step
-	for _, c := range m.selected() {
+	selected := m.selected()
+	if in := m.inst; in != nil {
+		out = append(out, step{label: "Verify and stage the selected release files", run: func() error {
+			if err := in.prepare(selected); err != nil {
+				return err
+			}
+			return in.saveRecord(nil)
+		}})
+	}
+	for _, c := range selected {
 		var detail string
 		switch {
 		case c.Model != "":
@@ -599,14 +616,24 @@ func (m model) installSteps() []step {
 		}
 		st := step{label: c.Name + " " + c.Version, detail: detail, sizeMB: c.SizeMB}
 		if in := m.inst; in != nil {
-			st.run = func() error { return in.Component(c) }
+			st.run = func() error {
+				if err := in.Component(c); err != nil {
+					return err
+				}
+				return in.recordStep(c.Name, c)
+			}
 		}
 		out = append(out, st)
 	}
 	for _, s := range setupSteps {
 		st := step{label: s.label}
 		if in := m.inst; in != nil {
-			st.run = func() error { return s.run(in) }
+			st.run = func() error {
+				if err := s.run(in); err != nil {
+					return err
+				}
+				return in.recordStep(s.label, Component{})
+			}
 		}
 		out = append(out, st)
 	}
@@ -673,13 +700,16 @@ func runUI(man Manifest, demo bool) (privacy string, err error) {
 	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
 	m := newModel(man, demo, owner)
 	if !demo {
-		m.inst = &Installer{Manifest: man, Owner: owner}
+		m.inst = &Installer{Manifest: man, Owner: owner, installLauncher: releaseManifest != ""}
 	}
 	final, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	if err != nil {
 		return "", err
 	}
 	fm := final.(model)
+	if fm.inst != nil && fm.screen == scDone && fm.inst.stageDir != "" {
+		defer os.RemoveAll(fm.inst.stageDir)
+	}
 	if fm.err != nil {
 		return "", fmt.Errorf("the install stopped: %w\nNothing was rolled back. Run garuda again, or garuda uninstall", fm.err)
 	}

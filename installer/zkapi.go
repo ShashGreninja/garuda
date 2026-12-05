@@ -12,7 +12,7 @@ import (
 )
 
 // zkAPI's setup (policy-engine D230): the last step of an install with enhanced privacy. Garuda
-// asks the network, fund now or later and the deposit; zkapi-clientd then runs on the same
+// asks whether to fund the Sepolia balance now or later; zkapi-clientd then runs on the same
 // terminal and asks the rest itself, as cast does for keys: the Sepolia password, and the deposit
 // (address and QR code, the wait, the approval). It reads those from /dev/tty and clears typed-
 // ahead input before an approval, so nothing but the person at the terminal authorizes a deposit.
@@ -25,7 +25,7 @@ var usdAmount = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6})?$`)
 
 // zkapiPreview is what the setup involves, shown on the privacy screen before anything is chosen.
 var zkapiPreview = []string{
-	"Network: Sepolia (test ETH, the default) or mainnet (real ETH).",
+	"Network: Sepolia (test ETH).",
 	"On Sepolia, zkAPI asks for the testnet password from the zkAPI team and checks it.",
 	"zkAPI creates a private wallet in ~/.config/zkapi-clientd. Back that folder up.",
 	"Fund it now or later. Now: a deposit in USD (network fees are extra).",
@@ -62,28 +62,18 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	oneOf := func(xs ...string) func(string) bool {
-		return func(a string) bool { return strings.Contains(" "+strings.Join(xs, " ")+" ", " "+a+" ") }
-	}
 	stopped := func() error {
 		fmt.Fprintln(out, "\nzkAPI isn't set up: the input ended. Set it up later with: zkapi-clientd config --network sepolia --relay-url "+torRelay)
 		return nil
 	}
 
-	fmt.Fprint(out, "\n"+sTitle.Render("zkAPI setup")+"\n"+
-		"Maximum privacy pays for remote models through zkAPI. Which network?\n"+
-		"  1. Sepolia: test ETH, free from a faucet\n"+
-		"  2. Mainnet: real ETH\n")
-	n, ok := ask("Choose 1 or 2 [1]: ", "1", oneOf("1", "2"))
-	if !ok {
-		return stopped()
-	}
-	network := map[string]string{"1": "sepolia", "2": "mainnet"}[n]
+	const network = "sepolia"
+	fmt.Fprintln(out, "\n"+sTitle.Render("zkAPI setup")+"\nMaximum privacy uses zkAPI on Sepolia (test ETH).")
 
 	fmt.Fprint(out, "\nFund the private balance now, or later from the wallet?\n"+
 		"  1. Now\n"+
 		"  2. Later, in the wallet's zkAPI panel (F7)\n")
-	f, ok := ask("Choose 1 or 2 [1]: ", "1", oneOf("1", "2"))
+	f, ok := ask("Choose 1 or 2 [1]: ", "1", func(a string) bool { return a == "1" || a == "2" })
 	if !ok {
 		return stopped()
 	}
@@ -99,9 +89,7 @@ func zkapiSetup(owner string, stdin io.Reader, out io.Writer) error {
 	}
 
 	fmt.Fprintln(out, "\nzkAPI takes it from here, in this terminal. Its traffic goes through Tor.")
-	if network == "sepolia" {
-		fmt.Fprintln(out, "  - It asks for the Sepolia password (from the zkAPI team) and checks it.")
-	}
+	fmt.Fprintln(out, "  - It asks for the Sepolia password (from the zkAPI team) and checks it.")
 	fmt.Fprintf(out, "  - It creates your private wallet in %s. Back up that folder:\n    it holds the wallet and what's needed to recover a deposit.\n", dir)
 	if f == "1" {
 		fmt.Fprintln(out, "  - It shows an address and QR code: send ETH there from another wallet. It checks\n"+

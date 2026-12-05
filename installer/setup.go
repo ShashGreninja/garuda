@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,7 @@ var setupSteps = []setupStep{
 	{"Install wallet and wallet-host setgid pe-clients", (*Installer).wallet},
 	{"Put zkAPI on the path", (*Installer).zkapi},
 	{"Make the pipeline and the models root-owned", (*Installer).rootOwned},
+	{"Check headless Chromium when selected", (*Installer).checkBrowser},
 	{"Register the extension's native host", (*Installer).nativeHost},
 	{"Save the privacy level", (*Installer).privacy},
 	{"Save the model settings", (*Installer).models},
@@ -107,6 +109,15 @@ func (in *Installer) engine() error {
 			return err
 		}
 	}
+	if in.installLauncher {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if err := copyFile(self, binDir+"/garuda", 0o755, 0, 0); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
 		return err
 	}
@@ -134,6 +145,12 @@ func (in *Installer) wallet() error {
 	}
 	if gids, err := u.GroupIds(); err == nil && slices.Contains(gids, g.Gid) {
 		if err := run("gpasswd", "-d", in.Owner, clientsGroup); err != nil {
+			return err
+		}
+	}
+	// The daemon holds the store lock while it is running.
+	if exists("/run/systemd/system") && probeOutput("systemctl", "is-active", "policy-engine.service") == "active" {
+		if err := run("systemctl", "stop", "policy-engine.service"); err != nil {
 			return err
 		}
 	}
@@ -196,6 +213,9 @@ func (in *Installer) rootOwned() error {
 		err := filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
+			}
+			if p == downloads {
+				return filepath.SkipDir
 			}
 			if err := os.Lchown(p, 0, 0); err != nil {
 				return err
@@ -342,7 +362,7 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 		return nil
 	}
 	if privacy != "regular" {
-		if err := run("systemctl", "enable", "--now", "tor.service"); err != nil {
+		if err := startTor(); err != nil {
 			return err
 		}
 	}
@@ -350,6 +370,114 @@ func finish(stdin io.Reader, stdout io.Writer, privacy string) error {
 		return err
 	}
 	return run("systemctl", "enable", "--now", "policy-engine.service")
+}
+
+func startTor() error {
+	for _, unit := range []string{"tor@default.service", "tor.service"} {
+		if probeOutput("systemctl", "show", "--property=LoadState", "--value", unit) == "loaded" {
+			return run("systemctl", "enable", "--now", unit)
+		}
+	}
+	return fmt.Errorf("Tor is installed but systemd could not find tor@default.service or tor.service")
+}
+
+func waitEngine(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		conn, err := net.DialTimeout("unix", engineSocket, time.Second)
+		if err == nil {
+			return conn.Close()
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the policy engine socket %s is not ready: %w; inspect systemctl status policy-engine", engineSocket, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func checkInstalledWallet(owner string) error {
+	return checkOwnerCommand(owner, "checking installed wallet", nil, binDir+"/wallet", "--check-install")
+}
+
+func (in *Installer) checkBrowser() error {
+	if in.Plan.Browser != "install" && in.Plan.Browser != "present" {
+		return nil
+	}
+	const smoke = `from playwright.sync_api import sync_playwright, Error
+from pipeline.readers.web.browser import launch
+with sync_playwright() as playwright:
+    browser = launch(playwright.chromium, Error)
+    browser.new_page().goto("about:blank")
+    browser.close()`
+	return checkOwnerCommand(in.Owner, "starting headless Chromium", []string{"PLAYWRIGHT_BROWSERS_PATH=" + pipelineRoot + "/browsers"},
+		pipelineRoot+"/venv/bin/python", "-I", "-c", smoke)
+}
+
+func checkOwnerCommand(owner, label string, env []string, name string, args ...string) error {
+	home, uid, gid, err := ownerHome(owner)
+	if err != nil {
+		return err
+	}
+	ownerCommand := asOwner(home, uid, gid, io.Discard)(name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ownerCommand.Path, ownerCommand.Args[1:]...)
+	cmd.Env, cmd.Dir, cmd.SysProcAttr = append(ownerCommand.Env, env...), ownerCommand.Dir, ownerCommand.SysProcAttr
+	cmd.SysProcAttr.Setpgid = true
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", label, ctx.Err())
+		}
+		return fmt.Errorf("%s: %w: %s", label, err, tail(out))
+	}
+	return nil
+}
+
+// installBrowser adds the optional component without rerunning wallet registration or
+// changing the selected privacy level. Use the same release as the installed pipeline.
+func installBrowser(man Manifest) error {
+	r, err := loadRecord()
+	if err != nil {
+		return fmt.Errorf("load the Garuda install record: %w", err)
+	}
+	owner := or(os.Getenv("SUDO_USER"), os.Getenv("USER"))
+	if r.Release != man.Release || r.Owner != owner || (r.State != "complete" && r.Installed == "") {
+		return fmt.Errorf("run --add-browser as the wallet owner with the same release that completed installation")
+	}
+	var selected []Component
+	for _, c := range man.Components {
+		if c.ID == "browser-libs" || c.ID == "browser" {
+			selected = append(selected, c)
+		}
+	}
+	if len(selected) != 2 {
+		return fmt.Errorf("this release does not bundle the optional browser")
+	}
+	in := Installer{Manifest: man, Owner: owner, Family: Detect().Family, Plan: Plan{Browser: "install"}}
+	defer func() {
+		if in.stageDir != "" {
+			_ = os.RemoveAll(in.stageDir)
+		}
+	}()
+	if err := in.prepare(selected); err != nil {
+		return err
+	}
+	for _, c := range selected {
+		if err := in.Component(c); err != nil {
+			return err
+		}
+	}
+	if err := in.checkBrowser(); err != nil {
+		return err
+	}
+	if r.Components == nil {
+		r.Components = map[string]string{}
+	}
+	for _, c := range selected {
+		r.Components[c.ID] = c.Version
+	}
+	return writeRecord(r)
 }
 
 // torAddr is the distribution's Tor SOCKS port, which the engine and the wallet use by default.
@@ -477,6 +605,9 @@ func Uninstall() error {
 		_ = run("systemctl", "disable", "--now", "policy-engine.service")
 	}
 	paths := []string{unitPath, binDir + "/policy-engine", binDir + "/wallet", binDir + "/wallet-host", binDir + "/wallet-mcp", binDir + "/cast"}
+	if rec.ManagedLauncher {
+		paths = append(paths, binDir+"/garuda")
+	}
 	for _, b := range zkapiLinks {
 		paths = append(paths, binDir+"/"+b)
 	}
