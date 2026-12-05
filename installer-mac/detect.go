@@ -23,7 +23,7 @@ type System struct {
 	RAMMB        int  // unified memory on Apple Silicon: the GPU shares it
 	DiskFreeMB   int
 	Seatbelt     bool            // the kernel sandbox the pipeline runs in (sandbox-exec works)
-	Has          map[string]bool // ollama, soffice, browser, brew, sudo
+	Has          map[string]bool // ollama, browser, brew, sudo
 }
 
 // InstallRoot is where Garuda puts what it installs.
@@ -49,7 +49,6 @@ func Detect() System {
 		_, err := exec.LookPath(name)
 		s.Has[name] = err == nil
 	}
-	s.Has["soffice"] = exists("/Applications/LibreOffice.app") || lookAny("soffice", "libreoffice")
 	s.Has["browser"] = len(glob(InstallRoot+"/browsers/chromium_headless_shell-*")) > 0
 	return s
 }
@@ -108,13 +107,4 @@ func exists(path string) bool {
 func glob(pattern string) []string {
 	m, _ := filepath.Glob(pattern)
 	return m
-}
-
-func lookAny(names ...string) bool {
-	for _, n := range names {
-		if _, err := exec.LookPath(n); err == nil {
-			return true
-		}
-	}
-	return false
 }

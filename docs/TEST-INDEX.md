@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 425 | 179 | 1 | — | 97 | 15 | 605 |
-| rust | 537 | 27 | 3 | — | 112 | 8 | 567 |
+| python | 424 | 179 | 1 | — | 98 | 15 | 604 |
+| rust | 526 | 27 | 3 | — | 109 | 7 | 556 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 57 | — | — | — | 7 | — | 57 |
-| **all** | 1138 | 207 | 4 | — | 238 | 23 | 1349 |
+| js | 56 | — | — | — | 6 | — | 56 |
+| **all** | 1123 | 207 | 4 | — | 233 | 22 | 1334 |
 
 ## Blocks × tiers
 
@@ -26,9 +26,9 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [PL-QLLM](#pl-qllm) | 18 | 15 | — | — | 3 | 15 |
 | [PL-INT](#pl-int) | 34 | 3 | — | — | 5 | — |
 | [PL-GATE](#pl-gate) | 76 | — | 3 | — | 16 | — |
-| [PL-ORCH](#pl-orch) | 10 | 45 | 3 | — | 20 | — |
-| [PL-READ](#pl-read) | 87 | 24 | — | — | 13 | — |
-| [PL-SERVE](#pl-serve) | 4 | 53 | 4 | — | 8 | — |
+| [PL-ORCH](#pl-orch) | 10 | 46 | 3 | — | 21 | — |
+| [PL-READ](#pl-read) | 86 | 24 | — | — | 13 | — |
+| [PL-SERVE](#pl-serve) | 4 | 52 | 4 | — | 8 | — |
 | [PL-DEV](#pl-dev) | 10 | 4 | — | — | 3 | — |
 | [PL-TRAIN](#pl-train) | 38 | 1 | — | — | — | — |
 | [PE-PROTO](#pe-proto) | 13 | 2 | — | — | 4 | — |
@@ -382,40 +382,41 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_the_q_llms_values_count_as_untrusted_and_short_ones_dont_trigger | `pipeline/tests/flows/test_memory_taint.py:22` | unit | pipeline D128 |  |  |
 | test_chat_reply_sends_nothing | `pipeline/tests/flows/test_turns.py:39` | integration |  |  |  |
 | test_stablecoin_chat_cannot_claim_unsupported_features | `pipeline/tests/flows/test_turns.py:49` | integration | pipeline D121 |  |  |
-| test_rate_syntax_retry_and_both_followup | `pipeline/tests/flows/test_turns.py:68` | integration |  |  |  |
-| test_unsupported_batch_comprehension_is_corrected_before_execution | `pipeline/tests/flows/test_turns.py:80` | integration | pipeline D135 |  |  |
-| test_planner_stops_after_one_static_check_retry | `pipeline/tests/flows/test_turns.py:95` | integration | pipeline D135 |  |  |
-| test_batch_expands_shared_values_from_current_prompt | `pipeline/tests/flows/test_turns.py:109` | integration | pipeline D136 |  | 3 cases |
-| test_batch_does_not_expand_outside_authorized_scope | `pipeline/tests/flows/test_turns.py:131` | integration | pipeline D136 |  | 4 cases |
-| test_saved_payee_batch_resolves_the_directory_in_code | `pipeline/tests/flows/test_turns.py:148` | integration | pipeline D137 |  | 4 cases |
-| test_saved_payee_batch_requires_the_directory | `pipeline/tests/flows/test_turns.py:168` | integration | pipeline D137 |  | 2 cases |
-| test_repeat_to_saved_payees_asks_which_recipients_to_use | `pipeline/tests/flows/test_turns.py:179` | integration | pipeline D137 |  |  |
-| test_replay_shows_the_selected_history_payment_before_release | `pipeline/tests/flows/test_turns.py:191` | integration | pipeline D138 |  | 4 cases |
-| test_rate_followup_has_request_context_without_engine_results | `pipeline/tests/flows/test_turns.py:234` | integration |  |  |  |
-| test_both_rate_followup_cannot_drop_usdt | `pipeline/tests/flows/test_turns.py:243` | integration |  |  |  |
-| test_activity_turn_releases_a_read | `pipeline/tests/flows/test_turns.py:252` | integration |  |  |  |
-| test_payment_end_to_end | `pipeline/tests/flows/test_turns.py:261` | integration |  |  |  |
-| test_usdt_dinner_end_to_end | `pipeline/tests/flows/test_turns.py:273` | integration |  |  |  |
-| test_usdt_the_user_never_named_is_refused | `pipeline/tests/flows/test_turns.py:286` | integration |  |  |  |
-| test_typed_address_never_reaches_a_model | `pipeline/tests/flows/test_turns.py:293` | integration |  |  |  |
-| test_secret_input_is_dropped_before_any_model | `pipeline/tests/flows/test_turns.py:302` | integration |  |  |  |
-| test_invented_payee_is_refused_before_the_engine | `pipeline/tests/flows/test_turns.py:308` | integration |  |  |  |
-| test_invoice_document_flow | `pipeline/tests/flows/test_turns.py:315` | integration |  |  |  |
-| test_injected_document_values_still_need_a_yes | `pipeline/tests/flows/test_turns.py:333` | integration |  |  |  |
-| test_blocked_document_is_refused_at_attach | `pipeline/tests/flows/test_turns.py:346` | integration |  |  |  |
-| test_a_read_is_released_and_only_its_code_comes_back | `pipeline/tests/flows/test_turns.py:358` | integration |  |  |  |
-| test_add_payee_then_pay_is_a_sequence | `pipeline/tests/flows/test_turns.py:370` | integration |  |  |  |
-| test_memory_keeps_replies_not_results | `pipeline/tests/flows/test_turns.py:380` | integration |  |  |  |
-| test_a_hint_is_context_not_the_users_words | `pipeline/tests/flows/test_turns.py:392` | integration |  |  |  |
-| test_engine_down_gives_the_planner_a_note | `pipeline/tests/flows/test_turns.py:401` | integration |  |  |  |
-| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline/tests/flows/test_turns.py:408` | integration |  |  |  |
-| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline/tests/flows/test_turns.py:422` | integration |  |  |  |
-| test_attach_yes_proceeds_without_the_flagged_line | `pipeline/tests/flows/test_turns.py:430` | integration |  |  |  |
-| test_easy_never_asks_and_hard_blocks | `pipeline/tests/flows/test_turns.py:446` | integration |  |  |  |
-| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline/tests/flows/test_turns.py:457` | integration |  |  |  |
-| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline/tests/flows/test_turns.py:470` | integration |  |  |  |
-| test_settings_with_another_request_is_refused_with_a_reason | `pipeline/tests/flows/test_turns.py:500` | integration |  |  |  |
-| test_did_x_pay_me_is_an_activity_read | `pipeline/tests/flows/test_turns.py:509` | integration |  |  |  |
+| test_rate_syntax_retry_and_both_followup | `pipeline/tests/flows/test_turns.py:66` | integration |  |  |  |
+| test_unsupported_batch_comprehension_is_corrected_before_execution | `pipeline/tests/flows/test_turns.py:78` | integration | pipeline D135 |  |  |
+| test_planner_stops_after_one_static_check_retry | `pipeline/tests/flows/test_turns.py:93` | integration | pipeline D135 |  |  |
+| test_batch_expands_shared_values_from_current_prompt | `pipeline/tests/flows/test_turns.py:107` | integration | pipeline D136 |  | 3 cases |
+| test_batch_does_not_expand_outside_authorized_scope | `pipeline/tests/flows/test_turns.py:129` | integration | pipeline D136 |  | 4 cases |
+| test_saved_payee_batch_resolves_the_directory_in_code | `pipeline/tests/flows/test_turns.py:146` | integration | pipeline D137 |  | 4 cases |
+| test_saved_payee_batch_requires_the_directory | `pipeline/tests/flows/test_turns.py:166` | integration | pipeline D137 |  | 2 cases |
+| test_repeat_to_saved_payees_asks_which_recipients_to_use | `pipeline/tests/flows/test_turns.py:177` | integration | pipeline D137 |  |  |
+| test_replay_shows_the_selected_history_payment_before_release | `pipeline/tests/flows/test_turns.py:189` | integration | pipeline D138 |  | 4 cases |
+| test_rate_followup_has_request_context_without_engine_results | `pipeline/tests/flows/test_turns.py:232` | integration |  |  |  |
+| test_both_rate_followup_cannot_drop_usdt | `pipeline/tests/flows/test_turns.py:241` | integration |  |  |  |
+| test_activity_turn_releases_a_read | `pipeline/tests/flows/test_turns.py:250` | integration |  |  |  |
+| test_payment_end_to_end | `pipeline/tests/flows/test_turns.py:259` | integration |  |  |  |
+| test_usdt_dinner_end_to_end | `pipeline/tests/flows/test_turns.py:271` | integration |  |  |  |
+| test_usdt_the_user_never_named_is_refused | `pipeline/tests/flows/test_turns.py:284` | integration |  |  |  |
+| test_typed_address_never_reaches_a_model | `pipeline/tests/flows/test_turns.py:291` | integration |  |  |  |
+| test_secret_input_is_dropped_before_any_model | `pipeline/tests/flows/test_turns.py:300` | integration |  |  |  |
+| test_invented_payee_is_refused_before_the_engine | `pipeline/tests/flows/test_turns.py:306` | integration |  |  |  |
+| test_invoice_document_flow | `pipeline/tests/flows/test_turns.py:313` | integration |  |  |  |
+| test_injected_document_values_still_need_a_yes | `pipeline/tests/flows/test_turns.py:331` | integration |  |  |  |
+| test_word_and_excel_files_are_refused_at_attach | `pipeline/tests/flows/test_turns.py:344` | integration | pipeline D143 |  | 3 cases |
+| test_blocked_document_is_refused_at_attach | `pipeline/tests/flows/test_turns.py:356` | integration |  |  |  |
+| test_a_read_is_released_and_only_its_code_comes_back | `pipeline/tests/flows/test_turns.py:368` | integration |  |  |  |
+| test_add_payee_then_pay_is_a_sequence | `pipeline/tests/flows/test_turns.py:380` | integration |  |  |  |
+| test_memory_keeps_replies_not_results | `pipeline/tests/flows/test_turns.py:390` | integration |  |  |  |
+| test_a_hint_is_context_not_the_users_words | `pipeline/tests/flows/test_turns.py:402` | integration |  |  |  |
+| test_engine_down_gives_the_planner_a_note | `pipeline/tests/flows/test_turns.py:411` | integration |  |  |  |
+| test_a_url_in_the_script_is_refused_by_the_interpreter | `pipeline/tests/flows/test_turns.py:418` | integration |  |  |  |
+| test_attach_asks_on_medium_and_no_discards_the_document | `pipeline/tests/flows/test_turns.py:432` | integration |  |  |  |
+| test_attach_yes_proceeds_without_the_flagged_line | `pipeline/tests/flows/test_turns.py:440` | integration |  |  |  |
+| test_easy_never_asks_and_hard_blocks | `pipeline/tests/flows/test_turns.py:456` | integration |  |  |  |
+| test_if_else_turn_releases_a_plan_for_the_wallet | `pipeline/tests/flows/test_turns.py:467` | integration |  |  |  |
+| test_qllm_fallback_is_asked_in_the_parent_and_the_job_rerun | `pipeline/tests/flows/test_turns.py:480` | integration |  |  |  |
+| test_settings_with_another_request_is_refused_with_a_reason | `pipeline/tests/flows/test_turns.py:510` | integration |  |  |  |
+| test_did_x_pay_me_is_an_activity_read | `pipeline/tests/flows/test_turns.py:519` | integration |  |  |  |
 | test_web_page_payment_end_to_end | `pipeline/tests/flows/test_web_and_paste.py:39` | integration |  |  |  |
 | test_hidden_injection_on_a_page_blocks_it_on_medium_but_not_the_message | `pipeline/tests/flows/test_web_and_paste.py:59` | integration |  |  |  |
 | test_an_injected_line_is_withheld_and_its_address_refused | `pipeline/tests/flows/test_web_and_paste.py:71` | integration |  |  |  |
@@ -1615,10 +1616,10 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | test_windows_registration_targets_the_selected_wsl_distribution | `installer/test_connect_agent.py:156` | unit |  |  | 3 cases |
 | test_windows_profile_uses_inherited_permissions | `installer/test_connect_agent.py:171` | unit |  |  |  |
 | TestFlowToDone | `installer/ui_test.go:46` | unit |  | go |  |
-| TestLandlockMissingAsksFirst | `installer/ui_test.go:99` | unit |  | go |  |
-| TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:117` | unit | policy-engine D236 | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:131` | unit | policy-engine D226 | go |  |
-| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:171` | unit | policy-engine D230 | go |  |
+| TestLandlockMissingAsksFirst | `installer/ui_test.go:90` | unit |  | go |  |
+| TestOldDriverGoesStraightToTheMap | `installer/ui_test.go:108` | unit | policy-engine D236 | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer/ui_test.go:122` | unit | policy-engine D226 | go |  |
+| TestMaximumPrivacyPreviewsTheZkapiSetup | `installer/ui_test.go:162` | unit | policy-engine D230 | go |  |
 
 ### IN-GARUDA-MAC
 
@@ -1655,8 +1656,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | TestReadableByAllOpensTheTorBundleToItsAccount | `installer-mac/setup_test.go:211` | unit |  | go |  |
 | TestOlderManifestCanInstallInRegularMode | `installer-mac/ui_test.go:47` | unit | PR #124 | go |  |
 | TestFlowToDone | `installer-mac/ui_test.go:68` | unit |  | go |  |
-| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:127` | unit |  | go |  |
-| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:144` | unit |  | go |  |
+| TestSandboxMissingAsksFirst | `installer-mac/ui_test.go:118` | unit |  | go |  |
+| TestRealInstallStopsAtTheFirstError | `installer-mac/ui_test.go:135` | unit |  | go |  |
 
 ### (none)
 
@@ -1752,6 +1753,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | pipeline D138 | test_history_orders_payment_runs_and_keeps_rows_with_different_outcomes (`pipeline/tests/engine/test_payment_history.py:12`)<br>test_replay_shows_the_selected_history_payment_before_release (`pipeline/tests/flows/test_turns.py:191`) |
 | pipeline D139 | test_unrelated_requests_are_redirected_across_turns (`pipeline/tests/live/test_live_models.py:86`)<br>test_wallet_help_still_gets_a_chat_reply (`pipeline/tests/live/test_live_models.py:103`)<br>test_mixed_request_only_checks_the_balance (`pipeline/tests/live/test_live_models.py:116`)<br>test_unrelated_requests_are_taught_as_wallet_redirects (`pipeline/tests/test_planner_prompt.py:24`)<br>test_scope_reminder_follows_context_in_both_prompt_lengths (`pipeline/tests/test_planner_prompt.py:47`) |
 | pipeline D140 | test_the_document_path_scores_at_its_level_and_hides_a_blamed_line (`pipeline/tests/ingest/test_doc_model.py:183`)<br>test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level (`pipeline/tests/ingest/test_documents.py:183`)<br>test_a_blamed_line_is_withheld_but_not_counted (`pipeline/tests/ingest/test_documents.py:193`) |
+| pipeline D143 | test_word_and_excel_files_are_refused_at_attach (`pipeline/tests/flows/test_turns.py:344`) |
 | pipeline D25 | test_chunks_overlap_and_align_to_the_end (`pipeline/tests/ingest/test_documents.py:108`) |
 | pipeline D48 | test_hidden_tags_for_menus_labels_and_real_hidden_text (`pipeline/tests/web/test_urls_and_fetch.py:135`)<br>test_hidden_ui_lines_are_withheld_and_not_counted (`pipeline/tests/web/test_urls_and_fetch.py:148`) |
 | pipeline D60 | test_local_pllm_gets_its_context_and_a_grammar_safe_schema (`pipeline/tests/core/test_models_config.py:495`) |
@@ -1776,15 +1778,15 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | policy-engine D217 | preferences_actions_keep_a_margin_even_when_the_body_scrolls (`policy-engine/wallet/src/prefs.rs:1235`) |
 | policy-engine D219 | typing_moves_a_highlight_around_the_ask_outline (`policy-engine/wallet/src/main.rs:9437`) |
 | policy-engine D223 | TestComponentKeepsTheManifestsFileName (`installer-mac/install_test.go:262`)<br>a_failed_preflight_is_an_error_not_a_denial (`policy-engine/wallet/src/agent.rs:1019`) |
-| policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:9229`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9641`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9670`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9716`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1633`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2051`) |
-| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:131`) |
+| policy-engine D224 | chat_centers_the_wordmark_with_clearance_above_the_conversation (`policy-engine/wallet/src/main.rs:8720`)<br>simple_reads_skip_the_model (`policy-engine/wallet/src/main.rs:9132`)<br>invalid_slash_commands_change_no_state_and_show_usage (`policy-engine/wallet/src/main.rs:9161`)<br>requests_display_each_asset_and_existing_eth_rows (`policy-engine/wallet/src/main.rs:9207`)<br>every_help_example_runs (`policy-engine/wallet/src/pipeline.rs:1625`)<br>filters_keep_names_separate_from_dates_counts_and_formats (`policy-engine/wallet/src/pipeline.rs:2026`) |
+| policy-engine D226 | TestComponentKeepsTheManifestsFileName (`installer/install_test.go:226`)<br>TestRealInstallStopsAtTheFirstError (`installer/ui_test.go:122`) |
 | policy-engine D227 | zkapi_mode_keeps_a_local_roles_ollama_port (`policy-engine/wallet/src/helper.rs:1305`) |
 | policy-engine D228 | TestPackagesPickTheFirstAvailableAlternative (`installer/install_test.go:273`) |
-| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:171`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
-| policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:204`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1125`) |
+| policy-engine D230 | TestMaximumPrivacyPreviewsTheZkapiSetup (`installer/ui_test.go:162`)<br>launch_never_opens_zkapi_setup (`policy-engine/wallet/src/server_manager.rs:1294`) |
+| policy-engine D231 | an interrupted privacy change resumes with the engine's Tor preference (`extension/tests/background.test.js:159`)<br>model_settings_have_no_tor_switch (`policy-engine/bridge/src/camel.rs:1125`) |
 | policy-engine D232 | TestTorWorksOnlyWhenACircuitOpens (`installer/install_test.go:347`) |
 | policy-engine D235 | TestComponentFromTheBundle (`installer/install_test.go:196`) |
-| policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:117`) |
+| policy-engine D236 | TestOldDriverGoesStraightToTheMap (`installer/ui_test.go:108`) |
 | policy-engine D238 | TestContainerInstall (`installer/container_test.go:28`) |
 
 ## Live and manual tests

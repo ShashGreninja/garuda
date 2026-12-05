@@ -1711,24 +1711,9 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 
 The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
 
-### D247. Use market reference prices for rate reads (`fixes`) (2026-12-05)
+### D251. Garuda no longer installs LibreOffice (`without_libre_office`) (2026-12-05)
+- **Choice (the developer's, Abhilash Kulkarni):** the pipeline no longer supports docx and xlsx (pipeline D143) and nothing in the repository calls LibreOffice, so both installers drop it. Linux: no `libreoffice-writer libreoffice-calc` packages, no "LibreOffice (docx, xlsx)" row on the map, no `soffice` detection, no `office` key in `Plan.Facts` or the manifests' `when`, and uninstall's "Keeps" list no longer names it. macOS: the same, and no LibreOffice disk image copied into `/Applications`. Supersedes the LibreOffice parts of D192 (map row, distribution packages), D195 (the disk image) and D225 (uninstall keeps it).
+- **Kept:** the macOS installer's general `.dmg` support (mount read-only, `ditto`, unmount); LibreOffice was its only user, but nothing in it depends on LibreOffice.
+- **Effect:** about 350 MB less on Linux and 330 MB less on macOS. A machine that already has LibreOffice keeps it; Garuda never removed it.
+- **Tests:** `installer/` and `installer-mac/` `plan_test.go`, `ui_test.go`, `manifest_test.go` no longer expect LibreOffice; `go vet` and `go test` pass for both.
 
-The rate read uses Kraken bid–ask midpoints in USD to convert ETH, USDC and USDT. Sepolia pools can return very different prices because they trade separate test tokens. The daemon sends only public ticker symbols, follows the Tor preference, and returns a refusal if the data is unavailable. The Uniswap path remains available for execution quotes.
-
-### D248. Install the Garuda wallet launcher (`fixes`) (2026-12-05)
-
-The Linux and macOS installers put a relative `garuda` symlink next to the installed `wallet`. The wallet keeps its existing setgid permissions and owner ACL. The unpacked bundle still uses `./garuda` to install.
-
-### D249. Detach one file, and Esc cancels a request in the wallet TUI (`fixes`) (2026-12-05)
-
-- **One file at a time:** the Ctrl+O popup lists each attached file as a row, `✕ $docN name (size)`. A click on a row, or ↑/↓ then Delete, detaches that file only; `/detach <$docN or file name>` does the same from the prompt. Ctrl+D and a bare `/detach` still drop every file. The wallet sends `detach` with `handle` (pipeline D142).
-- **Esc cancels:** while the pipeline works on a request (`thinking`), Esc cancels it, and a dim line under the activity strip says "Press Esc to cancel this request". The child reads stdin only between messages and blocks on the model call, so a cancel message could not be read mid-request: the wallet stops the child (dropping `Helper` kills it, and the epoch check ignores its late lines) and starts it again. The attached files are sent again from memory and checked again, with their `--private` choice kept, under fresh handles. The pipeline's conversation memory is lost, as after `/clear`.
-- **Payments are not cancelled:** Esc cancels only before the pipeline replies. A payment starts after the reply, on the approval card, where Esc already means Decline. An agent job is told `cancelled` only if its script had not replied yet.
-- **Alternative not taken:** a `cancel` message the pipeline checks between steps would keep the conversation, but a long model call would still run to its end, and `serve.py` would need a second reader thread.
-
-### D250. Live file-path suggestions, and less crowded zkAPI and BatchPayer cards (`fixes`) (2026-12-05)
-
-- **Paths suggested as they are typed:** the Ctrl+O popup lists the matching paths on every keystroke (folders first, hidden files only when `.` is typed), with no Tab needed. ↑/↓ highlight one, Tab fills it in, and a folder then lists its contents. Enter on a part-typed path or a folder takes the highlighted match; on a file it attaches. While nothing is typed, ↑/↓ still pick an attached file for Delete (D249). Supersedes D119's "Tab completes it".
-- **The prompt box too:** when the cursor is at the end of a word that reads as a path (`~/`, `./`, `../`, an absolute path with a second `/` so `/balance` stays a command, or anything after `/attach` and `--private`), a list of at most 8 rows opens just above the box, scrolled to keep the highlighted row in view. ↑/↓, Tab and a click work as in the popup; Esc hides the list until the next keystroke, and Enter still sends. A path in a normal message is only completed, never attached.
-- **Cards:** every popup leaves a blank row above its buttons, so Preferences no longer adds its own (D217). The F7 zkAPI panel drops its doubled indent, gives Status, Network, Mode, Planner and Extractor rows of their own, sizes its rules to the card, spaces its sections, and splits its buttons into money moves and client upkeep rows ("Network" and "Advanced" are the shorter labels). The recurring method card puts "Your default" beside the option and the one-time BatchPayer setup gas on its own line under the batch estimate.
-- **Limit:** a folder read stops after 2000 entries.

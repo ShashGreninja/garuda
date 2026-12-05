@@ -33,7 +33,7 @@ type System struct {
 	DiskFreeMB int
 	Landlock   int // ABI version, 0 when the kernel has none
 	GPUs       []GPU
-	Has        map[string]bool // ollama, soffice, browser, systemd, sudo
+	Has        map[string]bool // ollama, browser, systemd, sudo
 }
 
 // InstallRoot is where Garuda puts what it installs.
@@ -52,7 +52,6 @@ func Detect() System {
 		_, err := exec.LookPath(name)
 		s.Has[name] = err == nil
 	}
-	s.Has["soffice"] = lookAny("soffice", "libreoffice")
 	s.Has["systemd"] = exists("/run/systemd/system")
 	s.Has["browser"] = len(glob(InstallRoot+"/browsers/chromium_headless_shell-*")) > 0
 	return s
@@ -215,13 +214,4 @@ func exists(path string) bool {
 func glob(pattern string) []string {
 	m, _ := filepath.Glob(pattern)
 	return m
-}
-
-func lookAny(names ...string) bool {
-	for _, n := range names {
-		if _, err := exec.LookPath(n); err == nil {
-			return true
-		}
-	}
-	return false
 }
