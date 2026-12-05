@@ -4,6 +4,20 @@
 
 The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. Those distro versions only say which binaries run. The installed wallet also needs Landlock ABI 4, which first shipped in Linux 6.7 (check with `uname -r`). On WSL 2 the kernel comes from WSL, not from the distro, so switching distros doesn't change it. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
 
+Prebuilt Linux, WSL 2 and macOS bundles are in the project's [Google Drive folder](https://drive.google.com/drive/folders/1OUiukhj0dNJEmPnmirVoKvlBHhdFwNo3?usp=sharing). To download one without opening the folder in a browser, take the file's Drive ID from its share link and run:
+
+```sh
+curl -L "https://drive.usercontent.google.com/download?id=<FILE_ID>&export=download&confirm=t" -o garuda-bundle.tar
+```
+
+The macOS arm64 Maximum archive currently in the folder downloads with:
+
+```sh
+curl -L "https://drive.usercontent.google.com/download?id=1ArKmkABbPP3wD-742_EbVJsqel914ULL&export=download&confirm=t" -o garuda-20261205-6890ee53-darwin-arm64-maximum.tar
+```
+
+Unpack the archive and run `sudo ./garuda` from inside the folder.
+
 On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
 
 If you already have the bundle, replace `RELEASE` with the suffix in its filename and run:
