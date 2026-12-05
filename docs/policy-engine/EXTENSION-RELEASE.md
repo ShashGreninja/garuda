@@ -20,7 +20,7 @@ The wallet supports pinned test networks only. Use the terminal wallet for exter
 
 ## Open from the local Garuda site
 
-In `frontend/garuda`, run `npm ci` and `npm run dev -- --host localhost --port 4321`. Load or reload the extension in Chrome, then visit `http://localhost:4321/demo/` and click **Open Chrome wallet**. Chrome opens the same side panel as the toolbar icon. Use AI Wallet in Chrome's Extensions menu if the button is unavailable, including on hosted copies of the site.
+In `frontend`, run `npm ci` and `npm run dev -- --host localhost --port 4321`. Load or reload the extension in Chrome, then visit `http://localhost:4321/demo/` and click **Open Chrome wallet**. Chrome opens the same side panel as the toolbar icon. If the button shows setup help, use AI Wallet in Chrome's Extensions menu. Hosted copies also use the Extensions menu.
 
 ## Connection and funding support
 

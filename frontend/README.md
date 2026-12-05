@@ -26,5 +26,5 @@ For the production preview, run `npm run build` followed by `npm run preview`. O
 
 [Sweet Tape](https://sweet-tape.com/) supplied the reference for the lime-and-forest palette, curved chapter edges, pull-tab navigation, product wheel, tactile paper compositions and tossable footer. The site uses original Ethereum artwork and wallet-specific copy. The demo page provides commands for the existing local Anvil demo.
 
-The [wallet feature matrix](../EthereumFoundation-active-TUI-fixes/docs/FEATURES.md) documents native test ETH on Ephemery, Sepolia, Hoodi and Anvil. Mainnet, USDC and L2 tokens are roadmap directions. The [zero-knowledge feasibility note](../research/zkapi-native-feasibility.md) describes research for inference billing.
+The [wallet feature matrix](../docs/FEATURES.md) lists supported networks and tokens. See the [zkAPI integration notes](../docs/policy-engine/EXTENSION-CAMEL.md) for private model inference.
 

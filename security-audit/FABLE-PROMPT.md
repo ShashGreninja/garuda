@@ -78,7 +78,7 @@ Read this before anything else; it is why the surfaces below changed.
 | **Flow tracer** (`FLOWTRACE=1`, dev mode only) logs every message between wallet, pipeline, interpreter child and engine | `wallet/src/trace.rs`, `pipeline/devtools/flowtrace/` | pipeline D61, D63; `docs/pipeline/new/FLOWTRACE.md`; SETUP.md §10 |
 | **Web reader:** validated addresses pinned (DNS rebinding), compressed bodies refused; "fetch/read a handle only" is chat | `pipeline/readers/web/fetch.py` | pipeline D62, D73 |
 | `pipeline/core/provenance.py` removed; compact planner catalog keeps field descriptions; CPU PyTorch default; `uv.lock` committed | | pipeline D64, D68, D74 |
-| A static marketing site `frontend/garuda/` (Astro, Vercel) | `frontend/garuda/` | Not part of the wallet; supply-chain and secrets check only |
+| A static marketing site `frontend/` (Astro, Vercel) | `frontend/` | Not part of the wallet; supply-chain and secrets check only |
 
 ## Ground rules
 
@@ -263,7 +263,7 @@ writes security-audit/findings/<surface>.md and fills its rows in the checklists
     tables; file modes and symlink handling.
 13. Supply chain and install: `cargo audit` and `cargo deny` on both Rust workspaces
     (`policy-engine/` and `policy-engine/bridge/`), `pip-audit` against the committed `uv.lock`
-    (via `uvx` if needed), `npm audit` on `frontend/garuda/` (review only, it isn't part of the
+    (via `uvx` if needed), `npm audit` on `frontend/` (review only, it isn't part of the
     wallet; check it ships no secrets); pinned classifier revision and offline loading; trust in
     the Ollama model tag; setup-engine-user.sh, the systemd unit, /opt/ef-pipeline, and the
     native-host installers (`extension/native-host/install.sh`, `install.ps1`, `check-id.sh`:

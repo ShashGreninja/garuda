@@ -16,7 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Garuda's palette (frontend/garuda/src/styles/site.css): lime, ink, green, paper, sky.
+// Garuda's palette (frontend/src/styles/site.css): lime, ink, green, paper, sky.
 const (
 	lime  = "#bafa15"
 	ink   = "#083d26"

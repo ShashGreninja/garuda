@@ -160,21 +160,30 @@ document.querySelectorAll('[data-filter]').forEach((button) =>
 );
 const copy = document.querySelector('.copy-button');
 if (copy) {
+  const command = document.querySelector('#demo-command');
+  const status = document.querySelector('.copy-status');
+  let statusTimer;
+
   copy.hidden = false;
   copy.addEventListener('click', async () => {
-    const command = document.querySelector('#demo-command');
-    const status = document.querySelector('.copy-status');
     try {
       await navigator.clipboard.writeText(command.textContent);
-      status.textContent = 'Commands copied.';
     } catch {
+      clearTimeout(statusTimer);
       const range = document.createRange();
       range.selectNodeContents(command);
       const selection = getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
       status.textContent = 'Commands selected. Use your copy shortcut.';
+      return;
     }
+
+    clearTimeout(statusTimer);
+    status.textContent = 'Commands copied.';
+    statusTimer = setTimeout(() => {
+      status.textContent = '';
+    }, 3000);
   });
 }
 const arrival = new IntersectionObserver(

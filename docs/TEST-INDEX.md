@@ -16,7 +16,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 ## Blocks × tiers
 
-An empty cell (—) is a gap to fill or to justify. `frontend/garuda/` (the website) is out of scope: not runtime, not tested.
+An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is out of scope: not runtime, not tested.
 
 | Block | unit | integration | e2e | untagged | regression | live |
 |---|---|---|---|---|---|---|

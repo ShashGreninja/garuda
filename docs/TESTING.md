@@ -51,7 +51,7 @@ Each test belongs to one or more blocks. The index's matrix is blocks × tiers; 
 | OBS | Observability: the telemetry crate (allow-list, OTLP export, the pipeline relay), the pipeline's `OT` lines, and the allow-list shared with the collector and dashboards | `policy-engine/telemetry/`, `pipeline/core/telemetry.py`, `observability/` |
 | IN-GARUDA | Garuda, the Go installer: detection, the installation map, the manifest, the terminal UI | `installer/` |
 
-Not tested, and not runtime: `frontend/garuda/` (the website).
+Not tested, and not runtime: `frontend/` (the website).
 
 ## Tagging
 

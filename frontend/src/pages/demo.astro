@@ -1,0 +1,58 @@
+---
+import InnerHero from '../components/InnerHero.astro';
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Try the demo">
+  <InnerHero
+    class="demo-hero"
+    title="Give it a spin."
+    lead="Open Garuda’s side panel using the Chrome extension."
+  >
+    <div class="demo-launch" slot="actions">
+      <button type="button" class="ticket" id="open-chrome-wallet">
+        Open Chrome wallet
+      </button>
+      <div aria-live="polite">
+        <p id="open-chrome-wallet-help" hidden>
+          Open AI Wallet from Chrome’s Extensions menu, or
+          <a href="https://github.com/ShashGreninja/EthereumFoundation/blob/MVP/docs/policy-engine/EXTENSION-RELEASE.md">
+            install the extension and companion
+          </a>
+          .
+        </p>
+      </div>
+    </div>
+  </InnerHero>
+  <article class="reading paper">
+    <h2>Run the terminal demo</h2>
+    <p>
+      Open the wallet repository in a Bash shell with Rust, Foundry and Python 3
+      installed. Use WSL on Windows.
+    </p>
+    <pre>
+<code id="demo-command">cd policy-engine
+bash scripts/demo.sh</code>
+</pre>
+    <p>
+      The script starts a fresh Anvil chain with test ETH, creates a disposable
+      wallet and seeds example payees. Follow the terminal prompts to set its
+      temporary passwords. In the wallet, enter <code>/status</code> to see the
+      demo accounts.
+    </p>
+    <div class="copy-action">
+      <button type="button" class="ticket copy-button" hidden>
+        Copy terminal commands
+      </button>
+      <span role="status" class="copy-status"></span>
+    </div>
+  </article>
+</Layout>
+
+<script>
+  const button = document.getElementById('open-chrome-wallet');
+  const help = document.getElementById('open-chrome-wallet-help');
+  button?.addEventListener('click', (event) => {
+    if (help && !event.defaultPrevented) help.hidden = false;
+  });
+</script>

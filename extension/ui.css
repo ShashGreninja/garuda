@@ -430,8 +430,8 @@ select:focus, input[type=password]:focus, .field-input:focus { border-color: var
 }
 .brand-name { color: inherit; font-size: 20px; line-height: 1; }
 .brand-title { font-size: 12px; }
-.brand svg, .welcome-mark { background: url("icons/ether.png") center / contain no-repeat; }
-.brand svg use, .welcome-mark use { display: none; }
+.brand svg, .welcome-mark, .avatar { background: url("icons/garuda-coin.svg") center / contain no-repeat; }
+.brand svg use, .welcome-mark use, .avatar use { display: none; }
 .brand svg { width: 31px; height: 31px; }
 .welcome {
     padding: 16px; background: var(--surface);
@@ -447,8 +447,6 @@ select:focus, input[type=password]:focus, .field-input:focus { border-color: var
 .btn.danger.solid { background: var(--bad-soft); color: var(--bad); }
 /* Keep the first action distinct when the welcome sheet has five choices. */
 .suggest button:first-child { grid-column: 1 / -1; justify-content: flex-start; }
-.avatar { background: url("icons/ether.png") center / contain no-repeat; }
-.avatar use { display: none; }
 .setup-overlay { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(12, 15, 25, .68); }
 .setup-card { width: min(100%, 460px); max-height: calc(100vh - 36px); overflow: auto; padding: 26px; border: 1px solid var(--line); border-radius: 18px; background: var(--bg); color: var(--ink); box-shadow: 0 18px 60px rgba(0,0,0,.25); }
 .setup-card h2 { margin: 12px 0 6px; font-size: 24px; }
