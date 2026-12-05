@@ -1733,16 +1733,7 @@ The Linux and macOS installers put a relative `garuda` symlink next to the insta
 - **Cards:** every popup leaves a blank row above its buttons, so Preferences no longer adds its own (D217). The F7 zkAPI panel drops its doubled indent, gives Status, Network, Mode, Planner and Extractor rows of their own, sizes its rules to the card, spaces its sections, and splits its buttons into money moves and client upkeep rows ("Network" and "Advanced" are the shorter labels). The recurring method card puts "Your default" beside the option and the one-time BatchPayer setup gas on its own line under the batch estimate.
 - **Limit:** a folder read stops after 2000 entries.
 
-### D251. Garuda no longer installs LibreOffice (`without_libre_office`) (2026-12-05)
-- **Choice (the developer's, Abhilash Kulkarni):** the pipeline no longer supports docx and xlsx (pipeline D143) and nothing in the repository calls LibreOffice, so both installers drop it. Linux: no `libreoffice-writer libreoffice-calc` packages, no "LibreOffice (docx, xlsx)" row on the map, no `soffice` detection, no `office` key in `Plan.Facts` or the manifests' `when`, and uninstall's "Keeps" list no longer names it. macOS: the same, and no LibreOffice disk image copied into `/Applications`. Supersedes the LibreOffice parts of D192 (map row, distribution packages), D195 (the disk image) and D225 (uninstall keeps it).
-- **Kept:** the macOS installer's general `.dmg` support (mount read-only, `ditto`, unmount); LibreOffice was its only user, but nothing in it depends on LibreOffice.
-- **Effect:** about 350 MB less on Linux and 330 MB less on macOS. A machine that already has LibreOffice keeps it; Garuda never removed it.
-- **Tests:** `installer/` and `installer-mac/` `plan_test.go`, `ui_test.go`, `manifest_test.go` no longer expect LibreOffice; `go vet` and `go test` pass for both.
+### D251. Recognize EIP-7708 transfer logs in payment simulation (`MVP_simulation_native_eth`) (2026-12-05)
 
-### D252. Esc cancels an extension chat turn (`fixes`) (2026-12-05)
-
-The native host announces when the current chat turn can be cancelled. The side panel sends Esc through the service worker with that turn's native ID. The host accepts cancellation before it handles a pipeline reply and while no approval is open. It retires the pipeline child and its files, clears the turn, and starts a fresh session for the next prompt. Late child, routing, and grounding responses are ignored. The managed Ollama readiness wait runs outside the host lock so Esc also works during cold start.
-
-### D253. Drag to copy a draft from the TUI Ask box (`fixes`) (2026-12-05)
-
-The Ask box now uses the TUI's existing drag-to-copy behavior (D124). The draft stays in place during selection. Release copies the visible selection, and a plain click on release positions the cursor.
+- **Why:** a node that returns the ETH transfer log from `0xfffffffffffffffffffffffffffffffffffffffe` can make a correct payment look like an unexpected token transfer.
+- **Choice:** accept both the protocol log and the synthetic ETH trace from `eth_simulateV1`. When a simulated call returns both, count the transfers once if the two lists match, including repeats. Conflicting lists fail simulation. The engine still checks the resulting movements and approvals under D223.

@@ -8,11 +8,11 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 
 | Language | unit | integration | e2e | untagged | regression | live | total |
 |---|---|---|---|---|---|---|---|
-| python | 428 | 182 | 1 | — | 103 | 17 | 611 |
-| rust | 538 | 27 | 3 | — | 114 | 8 | 568 |
+| python | 425 | 179 | 1 | — | 97 | 15 | 605 |
+| rust | 539 | 27 | 3 | — | 114 | 8 | 569 |
 | solidity | 52 | — | — | — | — | — | 52 |
-| js | 62 | — | — | — | 9 | — | 62 |
-| **all** | 1147 | 210 | 4 | — | 248 | 25 | 1361 |
+| js | 60 | — | — | — | 7 | — | 60 |
+| **all** | 1143 | 207 | 4 | — | 240 | 23 | 1354 |
 
 ## Blocks × tiers
 
@@ -41,11 +41,11 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | [PE-HIST](#pe-hist) | 42 | 4 | — | — | 10 | — |
 | [PE-CHAIN](#pe-chain) | 32 | 2 | — | — | 7 | 3 |
 | [PE-RATES](#pe-rates) | 18 | — | — | — | 2 | 2 |
-| [PE-DAEMON](#pe-daemon) | 28 | 5 | 3 | — | 16 | 2 |
-| [FE-WALLET](#fe-wallet) | 186 | — | 3 | — | 31 | 1 |
+| [PE-DAEMON](#pe-daemon) | 30 | 5 | 3 | — | 18 | 2 |
+| [FE-WALLET](#fe-wallet) | 185 | — | 3 | — | 30 | 1 |
 | [FE-SANDBOX](#fe-sandbox) | 9 | 3 | 3 | — | 5 | — |
-| [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 11 | — |
-| [FE-EXT](#fe-ext) | 62 | — | 1 | — | 9 | — |
+| [FE-BRIDGE](#fe-bridge) | 32 | 3 | 1 | — | 10 | — |
+| [FE-EXT](#fe-ext) | 60 | — | 1 | — | 7 | — |
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 44 | 1 | — | — | 12 | — |
@@ -1096,11 +1096,13 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | an_agents_request_is_named_from_its_meta | `policy-engine/engine/src/daemon/mod.rs:1960` | unit | D201 |  |  |
 | a_payments_wallet_week_counts_the_requests_earlier_payments_in_its_asset | `policy-engine/engine/src/daemon/pay.rs:1436` | unit | D205 | anvil |  |
 | the_card_adds_up | `policy-engine/engine/src/daemon/pay.rs:1461` | unit |  | anvil |  |
-| an_honest_payment_matches_and_is_shown_as_it_moves | `policy-engine/engine/src/daemon/simulate.rs:380` | unit | D223 | anvil |  |
-| money_to_anyone_else_or_a_different_amount_is_a_mismatch | `policy-engine/engine/src/daemon/simulate.rs:395` | unit | D223 | anvil |  |
-| an_approval_is_always_a_mismatch | `policy-engine/engine/src/daemon/simulate.rs:420` | unit | D223 | anvil |  |
-| money_through_a_contract_nets_out | `policy-engine/engine/src/daemon/simulate.rs:437` | unit | D223 | anvil |  |
-| a_failed_call_and_an_unsupported_node_are_told_apart | `policy-engine/engine/src/daemon/simulate.rs:452` | unit | D223 | anvil |  |
+| an_honest_payment_matches_and_is_shown_as_it_moves | `policy-engine/engine/src/daemon/simulate.rs:415` | unit | D223 | anvil |  |
+| protocol_eth_logs_match_the_payment_and_duplicate_traces_count_once | `policy-engine/engine/src/daemon/simulate.rs:430` | unit | D223 | anvil |  |
+| conflicting_native_eth_logs_fail_simulation | `policy-engine/engine/src/daemon/simulate.rs:447` | unit | D223 | anvil |  |
+| money_to_anyone_else_or_a_different_amount_is_a_mismatch | `policy-engine/engine/src/daemon/simulate.rs:457` | unit | D223 | anvil |  |
+| an_approval_is_always_a_mismatch | `policy-engine/engine/src/daemon/simulate.rs:482` | unit | D223 | anvil |  |
+| money_through_a_contract_nets_out | `policy-engine/engine/src/daemon/simulate.rs:499` | unit | D223 | anvil |  |
+| a_failed_call_and_an_unsupported_node_are_told_apart | `policy-engine/engine/src/daemon/simulate.rs:514` | unit | D223 | anvil |  |
 | a_link_beats_the_suggestion_and_only_an_approved_card_writes | `policy-engine/engine/src/daemon/tags.rs:130` | unit |  |  |  |
 | remote_urls_go_through_tor_and_loopback_stays_direct | `policy-engine/engine/src/daemon/tor.rs:113` | unit |  | cast |  |
 | the_proxy_address_is_loopback_only | `policy-engine/engine/src/daemon/tor.rs:130` | unit |  | cast |  |
@@ -1711,7 +1713,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | D210 | new_and_legacy_stores_default_to_reads_and_preserve_explicit_opt_out (`policy-engine/engine/src/store.rs:876`)<br>history_fits_the_chat_and_exposes_the_exact_fee (`policy-engine/wallet/src/panel.rs:446`)<br>remote_wizard_masks_and_saves_only_on_confirmation (`policy-engine/wallet/src/prefs.rs:1294`)<br>assistant_reads_switch_persists_without_changing_engine_access (`policy-engine/wallet/src/prefs.rs:1408`) |
 | D221 | test_the_pipeline_and_the_engine_allow_agents_the_same_intents (`pipeline/tests/serve/test_agent_message.py:216`) |
 | D222 | an_allowed_agent_cant_flood_the_user_with_plans (`policy-engine/wallet/src/agent.rs:838`) |
-| D223 | an_honest_payment_matches_and_is_shown_as_it_moves (`policy-engine/engine/src/daemon/simulate.rs:380`)<br>money_to_anyone_else_or_a_different_amount_is_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:395`)<br>an_approval_is_always_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:420`)<br>money_through_a_contract_nets_out (`policy-engine/engine/src/daemon/simulate.rs:437`)<br>a_failed_call_and_an_unsupported_node_are_told_apart (`policy-engine/engine/src/daemon/simulate.rs:452`)<br>a_simulation_that_doesnt_match_is_denied_even_with_the_password (`policy-engine/engine/src/policy.rs:515`)<br>hostile_contracts_are_caught_on_a_real_node (`policy-engine/engine/tests/simulate.rs:142`)<br>nothing_is_allowed_when_the_simulation_didnt_match (`policy-engine/verify/tests/proofs.rs:146`) |
+| D223 | an_honest_payment_matches_and_is_shown_as_it_moves (`policy-engine/engine/src/daemon/simulate.rs:415`)<br>protocol_eth_logs_match_the_payment_and_duplicate_traces_count_once (`policy-engine/engine/src/daemon/simulate.rs:430`)<br>conflicting_native_eth_logs_fail_simulation (`policy-engine/engine/src/daemon/simulate.rs:447`)<br>money_to_anyone_else_or_a_different_amount_is_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:457`)<br>an_approval_is_always_a_mismatch (`policy-engine/engine/src/daemon/simulate.rs:482`)<br>money_through_a_contract_nets_out (`policy-engine/engine/src/daemon/simulate.rs:499`)<br>a_failed_call_and_an_unsupported_node_are_told_apart (`policy-engine/engine/src/daemon/simulate.rs:514`)<br>a_simulation_that_doesnt_match_is_denied_even_with_the_password (`policy-engine/engine/src/policy.rs:515`)<br>hostile_contracts_are_caught_on_a_real_node (`policy-engine/engine/tests/simulate.rs:142`)<br>nothing_is_allowed_when_the_simulation_didnt_match (`policy-engine/verify/tests/proofs.rs:146`) |
 | D225 | a_light_keystore_is_strengthened_to_the_same_key (`policy-engine/engine/src/daemon/sign.rs:767`)<br>only_a_private_key_file_in_a_private_folder_is_used (`policy-engine/engine/src/daemon/sign.rs:802`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`) |
 | D226 | a_locked_wallet_pays_nothing_even_with_the_password (`policy-engine/engine/src/policy.rs:499`)<br>keys_are_strengthened_locked_and_moved_out (`policy-engine/engine/tests/keys.rs:216`)<br>nothing_is_paid_from_a_locked_wallet (`policy-engine/verify/tests/proofs.rs:131`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2265`) |
 | D227 | hid_frames_round_trip_across_several_reports (`policy-engine/engine/src/daemon/ledger.rs:365`)<br>a_device_signature_is_attached_and_checked_against_the_wallet (`policy-engine/engine/src/daemon/ledger.rs:435`)<br>a_ledger_wallet_is_added_and_pays_with_the_device (`policy-engine/engine/tests/ledger.rs:191`)<br>garudas_ollama_starts_only_when_wanted_and_stops_with_its_owner (`policy-engine/wallet/src/helper.rs:1183`)<br>key_management_commands_name_only_the_wallet (`policy-engine/wallet/src/pipeline.rs:2265`) |
