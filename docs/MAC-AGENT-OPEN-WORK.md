@@ -2,6 +2,8 @@
 
 Status as of 2026-12-04, after the first real install on a Mac (Apple Silicon, macOS 27.2) from branch `MVP_harness_integration_mac`. The install ran from a local manifest built from the checkout; `/garuda pay …` from Claude Code then went through the MCP server, the wallet's auto-opened window, the approval card and the engine, and was sent on Sepolia.
 
+D252 adds a Mac bundle builder, installer-driven keystore registration and coding-agent setup, and system-wide Chrome native messaging. The bundle and Chrome connection still need a clean Mac install test.
+
 ## What was proven on a real Mac
 
 | Area | Result |

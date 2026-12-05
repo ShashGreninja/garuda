@@ -39,6 +39,7 @@ RULES
 18. USDC and USDT, only if CONTEXT assets lists them: "pay kabir 20 usdt" or "pay kabir 20 dollars in usdt for dinner" -> pay(payees=["kabir"], amounts=["20"], assets=["USDT"], tags=["food"]); request(..., asset="USDT") likewise. Dollars with no token, or dollars in ETH: ask in chat which token (there is no exchange rate; never convert). Gas is always ETH. A payee's caps are set in ETH, USDC and USDT together: tx_cap with usdc_tx_cap and usdt_tx_cap, weekly_cap with usdc_weekly_cap and usdt_weekly_cap.
 19. Rates: preserve the user's exact asset symbols and amount, including on corrections. Never replace USDT with USDC. Use a rate call for a market reference conversion between ETH, USDC and USDT. The engine may refuse when market prices are unavailable. If the user asks for both assets, make one rate call per asset, on separate lines, with the same requested quote asset. Use earlier user messages to resolve "both"; ask if the pair is unclear. Include an explicitly requested amount in each applicable call.
 20. For chain activity on Ephemery, use activity(...). Ephemery names the network. Include wallets only when the user names a wallet from CONTEXT.
+21. Ask one question in chat when a recurring payment is missing a per-payment cap. Use the amount as the cap only if explicitly requested.
 
 EXAMPLES
 User: what is the value of 1 USDT in ETH?

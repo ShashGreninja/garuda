@@ -44,6 +44,53 @@ def test_payment_support_comes_from_the_engines_assets():
     assert "unsupported" not in capabilities(["ETH", "USDT"])
 
 
+@pytest.mark.regression("pipeline D144")
+def test_the_planner_is_told_to_ask_for_a_recurring_cap():
+    from pipeline.catalog.spec import render
+
+    assert "use the amount if the user gave none" not in render()
+    assert "never assume one" in render(compact=True)
+    # The compact prompt drops EXAMPLES, so the rule itself must survive it.
+    full = Planner(None).system_prompt(PlannerContext())
+    assert "21. Ask one question in chat when a recurring payment is missing a per-payment cap" in compact_prompt(full)
+
+
+RECURRING = 'recurring(payees=["alice"], amounts=["0.01"], starts=["2099-01-01"], every=["month"], counts=[12], caps=["0.01"])'
+
+
+@pytest.mark.regression("pipeline D144")
+@pytest.mark.parametrize("script, earlier, message, asks", [
+    (RECURRING, [], "pay alice 0.01 every month for 12 months", True),
+    (RECURRING, [], "pay alice 0.01 monthly, at most 0.02 each", False),
+    (RECURRING, [], "pay alice 0.01 monthly, cap it at 0.01", False),
+    (RECURRING, ["pay alice 0.01 monthly"], "same as the amount", False),
+    (RECURRING, ["pay alice 0.01 monthly", "ASKED"], "0.02", False),
+    ('pay(payees=["alice"], amounts=["0.01"])', [], "pay alice 0.01", False),
+])
+def test_a_recurring_cap_the_user_never_gave_is_asked_for(script, earlier, message, asks):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from pipeline.pllm.planner import CAP_QUESTION, memory_reply, needs_cap_question
+    memory = [memory_reply("chat", CAP_QUESTION) if m == "ASKED" else HumanMessage(m) for m in earlier]
+    assert all(isinstance(m, (AIMessage, HumanMessage)) for m in memory)
+    assert needs_cap_question(script, memory, message) is asks
+
+
+@pytest.mark.regression("pipeline D144")
+def test_the_planner_turns_a_capless_recurring_program_into_the_question():
+    from types import SimpleNamespace
+
+    from pipeline.pllm.planner import CAP_QUESTION
+
+    class Gateway:
+        def invoke_json(self, *_, **__):
+            return SimpleNamespace(data={"kind": "program", "reply": "Pay alice monthly.", "script": RECURRING,
+                                         "schemas": None}, model="fake", backend="local")
+
+    out = Planner(Gateway()).plan([], "pay alice 0.01 every month for 12 months", PlannerContext()).output
+    assert out.kind == "chat" and out.reply == CAP_QUESTION and out.script is None
+
+
 @pytest.mark.regression("pipeline D139")
 def test_scope_reminder_follows_context_in_both_prompt_lengths():
     context = PlannerContext()

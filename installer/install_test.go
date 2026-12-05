@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -84,6 +85,40 @@ func TestUnpackTarGz(t *testing.T) {
 	// Unpacking again over the same files works: an update replaces them.
 	if err := unpack(archive, dest); err != nil {
 		t.Fatalf("second unpack: %v", err)
+	}
+}
+
+// regression: policy-engine D265
+func TestUnpackReplacesRunningExecutable(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.ReadFile(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	binary := filepath.Join(dest, "tool")
+	if err := os.WriteFile(binary, executable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	running := exec.Command(binary, "60")
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = running.Process.Kill()
+		_ = running.Wait()
+	})
+	const replacement = "#!/bin/sh\nprintf updated"
+	archive := writeTemp(t, "update.tar.gz", tarGz(t, entry{name: "tool", body: replacement, mode: 0o755}))
+	if err := unpack(archive, dest); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(binary).Output()
+	if err != nil || string(out) != "updated" {
+		t.Fatalf("updated tool returned %q: %v", out, err)
 	}
 }
 
@@ -370,16 +405,52 @@ func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
 		}()
 		return l.Addr().String()
 	}
-	if !torWorks(fake(0)) {
+	if !torWorks(fake(0), time.Now().Add(time.Second)) {
 		t.Error("a circuit opened, but Tor didn't count as working")
 	}
-	if torWorks(fake(1)) {
+	if torWorks(fake(1), time.Now().Add(time.Second)) {
 		t.Error("Tor refused the connection, but counted as working")
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := l.Addr().String()
 	l.Close()
-	if torWorks(addr) || waitTor(addr, 0, io.Discard) {
+	if torWorks(addr, time.Now().Add(time.Second)) || waitTor(addr, 0, io.Discard) {
 		t.Error("nothing listens, but Tor counted as working")
+	}
+}
+
+// regression: policy-engine D266
+func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	start := time.Now()
+	if waitTor(listener.Addr().String(), 75*time.Millisecond, io.Discard) {
+		t.Fatal("an unresponsive listener cannot be considered ready")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("the SOCKS handshake exceeded the Tor wait deadline")
+	}
+}
+
+// regression: policy-engine D271
+func TestCompletedInstallDropsStagedArchives(t *testing.T) {
+	old := downloads
+	downloads = filepath.Join(t.TempDir(), ".downloads")
+	t.Cleanup(func() { downloads = old })
+	stage := filepath.Join(downloads, "stage", "sha", "core.tar.gz")
+	if err := os.MkdirAll(filepath.Dir(stage), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stage, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeStagedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(downloads); !os.IsNotExist(err) {
+		t.Fatalf("the staged archives were kept after completion: %v", err)
 	}
 }

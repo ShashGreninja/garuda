@@ -3,9 +3,6 @@ name = "ethereum-foundation-pipeline"
 version = "0.1.0"
 description = "Natural-language pipeline (P-LLM, interpreter, Q-LLM) that feeds the policy engine"
 readme = "README.md"
-authors = [
-    { name = "Adarsh_Jha", email = "jhaadarsh4851@gmail.com" }
-]
 requires-python = ">=3.14"
 dependencies = [
     "beautifulsoup4>=4.15.0",

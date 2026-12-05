@@ -40,15 +40,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: pipeline/injection/models
-          key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py', 'pipeline/injection/hf_token.py') }}
-      - name: "Download the document model (private repository, needs the HF_TOKEN_DOCS repository secret, pipeline D108)"
+          key: injection-models-${{ hashFiles('pipeline/injection/download.py', 'pipeline/injection/web_download.py') }}
+      - name: "Download the document model (public repository, anonymous, pipeline D146)"
         run: uv run python -m pipeline.injection.download
-        env:
-          HF_TOKEN_DOCS: ${{ secrets.HF_TOKEN_DOCS }}
-      - name: Download the web model (pinned revision and SHA-256, pipeline D104-D106)
-        run: uv run python -m pipeline.injection.web_download   # private repository: needs the HF_TOKEN_WEB repository secret
-        env:
-          HF_TOKEN_WEB: ${{ secrets.HF_TOKEN_WEB }}
+      - name: Download the web model (pinned revision and SHA-256, pipeline D104-D106; public, D146)
+        run: uv run python -m pipeline.injection.web_download
       - name: Build the policy-engine binary (for engine/test_real_engine.py)
         run: cargo build -p policy-engine
         working-directory: policy-engine
@@ -137,6 +133,8 @@ jobs:
         with:
           go-version-file: installer/go.mod
       - run: go vet ./... && go test ./...
+        working-directory: installer
+      - run: bash ./test-release.sh
         working-directory: installer
       # The real install and uninstall, as root in throwaway Debian and Fedora containers.
       - run: ./container-test.sh

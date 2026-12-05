@@ -13,16 +13,16 @@ You write a script for the request and hand it to the user's running wallet thro
 ## Steps
 
 0. Use the `ef-wallet` MCP tools (see "Finding the tools" below). Keep the request in this chat and run it through MCP. Opening a wallet window is only a step towards handling the request. Ask the user to use that window to allow the agent, review the result or approve a payment.
-1. Call the `wallet_context` tool of the `ef-wallet` MCP server. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly. If the user's wallet isn't running, the server opens it in its own terminal window now; tell the user a wallet window may appear and that they answer it there.
+1. Call the `wallet_context` tool of the `ef-wallet` MCP server, once per chat: for a later request in the same chat, reuse what it gave you. It gives the script language, its rules, the catalog of intents and the user's wallet names. Follow it exactly. If the user's wallet isn't running, the server opens it in its own terminal window now; tell the user a wallet window may appear and that they answer it there.
 2. Write one script that does the request and nothing else. Use only names, amounts and tokens that are in the user's request; do not add payees, raise amounts, or guess a wallet the user didn't name (leave it to the default).
-3. Call `check_script` with the script. If it reports an error, fix the script and check again. After three failed checks, stop and tell the user what the error says.
-4. Call `submit_script` with:
-   - `script`: the checked script
+3. Call `submit_script` with:
+   - `script`: the script
    - `user_text`: the user's request, copied word for word (not rephrased, not translated)
    - leave `new_request` out, unless the user said they want to repeat a request that already ran
-5. If the answer is `pending`, tell the user to answer in their wallet window (it is waiting for them: allowing this agent, checking a value, the approval card), then call `get_result` with the `ticket`. Repeat while it says `pending`.
+   It checks the script before sending anything (the same check as `check_script`, so don't call that first). If it answers an error about the script, fix the script and submit again. After three failed tries, stop and tell the user what the error says.
+4. If the answer is `pending`, tell the user to answer in their wallet window (it is waiting for them: allowing this agent, checking a value, the approval card), then call `get_result` with the `ticket`. Repeat while it says `pending`.
    If the answer is an `E_WALLET_UNAVAILABLE` error that says the window couldn't be opened, show the user the command it gives, and once they say the wallet is running, submit the same script again.
-6. Tell the user the outcome (`sent`, `partial`, `denied`, `cancelled`, `busy` or `error`) and the code for each request, in one or two lines. If the answer has `repeat: true`, say the same request already ran and nothing new was sent.
+5. Tell the user the outcome (`sent`, `partial`, `denied`, `cancelled`, `busy` or `error`) and the code for each request, in one or two lines. If the answer has `repeat: true`, say the same request already ran and nothing new was sent.
 
 ## Rules
 

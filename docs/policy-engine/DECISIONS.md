@@ -967,7 +967,7 @@ The pipeline writes either a name or an address into `payee`:
 - **Receiving side:** a chain row is the engine's own (`in_history`, left out of `all_transfers` and history) only when a `transactions` row has its hash and the same payer, and the row isn't `in`. A payment between two of the user's wallets now keeps the receiving wallet's `in` row in `all_transfers` and `history direction=in`.
 - **Status and time:** `ChainFilter.failed` filters chain rows, so history `status=confirmed` leaves out failed chain transfers and `status=reverted` lists them. A chain row without a block time has `at` NULL in `all_transfers` (it was the fetch time, so an old transfer counted as this week's) and is left out by every time filter.
 - **Smaller:** `activity`'s `unsynced` is a `count(*)`. `since` is read by `log::parse_when`, the same reading as `query log --since` (so also `YYYY-MM` and `YYYY`), and a day the month lacks (`2026-02-31`) is refused there too, where SQLite would read it as 3 March. Chain rows carry `time_utc` from SQLite's `datetime`; the hand-written date code is gone. `storage::direction_of` and `counterparty_of` replace three copies, and `activity` clamps to `input::MAX_ACTIVITY`. The indexer manual is `INDEXER-API.md` in this folder, without the internal host name.
-- **Sign-off (rirzoo):** the gas ceiling of 300,000 for a payee with no code (D149) is accepted as looser but sound, since the code read fails closed. The default indexer URL learning every wallet address is written down as limit 68.
+- **Sign-off (a maintainer):** the gas ceiling of 300,000 for a payee with no code (D149) is accepted as looser but sound, since the code read fails closed. The default indexer URL learning every wallet address is written down as limit 68.
 
 ### D151. Fixes from the second review of PR #48 (`policy-engine-daemon-inbound`) (2026-11-16)
 - **Resume point:** a sync resumes 64 blocks below `indexer_through:<chain>:<wallet>` in `meta`, the highest block a contiguous walk reached, not below the highest stored block. The `-32602` fallback stores the newest page and leaves a gap below it; resuming from its top meant the gap was never fetched. A history without the key syncs once from block 0. `Writer::chain_max_block` is gone.
@@ -1644,7 +1644,7 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 - **Decision (the user's):** close this branch with a ready installer that needs no hosting yet. `installer/build-bundle.sh` builds one folder, `installer/dist/garuda-RELEASE/`, and a `.tar` of it: `garuda`, `manifest.json` and our files (`core.tar.gz`: policy-engine, wallet, wallet-host and the service file; `cast.tar.gz`; `zkapi.tar.gz`: zkapi-clientd, zkapi-walletd and the proof setup at the pinned zkapi-source commit; `pipeline.tar.gz` from HEAD; `requirements.lock`; `document-model.tar.gz` and `web-model.tar.gz`; `browsers.tar.gz`). The person who gets it runs `tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda`. Python (python-build-standalone), the pipeline's packages, Ollama, its models and the distribution's packages are still downloaded during the install, each pinned as before.
 - **Two modes in one manifest format:** a component's `url` is either `http(s)://…` (downloaded) or a plain file name, read from the manifest's folder (`Manifest.Dir`). Anything else is refused at load: an absolute path, `..`, or another scheme (a name with `:`). A bundled file is copied into Garuda's download folder while it is hashed, so the check, the unpacking and the clean-up are the same as for a download, and the bundle's own file is never removed. `bundle-manifest.py` writes the bundle form by default and `--base-url URL` for hosting the same files later.
 - **`sudo ./garuda` needs no flag:** without `--manifest`, Garuda uses a `manifest.json` beside its own binary when there is one, else the built-in demo.
-- **Both injection models are bundled (pipeline D117, D95/D105):** the document model `goohhhhhhh/650` @ `b5bb196c` and the web and paste model `goohhhhhhh/2.9` @ `ebadd4c6`, three files each (`model_int8.onnx`, `tokenizer.json`, `calibration.json`), checked against the pipeline's own pins before they are packed. Both repositories are private, so a bundle is the only way someone without access gets them; whoever gets a bundle gets copies of both. They unpack into `/opt/ef-pipeline/models` and `/opt/ef-pipeline/web_models`, the folders the wallet passes in setgid mode (`helper.rs`). The earlier test manifests put the document model one folder too deep (`models/injection_classifier/`) and had no web model.
+- **Both injection models are bundled (pipeline D117, D95/D105):** the document model `<hf-org>/650` @ `b5bb196c` and the web and paste model `<hf-org>/2.9` @ `ebadd4c6`, three files each (`model_int8.onnx`, `tokenizer.json`, `calibration.json`), checked against the pipeline's own pins before they are packed. Both repositories are private, so a bundle is the only way someone without access gets them; whoever gets a bundle gets copies of both. They unpack into `/opt/ef-pipeline/models` and `/opt/ef-pipeline/web_models`, the folders the wallet passes in setgid mode (`helper.rs`). The earlier test manifests put the document model one folder too deep (`models/injection_classifier/`) and had no web model.
 - **Older systems:** the Rust binaries are built in an Ubuntu 22.04 container (glibc 2.35); each needs GLIBC_2.34 at most, as does Foundry's `cast`. `zkapi-walletd` links OpenSSL 3 (`libssl.so.3`), which Ubuntu 22.04+, Debian 12+ and Fedora 36+ ship. The wallet's sandbox needs Landlock ABI 1, which Ubuntu 22.04's 5.15 kernel has.
 - **Supersedes** the demo-only state of D192 for real installs, and fixes INADEQUACIES 93 (removed): there is now a real component list, built and checked end to end. Hosting (a website, the download button, `curl | sh`) is not part of this.
 - **Tests:** `TestComponentFromTheBundle` (a bundled file is checked and unpacked, stays in the bundle; a wrong hash and a missing file are refused), `TestManifestRejects` (a file outside the bundle, an absolute path, another scheme). VM installs from the bundle alone: see D237.
@@ -1711,9 +1711,125 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 
 The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
 
-### D251. Garuda no longer installs LibreOffice (`without_libre_office`) (2026-12-05)
-- **Choice (the developer's, Abhilash Kulkarni):** the pipeline no longer supports docx and xlsx (pipeline D143) and nothing in the repository calls LibreOffice, so both installers drop it. Linux: no `libreoffice-writer libreoffice-calc` packages, no "LibreOffice (docx, xlsx)" row on the map, no `soffice` detection, no `office` key in `Plan.Facts` or the manifests' `when`, and uninstall's "Keeps" list no longer names it. macOS: the same, and no LibreOffice disk image copied into `/Applications`. Supersedes the LibreOffice parts of D192 (map row, distribution packages), D195 (the disk image) and D225 (uninstall keeps it).
-- **Kept:** the macOS installer's general `.dmg` support (mount read-only, `ditto`, unmount); LibreOffice was its only user, but nothing in it depends on LibreOffice.
-- **Effect:** about 350 MB less on Linux and 330 MB less on macOS. A machine that already has LibreOffice keeps it; Garuda never removed it.
-- **Tests:** `installer/` and `installer-mac/` `plan_test.go`, `ui_test.go`, `manifest_test.go` no longer expect LibreOffice; `go vet` and `go test` pass for both.
+### D247. Use market reference prices for rate reads (`fixes`) (2026-12-05)
 
+The rate read uses Kraken bid–ask midpoints in USD to convert ETH, USDC and USDT. Sepolia pools can return very different prices because they trade separate test tokens. The daemon sends only public ticker symbols, follows the Tor preference, and returns a refusal if the data is unavailable. The Uniswap path remains available for execution quotes.
+
+### D248. Install the Garuda wallet launcher (`fixes`) (2026-12-05)
+
+The Linux and macOS installers put a relative `garuda` symlink next to the installed `wallet`. The wallet keeps its existing setgid permissions and owner ACL. The unpacked bundle still uses `./garuda` to install.
+
+### D249. Detach one file, and Esc cancels a request in the wallet TUI (`fixes`) (2026-12-05)
+
+- **One file at a time:** the Ctrl+O popup lists each attached file as a row, `✕ $docN name (size)`. A click on a row, or ↑/↓ then Delete, detaches that file only; `/detach <$docN or file name>` does the same from the prompt. Ctrl+D and a bare `/detach` still drop every file. The wallet sends `detach` with `handle` (pipeline D142).
+- **Esc cancels:** while the pipeline works on a request (`thinking`), Esc cancels it, and a dim line under the activity strip says "Press Esc to cancel this request". The child reads stdin only between messages and blocks on the model call, so a cancel message could not be read mid-request: the wallet stops the child (dropping `Helper` kills it, and the epoch check ignores its late lines) and starts it again. The attached files are sent again from memory and checked again, with their `--private` choice kept, under fresh handles. The pipeline's conversation memory is lost, as after `/clear`.
+- **Payments are not cancelled:** Esc cancels only before the pipeline replies. A payment starts after the reply, on the approval card, where Esc already means Decline. An agent job is told `cancelled` only if its script had not replied yet.
+- **Alternative not taken:** a `cancel` message the pipeline checks between steps would keep the conversation, but a long model call would still run to its end, and `serve.py` would need a second reader thread.
+
+### D250. Live file-path suggestions, and less crowded zkAPI and BatchPayer cards (`fixes`) (2026-12-05)
+
+- **Paths suggested as they are typed:** the Ctrl+O popup lists the matching paths on every keystroke (folders first, hidden files only when `.` is typed), with no Tab needed. ↑/↓ highlight one, Tab fills it in, and a folder then lists its contents. Enter on a part-typed path or a folder takes the highlighted match; on a file it attaches. While nothing is typed, ↑/↓ still pick an attached file for Delete (D249). Supersedes D119's "Tab completes it".
+- **The prompt box too:** when the cursor is at the end of a word that reads as a path (`~/`, `./`, `../`, an absolute path with a second `/` so `/balance` stays a command, or anything after `/attach` and `--private`), a list of at most 8 rows opens just above the box, scrolled to keep the highlighted row in view. ↑/↓, Tab and a click work as in the popup; Esc hides the list until the next keystroke, and Enter still sends. A path in a normal message is only completed, never attached.
+- **Cards:** every popup leaves a blank row above its buttons, so Preferences no longer adds its own (D217). The F7 zkAPI panel drops its doubled indent, gives Status, Network, Mode, Planner and Extractor rows of their own, sizes its rules to the card, spaces its sections, and splits its buttons into money moves and client upkeep rows ("Network" and "Advanced" are the shorter labels). The recurring method card puts "Your default" beside the option and the one-time BatchPayer setup gas on its own line under the batch estimate.
+- **Limit:** a folder read stops after 2000 entries.
+
+### D251. Recognize EIP-7708 transfer logs in payment simulation (`MVP_simulation_native_eth`) (2026-12-05)
+
+- **Why:** a node that returns the ETH transfer log from `0xfffffffffffffffffffffffffffffffffffffffe` can make a correct payment look like an unexpected token transfer.
+- **Choice:** accept both the protocol log and the synthetic ETH trace from `eth_simulateV1`. When a simulated call returns both, count the transfers once if the two lists match, including repeats. Conflicting lists fail simulation. The engine still checks the resulting movements and approvals under D223.
+
+### D252. Match the Garuda setup flow on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The native build packages checked release assets, locked Python wheels and the Chrome extension beside Garuda. Garuda reads the adjacent manifest and verifies every component before installation. The owner registers a Foundry keystore after launchd starts the engine and can then connect coding agents through the shared setup helper.
+
+Chrome uses a system manifest pinned to the bundled extension's ID. Garuda records that manifest for uninstall and refreshes accessible browser profiles. Maximum privacy requires Apple Silicon, Seatbelt, Tor and a verified zkAPI bundle. The installer enables zkAPI mode only after it verifies a saved Sepolia profile using SOCKS5.
+
+### D253. Recognize Brave's system host registration and secure the selected keystore on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Brave reads the same system native-messaging directory as Chrome on macOS. Once Garuda writes that manifest, the completion screen gives the extension loading steps for both browsers and only warns about blocked profiles that still need registration.
+
+Garuda sets the selected Foundry keystore to mode `0600` as its owner before it registers the wallet. It passes the absolute path directly to macOS `chmod`, which treats a `--` after the mode as a filename. This also lets the owner select a keystore saved during a previous installation attempt.
+
+### D254. Resume wallet registration and Sepolia access on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Garuda opts in to reusing an existing wallet registration. When the engine returns a duplicate-name error, the wallet client queries the directory and accepts the existing registration only if its name and address match the selected keystore. This requires no wallet or policy password and leaves the existing engine registration in place.
+
+The zkAPI client saves its configuration before it prompts for the shared Sepolia password. Garuda resumes setup for a saved Sepolia-over-SOCKS5 profile that lacks the credential. It checks the saved credential's metadata and enables zkAPI after that file exists. Funding can still be deferred.
+
+### D255. Fetch macOS bundle release assets automatically (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS builder fetches Python, Foundry, Tor and Ollama for the native architecture and verifies each archive against a pinned publisher SHA-256 before using it. The cache keeps the original archive under its digest, and the builder checks it on reuse. Tor mirrors must serve the same bytes. The builder repairs invalid Mach-O signatures only in the copy made from the pinned upstream Tor archive and verifies the resulting binary before packaging it. A caller can still supply custom archives and their trusted checksums.
+
+Apple Silicon builds can fetch the pinned zkAPI source from the local repository or its origin. The two private injection models are downloaded separately as on Linux.
+
+### D256. Include zkAPI in every Apple Silicon bundle (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The default Apple Silicon build includes the pinned zkAPI binaries and proof files. Builders can still provide the matching local checkout. Intel builds use Regular and Enhanced because the macOS zkAPI package targets Apple Silicon. Garuda still lets the user select their privacy level during installation.
+
+### D257. Build and start Garuda from a macOS checkout (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The source installer checks the build prerequisites, downloads the pinned classifiers, builds the bundle and verifies its checksum before asking for sudo. The classifier downloads try anonymous access first (pipeline D145).
+
+### D258. Skip redundant ownership and permission writes during macOS setup (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS denied an ownership write to Garuda's bundled Ollama app even though the bundle was already owned by root. Garuda now checks ownership and permissions before changing them. It still corrects mismatches, clears special permission bits, and checks symlink ownership without following the link. A failed required write still stops the install.
+
+### D259. Reuse a matching bundled Ollama app on macOS (`MVP_garuda_mac_parity`) (2026-12-05)
+
+macOS App Management can also block writes while the installer extracts Ollama over an existing app. After checking the ZIP digest, Garuda compares the installed app's files and symlink targets against the archive. It reuses an app only if its contents match and its ownership and mode prevent other users from changing it. This works even when the Garuda release label changes. A new or changed app is unpacked in a temporary directory and moved into place as a unit. If macOS denies an exchange, the existing app stays in place. The model store sits beside the app and is kept during replacement.
+
+### D260. Ask for a wallet name when a Foundry filename is too long (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS installer lists existing Foundry keystores by filename. When the selected filename cannot serve as an engine wallet name, Garuda asks for a name that meets the engine's length and character rules. It registers the original keystore under that name without copying or renaming the file. Coding-agent setup uses the registered name.
+
+### D261. Verify existing Foundry keystores without a stored address (`MVP_garuda_mac_parity`) (2026-12-05)
+
+Foundry can create keystores that omit the public address. On a duplicate registration, when the keystore has no usable address metadata, Garuda's wallet client runs the installed Cast address command as the wallet owner. Cast reads the keystore password directly and returns the public address for comparison against the engine's existing registration. Garuda proceeds to coding-agent setup only after the addresses match.
+
+### D262. Omit LibreOffice from macOS bundles (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The Mac builder ignores legacy images in custom asset folders. Garuda also omits LibreOffice from the installation map and leaves existing copies on disk during uninstall. Custom manifests can still use signed disk images for other apps. Word and Excel attachments are unsupported (pipeline D143).
+
+### D263. Save a verified macOS bundle from the source installer (`MVP_garuda_mac_parity`) (2026-12-05)
+
+`installer-mac/install.sh --build-only` uses the same prerequisite checks and pinned classifiers as the build-and-install command. It builds in a temporary directory under the destination, then verifies the archive and publishes its checksum before the archive. Both files use their release names, and publication fails if either name already exists. Running the wrapper without arguments still extracts the verified archive and starts Garuda with sudo.
+
+### D264. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
+
+The Linux release uses a signed production manifest embedded in the launcher and a single `.run` handoff. The HTTPS bootstrap verifies the signed release checksum. The release workflow builds from a clean tag and creates a draft for host testing. Garuda requires x86-64, glibc 2.35, systemd and Landlock ABI 4. It verifies and stages selected files before changing system packages, records completed steps, and verifies the setgid wallet, engine connection and sandboxed pipeline hello before completing onboarding. Maximum privacy sets up zkAPI on Sepolia. Non-systemd support requires its own hardened service integration.
+
+### D265. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
+
+Reinstalling Garuda could fail with `text file busy` when a wallet MCP process was using the bundled Python interpreter. Garuda now writes each regular file to a sibling temporary file and renames it into place once the write is complete. Linux keeps the old executable available to running processes and uses the replacement for new launches.
+
+### D266. Keep Garuda onboarding resumable in low-resource guests (`MVP-garuda-installer`) (2026-12-05)
+
+The release artifact is the install path for VirtualBox guests. The local source builder checks tools and storage first and limits Cargo jobs on low-memory builders. The installer defers Chromium and LibreOffice by default and batches distro packages. Tor and zkAPI can remain pending with their selected privacy level intact. `--resume` runs the installed wallet checks again and continues onboarding without unpacking the core components. Garuda accepts a unique case-insensitive keystore match, checks the address before reusing a registered wallet, and clears queued terminal input between sudo and wallet setup.
+
+### D267. Default to the Full Garuda install (`MVP-garuda-installer`) (2026-12-05)
+
+Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web reading. Garuda reuses existing Writer and Calc tools and the exact bundled Chromium revision, including across releases that share that revision. Quick skips both installs and keeps existing copies. This replaces D266's decision to defer both components by default.
+
+### D268. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda limits parallel work and lowers the priority of its own processes on small guests. On low-memory ext4 systems with little or no swap and enough free storage, Garuda can allocate 1 GiB of temporary swap in a root-owned directory. The source builder does this only if already running as root or sudo allows the action without a password prompt. Cleanup removes only Garuda's file after detaching it, and defers when paging it back would put the guest under memory pressure. Garuda leaves the guest's own swap and boot configuration alone.
+
+### D269. Qualify the signed artifact in a fresh desktop guest (`MVP-garuda-installer`) (2026-12-05)
+
+Private test tags produce signed Actions artifacts only after tester access is approved. Public drafts require separate redistribution approval and anonymous access to both classifier pins. Source builds use one in-memory credential session and print exact handoff paths. Qualification records the shipped file's checksum and separate install timings on a fresh, resource-constrained desktop guest.
+
+### D270. Read documents without LibreOffice (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda no longer installs LibreOffice or offers the Full and Quick install profiles. The pipeline reads PDFs, images and text files; Word and Excel files are refused (pipeline D143). The installation map keeps the headless Chromium row for web reading and reuses an installed revision that matches. This supersedes D267.
+
+### D271. Drop the staged release files when an install completes (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda stages each selected archive under `/opt/garuda/.downloads` so an interrupted install can be retried without another download. A completed install kept those archives, and the package manager kept its downloaded packages, although both duplicate what is already installed. Completion now removes the staging directory, and a package install cleans its cache afterwards. An interrupted install keeps them, so `--resume` and a rerun still reuse the files.
+
+### D272. Say how to start Anvil when its provider is unreachable (`MVP-garuda-installer`) (2026-12-05)
+
+The wallet's `/network anvil` check failed with cast's connection error when the local chain wasn't running, which doesn't say that Anvil starts on demand. The network check now adds the `garuda anvil` command when it can't read the anvil provider's chain ID. Other networks keep the plain error.
+
+### D273. Build Garuda without a Hugging Face token (`MVP-garuda-installer`) (2026-12-05)
+
+Both classifier repositories are public (pipeline D146), so `installer/fetch-classifiers.py` downloads them anonymously and has no token, prompt or `--anonymous` mode. `build-bundle.sh` no longer clears token variables, and the release workflow drops `GARUDA_HF_READ_TOKEN`: private test tags and public drafts fetch the classifiers the same way. This replaces D269's one in-memory credential session. The redistribution and tester-access approvals in the workflow are unchanged. Tests: `installer/test_fetch_classifiers.py`.

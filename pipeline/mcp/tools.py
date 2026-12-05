@@ -51,8 +51,10 @@ def _language_rules() -> str:
 HOW_TO = """HOW TO USE THIS SERVER
 - You plan wallet actions on TEST networks by writing a short program (a "script") in the language
   below. You take the place of the wallet's own planner.
-- Call check_script to check a script, then submit_script with the script AND the user's request
-  copied word for word into user_text. Never rewrite or add to the user's words.
+- Call submit_script with the script AND the user's request copied word for word into user_text.
+  Never rewrite or add to the user's words. submit_script runs check_script's checks first and
+  returns the same error, so check_script is only for testing a script without sending it.
+- This context stays valid for the rest of the chat: read it once, not before every request.
 - The wallet checks the script against user_text like a typed message: every name, amount and
   address in the script should appear in user_text; anything else the user is asked about.
   Write addresses exactly as the user typed them (0x...); they are masked for you.

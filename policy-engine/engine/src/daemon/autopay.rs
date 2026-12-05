@@ -103,7 +103,7 @@ impl Speed {
 /// The card's line about the speeds, the same whichever the user picks.
 fn speed_note() -> String {
     format!(
-        "Speed (pick on this card): a run that isn't mined is re-sent at higher fees, every 30 minutes up to 2x the first fee (Economy), every 10 up to 4x (Normal), or every 5 up to 8x (Express); never above {}% of what the run pays.",
+        "Speed (pick on this card): a run that isn't mined is re-sent at higher fees; never above {}% of what the run pays.",
         VALUE_CAP_BPS as f64 / 100.0
     )
 }
@@ -469,7 +469,7 @@ pub fn create(
 
     // The card: resolved data only.
     let mut notes = vec![format!(
-        "Nothing goes to the payees now. The engine's executor key ({exec}) pays each payment below from your deposit as it falls due, without asking you again."
+        "Nothing goes to the payees now. The engine's executor key ({exec}) pays each payment below from your deposit as it falls due, without asking you again. Pause or cancel any time (`mandates`)."
     )];
     notes.extend(s.schedule);
     notes.push(if funded == all {
@@ -499,10 +499,13 @@ pub fn create(
             "First time: this deploys your RecurringPayer ({contract}), which holds the deposit. Only you can add, pause or cancel payments or withdraw; the executor can only pay what is due."
         ));
     }
-    notes.push(format!(
-        "{} ETH over the whole schedule. Pause or cancel any time (`mandates`).",
-        fmt_eth(s.lifetime)
-    ));
+    // A full deposit already states the lifetime total.
+    if funded != all {
+        notes.push(format!(
+            "{} ETH over the whole schedule.",
+            fmt_eth(s.lifetime)
+        ));
+    }
     notes.push(speed_note());
     let mut card = card(net, payer, balance, max_cost, notes);
     card.total_eth = fmt_eth(out);

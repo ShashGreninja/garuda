@@ -1,4 +1,4 @@
-# Problem statement (Inter IIT Tech Meet 15.0, Ethereum Foundation)
+# Problem statement (Ethereum Foundation)
 
 The competition brief this system is built for, kept as given. The audit uses it to set
 priorities and shape its deliverables; it does not limit what counts as a vulnerability.

@@ -1,6 +1,6 @@
 # Plan: `MVP_web`, the web and paste injection classifier (part 1: the dataset)
 
-Branch `MVP_web`, from `MVP` at 1933a46f, 2026-11-30. Owner: Adarsh_Jha. Decisions: D95. Issues: I39, I52 (this branch), I61 (not this branch). This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
+Branch `MVP_web`, from `MVP` at 1933a46f, 2026-11-30. Owner: the model owner. Decisions: D95. Issues: I39, I52 (this branch), I61 (not this branch). This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
 
 ## 1. What the dataset must hold
 
@@ -90,7 +90,7 @@ Total person time: about one working day spread over the build.
 
 ## 6. Steps, in order
 
-C = Claude (code, scripts, notebooks, reports). A = Adarsh (accounts, approvals, runs on Kaggle, reviews). Laptop = CPU work on the laptop. Code lives in `training/web_injection/` (not under `pipeline/`, so the wallet's sandboxed pipeline never imports it); data in `training/web_injection/data/` (git-ignored). Its dependencies (`datasketch`, `warcio`, `datasets`, `kaggle`) go in a separate `uv` extra, `webdata`, so the runtime install is unchanged.
+C = Claude (code, scripts, notebooks, reports). A = the developer (accounts, approvals, runs on Kaggle, reviews). Laptop = CPU work on the laptop. Code lives in `training/web_injection/` (not under `pipeline/`, so the wallet's sandboxed pipeline never imports it); data in `training/web_injection/data/` (git-ignored). Its dependencies (`datasketch`, `warcio`, `datasets`, `kaggle`) go in a separate `uv` extra, `webdata`, so the runtime install is unchanged.
 
 | # | Step | Who | Where | Output | Done when |
 |---|---|---|---|---|---|

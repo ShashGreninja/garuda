@@ -71,6 +71,9 @@ fn main() -> Result<()> {
     let (mut payer, mut repo) = (None, None);
     let (mut agent_on, mut agent_socket) = (false, None::<PathBuf>);
     let mut add_wallet = None;
+    let mut ensure_wallet = false;
+    let mut check_install = false;
+    let mut reuse_existing = false;
     let mut args = args.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -85,12 +88,15 @@ fn main() -> Result<()> {
             }
             "--pipeline" => bail!("--pipeline is for dev mode; this wallet runs {INSTALL_NOTE}"),
             "--agent" => agent_on = true,
+            "--check-install" => check_install = true,
             // Garuda's install (D229): register a keystore without the TUI.
-            "add-wallet" => {
+            "add-wallet" | "ensure-wallet" => {
+                ensure_wallet = a == "ensure-wallet";
                 let name = args.next().context("add-wallet needs a name")?;
                 let path = args.next().context("add-wallet needs a keystore file")?;
                 add_wallet = Some((name, path));
             }
+            "--reuse-existing" => reuse_existing = true,
             "--agent-socket" => {
                 agent_on = true;
                 agent_socket = Some(args.next().context("--agent-socket needs a path")?.into());
@@ -98,9 +104,11 @@ fn main() -> Result<()> {
             "-h" | "--help" => {
                 println!(
                     "wallet [--socket PATH] [--payer WALLET] [--pipeline REPO] [--agent] [--agent-socket PATH]\n\
-                     wallet [--socket PATH] add-wallet NAME KEYSTORE\n\n\
+                     wallet [--socket PATH] add-wallet NAME KEYSTORE [--reuse-existing]\n\
+                     wallet [--socket PATH] --check-install\n\n\
                      add-wallet adds a Foundry keystore as a wallet, asking for the policy and keystore\n\
-                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\n\
+                     passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\
+                     --reuse-existing accepts a registered wallet whose name and address match.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
                      `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
@@ -110,6 +118,9 @@ fn main() -> Result<()> {
             other => bail!("unknown argument {other:?}; see --help"),
         }
     }
+    if reuse_existing && add_wallet.is_none() {
+        bail!("--reuse-existing requires add-wallet");
+    }
     let stream = UnixStream::connect(&socket).with_context(|| {
         format!(
             "connecting to the policy engine at {} (is `policy-engine daemon` running, and are you in its group?)",
@@ -117,10 +128,39 @@ fn main() -> Result<()> {
         )
     })?;
     drop_group()?;
+    if check_install {
+        return check_installed_pipeline(mode);
+    }
     if let Some((name, path)) = add_wallet {
+        if ensure_wallet {
+            anyhow::ensure!(
+                mode == helper::Mode::Setgid,
+                "ensure-wallet requires the installed wallet"
+            );
+            if addwallet::ensure_registered(stream, &name, &path)? {
+                println!("{name}");
+            } else {
+                println!("conflict:{name}");
+            }
+            return Ok(());
+        }
         let keystore = read_keystore(&path)?;
-        let address = addwallet::drive(stream, &name, &keystore, &mut addwallet::ask_terminal)?;
-        println!("Added wallet {name} ({address}).");
+        let path = expand(&path)?;
+        let mut derive_address = || addwallet::derive_address(&path, &name);
+        let derive =
+            reuse_existing.then_some(&mut derive_address as &mut dyn FnMut() -> Result<String>);
+        match addwallet::drive(
+            stream,
+            &name,
+            &keystore,
+            derive,
+            &mut addwallet::ask_terminal,
+        )? {
+            addwallet::Registration::Added(address) => println!("Added wallet {name} ({address})."),
+            addwallet::Registration::Existing(address) => {
+                println!("Using registered wallet {name} ({address}).");
+            }
+        }
         return Ok(());
     }
     let flowtrace = trace::init(mode == helper::Mode::Dev);
@@ -219,6 +259,45 @@ fn main() -> Result<()> {
 }
 
 const INSTALL_NOTE: &str = "only the pipeline installed under /opt/ef-pipeline";
+
+/// Garuda verifies the engine connection under the owner's credentials and sends a local
+/// hello through the same sandboxed launcher used by the interactive wallet.
+fn check_installed_pipeline(mode: helper::Mode) -> Result<()> {
+    use std::process::Stdio;
+
+    if mode != helper::Mode::Setgid {
+        bail!("the installed wallet did not start in setgid mode");
+    }
+    let session = helper::Session::new()?;
+    let mut child = helper::Launch::new(mode, None)
+        .command(&session.0, &[])?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("start the installed pipeline")?;
+    let sent = child
+        .stdin
+        .take()
+        .context("open pipeline input")?
+        .write_all(
+            b"{\"type\":\"hello\",\"id\":\"garuda-check\",\"version\":1,\"mode\":\"setgid\"}\n",
+        );
+    if let Err(err) = sent {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err).context("send the pipeline hello");
+    }
+    let out = child
+        .wait_with_output()
+        .context("read the pipeline hello")?;
+    let ready = std::str::from_utf8(&out.stdout)?.lines().any(|line| {
+        matches!(helper::parse(line), Ok(FromPipe::Hello { re, documents: true, web: true }) if re == "garuda-check")
+    });
+    if !out.status.success() || !ready {
+        bail!("the sandboxed pipeline did not confirm its document and web dependencies");
+    }
+    Ok(())
+}
 
 /// Installed setgid `pe-clients` (D93), the wallet needs that group only to open the socket.
 /// Dropping it for good right after means files the user names (`attach`, `add wallet`) are
@@ -542,7 +621,7 @@ struct Hits {
     input_top: usize,
     /// The last frame, to find the word under a click.
     screen: ratatui::buffer::Buffer,
-    /// The inside of each box (chat, side panel, Home's tiles): a drag selects within one.
+    /// The inside of each selectable box: a drag selects within one.
     boxes: Vec<Rect>,
     /// The network badge and the wallet's name, for the lists that drop down under them.
     chain: Rect,
@@ -1513,7 +1592,7 @@ impl App {
         if self.caps().is_some_and(|(documents, _)| !documents) {
             let mode = self.mode();
             return Err(match mode {
-                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download` with access to the private model.".into(),
+                helper::Mode::Dev => "Document checks need the pinned classifier. From the repository, run `uv run python -m pipeline.injection.download`.".into(),
                 helper::Mode::Setgid => format!("Document checks need the pinned classifier. Repair the pipeline install with `{}`.", mode.install_hint()),
             });
         }
@@ -1730,12 +1809,19 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 let (x, y) = (m.column, m.row);
                 let p = ratatui::layout::Position { x, y };
-                let button = self.hits.borrow().at(x, y).is_some();
-                let b = (self.hits.borrow().boxes.iter())
-                    .find(|b| b.contains(p))
-                    .copied();
-                self.sel = b.filter(|_| !button).map(|b| (b, (x, y), (x, y)));
-                self.click(x, y);
+                let hits = self.hits.borrow();
+                let b = hits
+                    .boxes
+                    .iter()
+                    .copied()
+                    .find(|b| b.contains(p) && hits.at(x, y).is_none());
+                let in_input = b == Some(inside(hits.input));
+                drop(hits);
+                self.sel = b.map(|b| (b, (x, y), (x, y)));
+                // Moving the cursor here could scroll the prompt while a drag is starting.
+                if !in_input {
+                    self.click(x, y);
+                }
             }
             // The selection never leaves the box it started in.
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -1746,7 +1832,19 @@ impl App {
                     );
                 }
             }
-            MouseEventKind::Up(MouseButton::Left) => self.copy_selection(),
+            MouseEventKind::Up(MouseButton::Left) => {
+                let click = self.sel.and_then(|(b, (x, y), to)| {
+                    let hits = self.hits.borrow();
+                    (b == inside(hits.input) && hits.boxes.contains(&b) && (x, y) == to)
+                        .then_some((x, y))
+                });
+                if let Some((x, y)) = click {
+                    self.sel = None;
+                    self.click(x, y);
+                } else {
+                    self.copy_selection();
+                }
+            }
             _ => {}
         }
     }
@@ -1764,11 +1862,18 @@ impl App {
         });
     }
 
-    /// The dragged text, with every shortened address or hash written in full; None for a
-    /// plain click.
+    /// The dragged text, expanding shortened addresses and hashes in wallet output.
     fn selection(&self) -> Option<String> {
         let (b, from, to) = self.sel.filter(|(_, from, to)| from != to)?;
-        let text = selected_text(&self.hits.borrow().screen, b, from, to);
+        let hits = self.hits.borrow();
+        if !hits.boxes.contains(&b) {
+            return None;
+        }
+        let text = selected_text(&hits.screen, b, from, to);
+        if b == inside(hits.input) {
+            return (!text.trim().is_empty()).then_some(text);
+        }
+        drop(hits);
         let lines: Vec<String> = text
             .lines()
             .map(|l| {
@@ -2039,8 +2144,12 @@ impl App {
                 ),
             ]);
         }
-        let safe =
-            |tip: &Rect| tip.intersection(area) == *tip && !tip.contains(Position::new(x, y));
+        let draft_selection = self.sel.is_some_and(|(b, _, _)| b == inside(hits.input));
+        let safe = |tip: &Rect| {
+            tip.intersection(area) == *tip
+                && !tip.contains(Position::new(x, y))
+                && (!draft_selection || tip.intersection(inside(hits.input)).is_empty())
+        };
         let positions: Vec<_> = positions
             .into_iter()
             .map(|(left, top)| Rect::new(left, top, w, h))
@@ -3601,9 +3710,12 @@ impl App {
                 }
                 // The default wallet: `--payer`, a `use wallet` pick, else the first one. One
                 // that was removed falls back to the first.
-                if self.payer.as_ref().is_none_or(|p| !payers.contains(p)) {
-                    self.payer = payers.first().cloned();
-                }
+                self.payer = self
+                    .payer
+                    .as_ref()
+                    .and_then(|p| payers.iter().find(|name| name.eq_ignore_ascii_case(p)))
+                    .or_else(|| payers.first())
+                    .cloned();
                 if self.ready.is_none() {
                     if payers.is_empty() {
                         self.say(
@@ -4789,6 +4901,9 @@ impl App {
             block = block.title(title);
         }
         let field = block.inner(input);
+        if !locked && !self.editor.is_empty() && !field.is_empty() {
+            self.hits.borrow_mut().boxes.push(field);
+        }
         f.render_widget(Paragraph::new(typed).style(style).block(block), input);
         if !locked {
             self.draw_paths(f, input);
@@ -4997,7 +5112,9 @@ impl App {
                 hits.composer_outline,
             );
         }
-        if let Some((b, from, to)) = self.sel {
+        if let Some((b, from, to)) = self.sel
+            && self.hits.borrow().boxes.contains(&b)
+        {
             let buf = f.buffer_mut();
             for y in b.top()..b.bottom() {
                 for x in b.left()..b.right() {
@@ -6225,7 +6342,7 @@ fn card_display(
         Style::new().fg(Color::DarkGray),
     ));
     if c.total_eth != "0" || c.tokens.is_empty() {
-        d.row("Sending", format!("{} ETH", c.total_eth), None);
+        d.value("Sending", &c.total_eth, "ETH", 4);
     }
     for (i, t) in c.tokens.iter().enumerate() {
         let label = if c.total_eth == "0" && i == 0 {
@@ -6314,8 +6431,8 @@ fn card_display(
         }
     }
     d.lines.push(Line::raw(""));
-    for n in &c.notes {
-        let label = Span::styled("How      ", bold);
+    for (k, n) in c.notes.iter().enumerate() {
+        let label = Span::styled(if k == 0 { "How      " } else { "         " }, bold);
         let from = d.tips.len();
         let mut line = prompt_detail(n, Style::new(), d.lines.len(), &mut d.tips);
         for tip in &mut d.tips[from..] {
@@ -6516,7 +6633,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Click address", "copy it in full"),
     ("Hover address", "see it in full"),
     ("Wheel", "scroll the chat"),
-    ("Drag", "select and copy, inside one box"),
+    ("Drag", "select and copy within one box, including Ask"),
     ("Click network", "switch to another network"),
     ("Click wallet", "default wallet, this session"),
     ("/mouse off", "select text again (/mouse on)"),
@@ -8195,6 +8312,34 @@ mod tests {
         assert_eq!(app.payer.as_deref(), Some("savings"));
     }
 
+    // regression: policy-engine D248
+    #[test]
+    fn ready_keeps_the_explicit_payer_with_different_case() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("TESTS".into()));
+        app.engine(FromEngine::Ready {
+            re: "ready".into(),
+            version: engine_proto::VERSION,
+            network: "sepolia".into(),
+            chain_id: 11155111,
+            rpc: "publicnode".into(),
+            networks: vec![],
+            payers: vec!["first".into(), "tests".into()],
+            password_set: true,
+            pipeline_reads: true,
+            watchdog: true,
+            tor: true,
+            cancel_due: vec![],
+            flagged: false,
+        });
+        assert_eq!(app.payer.as_deref(), Some("tests"));
+        app.pending.insert("slow-rpc".into(), Kind::Caps);
+        assert!(app.run_command("/help"));
+        assert!(logged(&app, Who::Table, "/help"));
+        assert!(app.pending.contains_key("slow-rpc"));
+    }
+
     #[test]
     fn another_network_drops_the_old_balance() {
         let (w, _engine) = UnixStream::pair().unwrap();
@@ -8365,7 +8510,7 @@ mod tests {
             max_fee_eth: "0.0002".into(),
             tags: vec![],
             files: vec![],
-            notes: vec![],
+            notes: vec!["first".into(), "second".into(), "third".into()],
             // regression: D223
             simulation: vec![
                 "Simulated just now on anvil (block 7); gas aside, only this moves:".into(),
@@ -8391,6 +8536,11 @@ mod tests {
             assert!(all.contains(want), "{want:?} missing from:\n{all}");
         }
         assert!(!all.contains("20 ETH"), "{all}");
+        // One "How" label; the later notes are indented under it.
+        assert_eq!(all.matches("How").count(), 1, "{all}");
+        for want in ["How      first", "\n         second", "\n         third"] {
+            assert!(all.contains(want), "{want:?} missing from:\n{all}");
+        }
     }
 
     #[test]
@@ -8784,6 +8934,68 @@ code: rpc_failed",
         assert_eq!(fmt::short_addr(lookalike), short);
         app.rows = json!([{"payeeAddress": lookalike}]);
         assert_eq!(app.full_address(&short), None);
+    }
+
+    // regression: D253
+    #[test]
+    fn dragging_in_ask_copies_the_visible_draft_without_scrolling() {
+        let (w, _engine) = UnixStream::pair().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(w, tx, Some("savings".into()));
+        app.intro = None;
+        let draft = (1..=8)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.editor.set(&draft);
+        let frame = |app: &App, width| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            t.draw(|f| app.draw(f)).unwrap();
+        };
+        let mouse = |app: &mut App, kind, (column, row)| {
+            app.mouse_event(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            });
+        };
+        frame(&app, 100);
+        let ask = inside(app.hits.borrow().input);
+        let from = (ask.x + 2, ask.y);
+        let to = (ask.x + 3, ask.y + 1);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let drag = MouseEventKind::Drag(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+
+        mouse(&mut app, down, from);
+        frame(&app, 100);
+        assert_eq!(app.hits.borrow().input_top, 2);
+        mouse(&mut app, drag, to);
+        assert_eq!(app.selection().as_deref(), Some("ne 3\nline"));
+        mouse(&mut app, up, to);
+        assert_eq!(app.editor.text(), draft);
+        assert!(app.editor.at_end());
+        assert_eq!(app.flash.as_ref().unwrap().1, "Copied 9 characters");
+
+        mouse(&mut app, down, from);
+        mouse(&mut app, up, from);
+        app.editor.insert('X');
+        assert_eq!(app.editor.text(), draft.replace("line 3", "liXne 3"));
+
+        for popup in [false, true] {
+            app.editor.set(&draft);
+            frame(&app, 100);
+            app.flash = None;
+            mouse(&mut app, down, from);
+            mouse(&mut app, drag, to);
+            app.keys_help = popup;
+            frame(&app, if popup { 100 } else { 90 });
+            mouse(&mut app, up, to);
+            assert!(app.sel.is_none() && app.flash.is_none());
+            app.keys_help = false;
+        }
     }
 
     #[test]

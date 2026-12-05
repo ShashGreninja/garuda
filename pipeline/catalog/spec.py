@@ -75,12 +75,12 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("starts", "free", "first payment date YYYY-MM-DD, not in the past", many=True, untrusted="confirm"),
         FieldSpec("every", "free", "\"day\", \"week\" or \"month\"", many=True),
         FieldSpec("counts", "amount", "number of payments in total (integer >= 1)", many=True),
-        FieldSpec("caps", "amount", "most one deduction may ever be, >= the amount (use the amount if the user gave none)", many=True, untrusted="confirm"),
+        FieldSpec("caps", "amount", "most one deduction may ever be, >= the amount, exactly as the user gave it; never assume one (ask in chat if the user gave none)", many=True, untrusted="confirm"),
         FieldSpec("method", "free", "\"7702\" (default, payees collect) or \"batch_payer\" (paid from a deposit)", required=False),
         FieldSpec("deposit_cycles", "amount", "batch_payer only: cycles to deposit now", required=False),
         FieldSpec("align_days", "free", "batch_payer only: 0-31", required=False),
         FieldSpec("skip_missed", "free", "batch_payer only: bool", required=False),
-    ), 'recurring(payees=["netflix"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.01"])', payer=True),
+    ), 'recurring(payees=["netflix"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.02"])', payer=True),
     IntentSpec("directory", "action", "live", "Change saved payees and tags (user approves; some need the policy password).", (
         FieldSpec("changes", "directory", "list of change objects (below)", many=True),
     ), 'directory(changes=[{"change": "payee_add", "name": "vinay", "address": "<ADDR_1>", "weekly_cap": "0.5"}])'),
@@ -292,7 +292,7 @@ def render(available_only: bool = True, *, compact: bool = False, only: tuple[st
         if not compact:
             out.append(f"    e.g. {s.example}")
     if only is not None and "directory" not in only:
-        return _render_tools(out, available_only)
+        return _render_tools(out, available_only, agent=True)
     out.append("  directory change objects: " + "; ".join(
         f'{{"change": "{c}", ' + ", ".join(f'"{k}"' for k in fs) + "}" for c, fs in DIRECTORY_CHANGE_FIELDS.items()))
     out.append("  (payee_set_cap/wallet_set_cap: at least one cap; \"none\" removes a cap)")
@@ -304,16 +304,19 @@ def render(available_only: bool = True, *, compact: bool = False, only: tuple[st
     return _render_tools(out, available_only)
 
 
-def _render_tools(out: list[str], available_only: bool) -> str:
+def _render_tools(out: list[str], available_only: bool, agent: bool = False) -> str:
     out.append("")
     out.append("TOOLS:")
     for t in TOOLS.values():
-        if t.condition:
+        # An agent has no documents, pages or pastes and may not branch (D89): only plain tools.
+        if t.condition or (agent and t.untrusted_output):
             continue
         if available_only and not t.available:
             out.append(f"- {t.name}: not available yet (never call it)")
             continue
         out.append(f"- {t.signature} -> {t.returns}: {t.doc}")
+    if agent:
+        return "\n".join(out)
     out.append("")
     out.append("CONDITIONS (if/else on a value only the wallet sees; you never learn it):")
     out.append("  if <handle> <op> <number>:   (op is >, >=, <, <=, == or !=; then an optional else:)")

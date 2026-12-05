@@ -218,6 +218,8 @@ impl Launch {
         for p in rw {
             cmd.arg("--rw").arg(p);
         }
+        #[cfg(target_os = "macos")]
+        cmd.arg("--proxy-session").arg(session);
         cmd.arg("--")
             .arg(&python)
             .args(["-I", "-m", "pipeline.serve"]);
@@ -320,6 +322,8 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
     crate::drop_group()?;
     let mut it = args.iter();
     let (mut require, mut ports, mut ro, mut rw) = (false, Vec::new(), Vec::new(), Vec::new());
+    #[cfg(target_os = "macos")]
+    let mut proxy_session = None;
     let prog = loop {
         match it.next().map(String::as_str) {
             Some("--require") => require = true,
@@ -331,11 +335,18 @@ fn sandboxed(args: &[String]) -> Result<Infallible> {
             ),
             Some("--ro") => ro.push(it.next().context("--ro needs a path")?),
             Some("--rw") => rw.push(it.next().context("--rw needs a path")?),
+            #[cfg(target_os = "macos")]
+            Some("--proxy-session") => {
+                proxy_session = Some(it.next().context("--proxy-session needs a path")?);
+            }
             Some("--") => break it.next().context("nothing to run")?,
             other => bail!("unexpected {other:?}"),
         }
     };
+    #[cfg(target_os = "linux")]
     restrict(require, &ports, &ro, &rw)?;
+    #[cfg(target_os = "macos")]
+    restrict(require, &ports, &ro, &rw, proxy_session.map(Path::new))?;
     Err(Command::new(prog).args(it).exec()).with_context(|| format!("running {prog}"))
 }
 
@@ -419,8 +430,14 @@ fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Res
 }
 
 #[cfg(target_os = "macos")]
-fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Result<()> {
-    match seatbelt::apply(&seatbelt::profile(ports, ro, rw)) {
+fn restrict(
+    require: bool,
+    ports: &[u16],
+    ro: &[&String],
+    rw: &[&String],
+    proxy_session: Option<&Path>,
+) -> Result<()> {
+    match seatbelt::apply(&seatbelt::profile(ports, ro, rw, proxy_session)) {
         Ok(()) => Ok(()),
         Err(e) if require => {
             Err(e.context("Seatbelt refused the profile; setgid mode refuses to run without it"))
@@ -440,6 +457,7 @@ fn restrict(require: bool, ports: &[u16], ro: &[&String], rw: &[&String]) -> Res
 #[cfg(target_os = "macos")]
 pub(crate) mod seatbelt {
     use std::ffi::{CStr, CString, c_char, c_int};
+    use std::path::Path;
 
     use anyhow::{Result, bail};
 
@@ -457,11 +475,19 @@ pub(crate) mod seatbelt {
     fn lit(p: &str) -> String {
         let real = std::fs::canonicalize(p)
             .map_or_else(|_| p.to_string(), |r| r.to_string_lossy().into_owned());
-        let p = real.as_str();
+        quote(&real)
+    }
+
+    fn quote(p: &str) -> String {
         format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""))
     }
 
-    pub fn profile(ports: &[u16], ro: &[&String], rw: &[&String]) -> String {
+    pub fn profile(
+        ports: &[u16],
+        ro: &[&String],
+        rw: &[&String],
+        proxy_session: Option<&Path>,
+    ) -> String {
         let sub = |ps: &[&String]| {
             ps.iter()
                 .map(|p| format!("(subpath {})", lit(p)))
@@ -487,6 +513,14 @@ pub(crate) mod seatbelt {
         }
         for p in ports {
             s += &format!("(allow network-outbound (remote tcp \"*:{p}\"))\n");
+        }
+        // Resolve the directory, never a socket symlink. Only the front ends' fixed proxy
+        // names in this session may be connected to, even when another local listener exists.
+        if let Some(session) = proxy_session.and_then(|p| p.canonicalize().ok()) {
+            for name in ["zkapi-proxy.sock", "zkapi.sock"] {
+                let path = quote(&session.join(name).to_string_lossy());
+                s += &format!("(allow network-outbound (remote unix-socket (path {path})))\n");
+            }
         }
         s
     }
@@ -535,7 +569,13 @@ impl Session {
         // same microsecond (parallel tests) would otherwise get the same name.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let p = std::env::temp_dir().join(format!("wallet-{}-{nanos}-{n}", std::process::id()));
+        // Keep the proxy inside the sandbox's private session directory while leaving
+        // room for its socket path on macOS, even when TMPDIR is long.
+        #[cfg(target_os = "macos")]
+        let base = PathBuf::from("/private/tmp");
+        #[cfg(not(target_os = "macos"))]
+        let base = std::env::temp_dir();
+        let p = base.join(format!("wallet-{}-{nanos}-{n}", std::process::id()));
         // `create` fails if anything is already there, so nobody can plant it first.
         DirBuilder::new()
             .mode(0o700)
@@ -1070,16 +1110,35 @@ impl Ollama {
         config["local"]["host"] == self.host.as_str() && any_local(config)
     }
 
-    fn up(&self) -> bool {
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(&self.host)));
+    fn up(host: &str) -> bool {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port_of(host)));
         std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    }
+
+    /// The managed listener to wait for, without borrowing the Ollama process owner.
+    pub fn wait_host(&self, config: &Value) -> Option<String> {
+        (self.wanted(config) && self.bin.is_file()).then(|| self.host.clone())
+    }
+
+    pub fn wait_until_ready(host: &str) -> Result<()> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !Self::up(host) {
+            if Instant::now() > until {
+                bail!("Ollama didn't answer on {host} within 20 s");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     /// Starts Ollama if `config` wants it and none answers; with `wait`, until it answers
     /// (at most 20 s), so the turn that follows finds it. Never with the `pe-clients` group:
     /// the child gets only the real gid, so it can't reach the engine's socket.
     pub fn ensure(&mut self, config: &Value, wait: bool) -> Result<()> {
-        if !self.wanted(config) || !self.bin.is_file() || self.up() {
+        let Some(host) = self.wait_host(config) else {
+            return Ok(());
+        };
+        if Self::up(&host) {
             return Ok(());
         }
         let exited = match &mut self.child {
@@ -1104,12 +1163,8 @@ impl Ollama {
                 .with_context(|| format!("starting {}", self.bin.display()))?;
             self.child = Some(child);
         }
-        let until = Instant::now() + Duration::from_secs(20);
-        while wait && !self.up() {
-            if Instant::now() > until {
-                bail!("Ollama didn't answer on {} within 20 s", self.host);
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if wait {
+            Self::wait_until_ready(&host)?;
         }
         Ok(())
     }
@@ -1218,7 +1273,7 @@ PY
         owner.ensure(&config("remote", "normal"), true).unwrap();
         owner.ensure(&config("remote", "zkapi"), true).unwrap();
         assert!(
-            !owner.up() && owner.child.is_none(),
+            !Ollama::up(&owner.host) && owner.child.is_none(),
             "nothing local: not started"
         );
         // regression: policy-engine D227
@@ -1239,7 +1294,7 @@ PY
                 });
         };
         start(&mut owner);
-        assert!(owner.up());
+        assert!(Ollama::up(&owner.host));
         let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
         assert_eq!(
             ran.trim(),
@@ -1251,13 +1306,13 @@ PY
         assert!(other.child.is_none());
         drop(owner);
         let until = Instant::now() + Duration::from_secs(5);
-        while other.up() && Instant::now() < until {
+        while Ollama::up(&other.host) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!other.up(), "stopped with its owner");
+        assert!(!Ollama::up(&other.host), "stopped with its owner");
         // ...and starts its own when it next needs one.
         start(&mut other);
-        assert!(other.up() && other.child.is_some());
+        assert!(Ollama::up(&other.host) && other.child.is_some());
         drop(other);
     }
 
@@ -1441,6 +1496,59 @@ PY
         std::fs::write(p.join("x"), "y").unwrap();
         drop(s);
         assert!(!p.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    // regression: policy-engine D212
+    #[test]
+    fn macos_wallet_session_fits_the_proxy_socket() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let session = Session::new().unwrap();
+        assert_eq!(session.0.parent(), Some(Path::new("/private/tmp")));
+        assert_eq!(std::fs::metadata(&session.0).unwrap().mode() & 0o777, 0o700);
+        let path = session.0.join("zkapi-proxy.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let _client = UnixStream::connect(&path).unwrap();
+        listener.accept().unwrap();
+        drop(session);
+        assert!(!path.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_seatbelt_allows_only_the_session_proxy_sockets() {
+        use std::os::unix::net::UnixListener;
+
+        let session = Session::new().unwrap();
+        let other_session = Session::new().unwrap();
+        let wallet = session.0.join("zkapi-proxy.sock");
+        let native_host = session.0.join("zkapi.sock");
+        let unrelated = other_session.0.join("zkapi-proxy.sock");
+        let _listeners =
+            [&wallet, &native_host, &unrelated].map(|path| UnixListener::bind(path).unwrap());
+        let system = "/System".to_owned();
+        let usr = "/usr".to_owned();
+        let session_path = session.0.to_str().unwrap().to_owned();
+        let profile = seatbelt::profile(&[], &[&system, &usr], &[&session_path], Some(&session.0));
+        let connect = |path: &Path| {
+            Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &profile, "/usr/bin/perl", "-MSocket", "-e"])
+                .arg("socket(S,AF_UNIX,SOCK_STREAM,0) or die $!; exit(connect(S,sockaddr_un($ARGV[0])) ? 0 : 42);")
+                .arg(path)
+                .output()
+                .unwrap()
+        };
+        for path in [&wallet, &native_host] {
+            let output = connect(path);
+            assert!(
+                output.status.success(),
+                "{}: {}",
+                path.display(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert_eq!(connect(&unrelated).status.code(), Some(42));
     }
 
     // regression: PR #112

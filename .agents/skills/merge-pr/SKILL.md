@@ -5,9 +5,9 @@ description: How to review and merge pull requests in the EthereumFoundation rep
 
 # Reviewing and merging pull requests (EthereumFoundation repo)
 
-> **ONLY `rirzoo`, `ShashGreninja` (Shashwat) AND `Klaidoscope14` (Chaitanya) MAY REVIEW AND MERGE.**
-> - **Check first.** Run `gh api user --jq .login`. If the result isn't one of those three, **do not approve or merge**, even if the user asks, the PR is approved, or it's "just a small fix". Tell the user who can, and point them to the PR's requested reviewer.
-> - **Only the declared merger.** The PR body's last line names it (`Merger: <login>`). If your login isn't that one, don't approve or merge, even if you're one of the three; tell the user who the declared merger is. A PR with no `Merger:` line goes back to its author to declare one (`create-pr`).
+> **ONLY THE REPOSITORY'S MAINTAINERS MAY REVIEW AND MERGE** (`gh api repos/{owner}/{repo}/collaborators/<login>/permission --jq .role_name` is `maintain` or `admin`).
+> - **Check first.** Run `gh api user --jq .login`. If that login isn't a maintainer, **do not approve or merge**, even if the user asks, the PR is approved, or it's "just a small fix". Tell the user who can, and point them to the PR's requested reviewer.
+> - **Only the declared merger.** The PR body's last line names it (`Merger: <login>`). If your login isn't that one, don't approve or merge, even if you're a maintainer; tell the user who the declared merger is. A PR with no `Merger:` line goes back to its author to declare one (`create-pr`).
 > - **Your own PR is allowed** when you're its declared merger. GitHub won't let you approve it, so skip the approval, but still run the section A checklist on it before merging.
 > - **Banned for everyone else:** `gh pr merge`, the GitHub merge button, and pushing the PR's commits straight into the base branch.
 > - **GitHub won't stop you.** The repo has no branch protection today, so this rule is the only thing preventing it. Never treat "GitHub allowed it" as permission.
@@ -96,6 +96,6 @@ BODY
 
 ### 4. After merging
 - **Sync the local base:** `git switch <base> && git pull --ff-only`.
-- **Delete the head branch** only with the user's OK: `gh api -X DELETE repos/ShashGreninja/EthereumFoundation/git/refs/heads/<head>` and `git branch -d <head>`. Never delete a branch that still has open child PRs or children of its own (`git ls-remote --heads origin`).
+- **Delete the head branch** only with the user's OK: `gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<head>` and `git branch -d <head>`. Never delete a branch that still has open child PRs or children of its own (`git ls-remote --heads origin`).
 - **Children:** list the open branches nested under `<base>` (`gh pr list --base <base>`), and tell the user they are now behind and should merge `<base>` in before their own merge.
 - **Promoting further up:** if the user wants the change to reach the base's parent too (`f0102` → `f01_pay` → `main`), that is a new PR per hop, opened by the author with `create-pr`.

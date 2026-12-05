@@ -66,6 +66,20 @@ def test_existing_invalid_or_custom_config_is_preserved(tmp_path, agent, content
     assert not list(config.parent.glob("*.bak"))
 
 
+@pytest.mark.regression("policy-engine D266")
+def test_empty_antigravity_settings_can_be_initialized(tmp_path):
+    config_name, _ = setup["TARGETS"]["antigravity"]
+    config = tmp_path / config_name
+    config.parent.mkdir(parents=True)
+    config.write_bytes(b"")
+
+    setup["configure"](tmp_path, "antigravity", "tests", False)
+
+    assert json.loads(config.read_bytes())["mcpServers"]["ef-wallet"]["env"] == {
+        "PIPELINE_MCP_WALLETS": "tests"
+    }
+
+
 @pytest.mark.parametrize(("agent", "executable"), setup["BINARIES"].items())
 def test_existing_client_skips_the_download(tmp_path, monkeypatch, agent, executable):
     binary = tmp_path / ".local/bin" / executable
