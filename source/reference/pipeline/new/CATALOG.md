@@ -2,7 +2,7 @@
 
 One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (`render()`; `render(compact=True)`, without the per-intent `e.g.` lines, for the planner's one retry after an HTTP 413, D74) and the gate (field kinds and untrusted policy). `intents.py` holds the pydantic models that *are* the engine contract on the pipeline side.
 
-## Intents (source: `policy-engine-daemon-intents`, reference/PIPELINE-OUTPUT.md section 3)
+## Intents (source: `development`, reference/PIPELINE-OUTPUT.md section 3)
 
 | Intent | Kind | Engine status | Fields (pipeline call) |
 |---|---|---|---|

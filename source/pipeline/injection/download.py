@@ -22,7 +22,7 @@ from pathlib import Path
 from . import web_download
 from .model_dir import MODEL_DIR
 
-# The release (D117): training/document_injection/train/upload.py on MVP_doc_injection uploads it
+# The release (D117): training/document_injection/train/upload.py on development uploads it
 # and prints the commit to pin as REVISION.
 MODEL = "goohhhhhhh/650"       # the document model repository (D117), public (D146)
 SUBFOLDER = "release"

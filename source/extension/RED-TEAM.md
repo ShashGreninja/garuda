@@ -1,6 +1,6 @@
 # Red-team review: browser extension and native host
 
-Date: 2026-11-17. Branch: `extension-wallet-bugs-and-fetch` (from `extension-wallet` at `5c00c93`, plus the uncommitted changes in `common.js`, `panel.js`, `mock_pipeline.py` and `wallet-host.rs`).
+Date: 2026-11-17. Branch: `extension-wallet-bugs-and-fetch` (from `development` at `5c00c93`, plus the uncommitted changes in `common.js`, `panel.js`, `mock_pipeline.py` and `wallet-host.rs`).
 
 ## Target and scope
 

@@ -1,6 +1,6 @@
 # Web pages
 
-Branch `f010104_web_copy_pipeline_integration` (from `f0101_pipeline_policy_engine`), 2026-11-15. The fetcher, the HTML-to-Markdown builder and the normaliser come from branch `f0101_web_extract_and_detect_cpy_paste` (`ingest/`), copied into `pipeline/readers/web/` and changed as described here. Decisions D41-D46. Replaces WEB-PLACEHOLDER.md.
+Branch `development` (from `development`), 2026-11-15. The fetcher, the HTML-to-Markdown builder and the normaliser come from branch `development` (`ingest/`), copied into `pipeline/readers/web/` and changed as described here. Decisions D41-D46. Replaces WEB-PLACEHOLDER.md.
 
 ## Where it runs
 

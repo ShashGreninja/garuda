@@ -1,6 +1,6 @@
 {
   "run": "agent-attacks",
-  "label": "Phase 2 (MVP_audit_fixes01)",
+  "label": "Phase 2 (development)",
   "when": "2026-12-03T16:06:33+0000",
   "commit": "508ba71b + uncommitted changes",
   "python": "3.14.0",

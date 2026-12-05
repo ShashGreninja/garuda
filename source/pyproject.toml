@@ -2,7 +2,7 @@
 name = "ethereum-foundation-pipeline"
 version = "0.1.0"
 description = "Natural-language pipeline (P-LLM, interpreter, Q-LLM) that feeds the policy engine"
-readme = { text = "The Garuda pipeline turns natural-language requests into proposals for the local policy engine. See the [Garuda guide](https://github.com/ShashGreninja/EthereumFoundation/blob/MVP-real-real/docs/README.md) for setup and usage.", content-type = "text/markdown" }
+readme = { text = "The Garuda pipeline turns natural-language requests into proposals for the local policy engine. See docs/README.md in the submission for setup and usage.", content-type = "text/markdown" }
 requires-python = ">=3.14"
 dependencies = [
     "beautifulsoup4>=4.15.0",

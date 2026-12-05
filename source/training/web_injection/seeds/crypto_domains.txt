@@ -1,4 +1,4 @@
-# Crypto and web3 domains for the clean `crypto` category (PLAN-MVP_web.md step 2).
+# Crypto and web3 domains for the clean `crypto` category (WEB-CLASSIFIER-DATASET.md step 2).
 # DRAFT for approval by the branch owner: remove anything you don't want, add your own.
 # One host per line; `#` starts a comment. A bare domain (ethereum.org) takes the whole site;
 # a subdomain (docs.soliditylang.org) narrows the query to that host. Pages come from Common Crawl's

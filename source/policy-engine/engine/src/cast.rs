@@ -1,4 +1,4 @@
-//! f010202. Everything that talks to the chain, via the `cast` binary (no shell).
+//! development. Everything that talks to the chain, via the `cast` binary (no shell).
 
 use std::process::{Command, Output, Stdio};
 

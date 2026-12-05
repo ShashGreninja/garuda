@@ -1,4 +1,4 @@
-//! f020202. Recurring payments: decide whether, when and which to batch, then batch and send.
+//! development. Recurring payments: decide whether, when and which to batch, then batch and send.
 //!
 //! - `mandate`: the pipeline's `recurring` request as mandates, and their schedule.
 //! - `profile`, `calibrate`: gas measured from receipts on an anvil fork of the target chain.

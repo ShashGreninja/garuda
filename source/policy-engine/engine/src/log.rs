@@ -1,4 +1,4 @@
-//! f030201. History filters for the daemon's `log` query, payment summaries in a sentence, and
+//! development. History filters for the daemon's `log` query, payment summaries in a sentence, and
 //! receipts and node errors as engine-written lines. Every read goes through
 //! [`storage::Reader`], which opens the database read-only.
 

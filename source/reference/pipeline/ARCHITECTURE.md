@@ -1,6 +1,6 @@
 # Pipeline: Architecture
 
-The pipeline turns a natural-language request into policy-engine requests (any intent in [reference/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D81), which runs it as a sandboxed child process ([reference/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([reference/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `f010102_pllm_interpreter` (D29-D35) it works as:
+The pipeline turns a natural-language request into policy-engine requests (any intent in [reference/PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) section 3) and hands them to its front end, the `wallet` TUI or the browser extension's native host `wallet-host` (D81), which runs it as a sandboxed child process ([reference/PIPELINE-STDIO.md](../PIPELINE-STDIO.md), D55, D59) and sends them to the engine daemon over its socket ([reference/ENGINE-SOCKET.md](../ENGINE-SOCKET.md)). Since branch `development` (D29-D35) it works as:
 
 ```
 user text → ingest (secret rejection, address masking) → P-LLM: chat reply | program + schemas (one static-check retry)
@@ -62,13 +62,13 @@ Never call `python` directly. Python 3.14, uv project with `package = true` (so 
 | `pipeline/readers/web/` | web pages: find addresses, fetch, browser check, lines (the reader child), then the web model's verdict and the document decision in the session (WEB.md, D41-D44, D106) |
 | `pipeline/readers/paste/` | pasted text (the wallet marks pastes as `paste` segments): lines (the reader child), then the web model's verdict and the document decision in the session (PASTE.md, D45, D106) |
 | `pipeline/orchestrator/intake.py` | splits a message into typed text, `$pasteN` and `$webN` |
-| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `f010102_ocr_injection` and adapted (D36); the document model runs on onnxruntime since D117, so the wallet's install has no PyTorch (D120; it was CPU by default or CUDA opt-in, D68). Also the web and paste model (D95-D107): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, public repository, anonymous download, D146), `chunker.py` (the chunks it was trained on) |
+| `pipeline/ocr/`, `pipeline/injection/` | extractor and injection classifier, copied from `development` and adapted (D36); the document model runs on onnxruntime since D117, so the wallet's install has no PyTorch (D120; it was CPU by default or CUDA opt-in, D68). Also the web and paste model (D95-D107): `web_model.py` (int8 ONNX, onnxruntime, no PyTorch), `web_worker.py` (one long-lived child the session keeps), `web_download.py` (pinned revision and SHA-256, public repository, anonymous download, D146), `chunker.py` (the chunks it was trained on) |
 | `pipeline/gate/` | the release gate |
 | `pipeline/core/telemetry.py` | spans and metrics as `OT` lines on stderr, relayed by the front end (D114, [../OBSERVABILITY.md](../OBSERVABILITY.md)); off unless `EF_OTEL=1` |
 | `pipeline/engine/` | `RelayEngine` (engine reads as `query` lines the front end relays), `context.py`; no socket |
 | `pipeline/core/` | config (per-role primary/fallback, D58), model gateway (local roles use Ollama, and remote roles use the role-tagged wallet socket in Maximum privacy, D127), errors, progress, schemas, security, `nodump.py` |
 | `schemas/` | `pllm/output.llm.json`, `doc/document.schema.json` |
-| `pipeline-outputs/` | shared examples (from policy-engine-daemon-intents) and the generated `schema/` |
+| `pipeline-outputs/` | shared examples (from development) and the generated `schema/` |
 
 ## Progress events (`core/progress.py`)
 
@@ -78,7 +78,7 @@ As D28, with the phases `understanding` (the P-LLM call), `running` (the interpr
 
 | Suite | Result |
 |---|---|
-| Offline (`uv run pytest`), 2026-11-16, `MVP` | 461 passed, 20 skipped |
+| Offline (`uv run pytest`), 2026-11-16, `the integration baseline` | 461 passed, 20 skipped |
 | Sepolia through the wallet, 2026-11-16 | one payment planned by the pipeline (OpenRouter), sent in block 12145580 |
 | Offline (`uv run pytest`), 2026-11-14 | 272 passed, 8 skipped (live) |
 | Real engine daemon (debug build) | every `pipeline-outputs/valid` example accepted by its parser |
@@ -99,7 +99,7 @@ attach <file> ─► ocr/extract.py read_document ─► injection/doc_model.py 
 - Readable: `verified`, `unverified` (labelled `reliable_unverified`), `ocr_only` (`unreliable_unverified`), and `white_text` at safety level easy. `injection` lines never. Addresses on withheld lines are refused everywhere.
 - The front ends map Regular, Enhanced and Maximum to the pipeline's safety levels `easy`, `medium` (default) and `hard`. The child reads `config.safety` or a PIPELINE-STDIO `safety` message. Tests can set `PIPELINE_INJECTION_LEVEL`.
 - Meta 405 (source lines + reliability), 600, 601, 604, 605 (PIPELINE-OUTPUT 9.1).
-- Code copied from branch `f010102_ocr_injection` and adapted (D36). The document model (D117: v3.3's encoder fine-tuned with the web model's recipe, INJECTION and PAYMENT_CHANGE outputs with a chunk head and a per-line head each, int8 ONNX; a line either output marks is flagged as an injection line; one line threshold per safety level, D140) replaced v3.3 (`<hf-org>/649`); it uses `web_model.py`'s line arithmetic and is downloaded once with `uv run python -m pipeline.injection.download` (three files with SHA-256 pins) into the git-ignored `pipeline/injection/models/injection_classifier/` (or `$INJECTION_MODEL_DIR`); the repository is public, so the download is anonymous (D146). System tools: tesseract 5.x. docx and xlsx are not supported (D143).
+- Code copied from branch `development` and adapted (D36). The document model (D117: v3.3's encoder fine-tuned with the web model's recipe, INJECTION and PAYMENT_CHANGE outputs with a chunk head and a per-line head each, int8 ONNX; a line either output marks is flagged as an injection line; one line threshold per safety level, D140) replaced v3.3 (`<hf-org>/649`); it uses `web_model.py`'s line arithmetic and is downloaded once with `uv run python -m pipeline.injection.download` (three files with SHA-256 pins) into the git-ignored `pipeline/injection/models/injection_classifier/` (or `$INJECTION_MODEL_DIR`); the repository is public, so the download is anonymous (D146). System tools: tesseract 5.x. docx and xlsx are not supported (D143).
 - Full rules, the formula and the table: [new/DOCUMENT-SAFETY.md](new/DOCUMENT-SAFETY.md).
 - Web pages and pastes use the same decision with a different classifier (D106): their reader child returns the lines, the session asks the web model's worker for the verdict and runs `finish_web` / `finish_paste`. The model is downloaded once with `uv run python -m pipeline.injection.web_download` into `pipeline/injection/models/web_classifier/` (or `$WEB_INJECTION_MODEL_DIR`); the repository is public, so the download is anonymous (D146). Without the model every page and paste is blocked.
 

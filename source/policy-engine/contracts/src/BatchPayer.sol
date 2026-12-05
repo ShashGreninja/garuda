@@ -13,7 +13,7 @@ contract BatchPayer {
     error TransferFailed(uint256 index, address payee);
     error RefundFailed();
 
-    /// @notice One chunk of a one-off `pay` run (f020203). `paid + failed` is the list length.
+    /// @notice One chunk of a one-off `pay` run (development). `paid + failed` is the list length.
     event ChunkPaid(bytes32 indexed chunk, uint256 paid, uint256 failed, uint256 refunded);
     /// @notice A payment `payChunk` skipped with `atomic == false`; its ETH went back to the owner.
     event PaymentFailed(bytes32 indexed chunk, uint256 index, address payee, uint256 amount);

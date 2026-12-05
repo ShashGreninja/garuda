@@ -12,7 +12,7 @@ contract BatchExecutor {
     error ValueMismatch(uint256 sent, uint256 listed);
     error TransferFailed(uint256 index, address payee);
 
-    /// @notice One chunk of a one-off `pay` run (f020203), logged by the delegated account.
+    /// @notice One chunk of a one-off `pay` run (development), logged by the delegated account.
     event ChunkPaid(bytes32 indexed chunk, uint256 paid, uint256 failed, uint256 refunded);
     /// @notice A payment `payChunk` skipped with `atomic == false`. Its ETH never left the account.
     event PaymentFailed(bytes32 indexed chunk, uint256 index, address payee, uint256 amount);

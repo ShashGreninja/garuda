@@ -1,6 +1,6 @@
 """Read one prompt from the terminal, telling typed text from pasted text.
 
-Copied from branch f0101_web_extract_and_detect_cpy_paste (ingest/paste.py: the bracketed-
+Copied from branch development (ingest/paste.py: the bracketed-
 paste reader, the burst-timing fallback, the marker parser). Changed here: routing (what
 becomes $pasteN, what stays inline) moved to orchestrator/intake.py, and nothing is written
 to disk (the source branch wrote pastes to a pastes/ folder).

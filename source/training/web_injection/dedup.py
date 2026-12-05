@@ -1,7 +1,7 @@
 """Near-duplicate pages and texts: MinHash over word shingles, with LSH banding.
 
 Mirrors, forks and copied documentation on different domains must land in one split
-(PLAN-MVP_web.md section 4), and copies must be dropped before anyone renders or labels them.
+(WEB-CLASSIFIER-DATASET.md section 4), and copies must be dropped before anyone renders or labels them.
 Pure numpy, no extra dependency.
 
   near_duplicate_groups({id: text}, threshold=0.8) -> {id: group id}

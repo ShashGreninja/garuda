@@ -1,6 +1,6 @@
 """Text normalisation for web pages: the models should only see clean text a person also sees.
 
-Copied from branch f0101_web_extract_and_detect_cpy_paste (ingest/normalize.py). Changed here:
+Copied from branch development (ingest/normalize.py). Changed here:
   - `normalize_extraction` is gone (this pipeline normalises each line, readers/web/page.py);
   - `fold_homoglyphs` added: the copy of a line the injection classifier reads has
     look-alike letters in flagged words replaced by the Latin letter they imitate

@@ -1,18 +1,18 @@
 # Extension wallet test report (2026-11-17)
 
-See the [combined wallet test findings](WALLET-TEST-FINDINGS.md) for the later terminal and Chrome benchmarks.
+See the [combined wallet test findings](../WALLET-TEST-FINDINGS.md) for the later terminal and Chrome benchmarks.
 
-> **Historical.** This report tested the extension with its stand-in assistant (`extension/native-host/mock_pipeline.py`) and the CLI's in-process model (`wallet/src/llm.rs`), both since replaced: `wallet-host` now runs the CaMeL `pipeline.serve` child (policy engine Extension D162, [EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)). Its D-numbers are the extension branch's: D119 to D128 are Extension D150 to D159 (policy engine D160). Kept as the record of what was found then.
+> **Historical.** This report tested the extension with its stand-in assistant (`extension/native-host/mock_pipeline.py`) and the CLI's in-process model (`wallet/src/llm.rs`), both since replaced: `wallet-host` now runs the CaMeL `pipeline.serve` child (policy engine Extension D162, [EXTENSION-CAMEL.md](../policy-engine/EXTENSION-CAMEL.md)). Its D-numbers are the extension branch's: D119 to D128 are Extension D150 to D159 (policy engine D160). Kept as the record of what was found then.
 
-Tested on `extension-wallet` with `policy-engine-daemon-inbound` merged (`5c00c93`) and the `activity` work, now on `extension-wallet-fix` (D123, D124). Every problem found while testing the Chrome extension against the CLI wallet's feature list, on a local anvil and on Ephemery.
+Tested on `development` with `development` merged (`5c00c93`) and the `activity` work, now on `development` (D123, D124). Every problem found while testing the Chrome extension against the CLI wallet's feature list, on a local anvil and on Ephemery.
 
 ## 1. How it was tested
 
 | Run | Engine | Network | Path | Model | Checks |
 |---|---|---|---|---|---|
-| A | `extension-wallet` (`25a35d2`) | anvil (local, seeded by `scripts/seed.py`) | Real `wallet-host` + `mock_pipeline.py`, driven with Chrome's native-messaging frames; prompts answered as `approve.js` does | `openai/gpt-oss-120b` | 71 |
-| B | `extension-wallet` (`25a35d2`) | Ephemery (chain 39438165) | Socket messages the CLI wallet sends (`submit`, `sequence`, `admin`, `query`) | none | 79 |
-| C | `policy-engine-daemon-inbound` (`2ef006b`) | Ephemery | Real `wallet-host` with a fixed stand-in pipeline sending `activity` / `history` / `insight` requests | none | 17 |
+| A | `development` (`25a35d2`) | anvil (local, seeded by `scripts/seed.py`) | Real `wallet-host` + `mock_pipeline.py`, driven with Chrome's native-messaging frames; prompts answered as `approve.js` does | `openai/gpt-oss-120b` | 71 |
+| B | `development` (`25a35d2`) | Ephemery (chain 39438165) | Socket messages the CLI wallet sends (`submit`, `sequence`, `admin`, `query`) | none | 79 |
+| C | `development` (`2ef006b`) | Ephemery | Real `wallet-host` with a fixed stand-in pipeline sending `activity` / `history` / `insight` requests | none | 17 |
 | D | merged (`5c00c93`) | Ephemery | As run A, 5 messages on `gpt-oss-120b`, then 67 on `gpt-oss-20b` (the org's daily quota for 120b ran out, section 3, E7) | 120b, then 20b | 72 |
 | E | merged (`5c00c93`) with the indexer token | Ephemery | As run A | `gpt-oss-20b` | 20 |
 | F | merged (`5c00c93`) | Ephemery | `activity` straight on the socket, full answers | none | 4 |
@@ -39,7 +39,7 @@ Severity: **High** = money or data can be wrong or silently skipped; **Medium** 
 ### E1. A payment to an address that never held ETH fails on Ephemery (High, fixed by the merge)
 - **Seen:** runs B and D (before the merge): `preflight_failed: paying 0x42e1… would use 207391 gas, over the 100000 allowed for one ETH payment (the payee's code runs on receipt)`. Batches that include such an address fail the same way.
 - **Cause:** Ephemery's Geth (`v1.17.9`) charges about 207,391 gas to create an account; the engine capped every ETH payment at 100,000. The message blames code, but the address has none.
-- **Fix:** `policy-engine-daemon-inbound` D116 (`MAX_NEW_ACCOUNT_GAS` 300,000 for a payee with no code), now merged. Verified: B17 and D16 paid `0x42e1…` on the merged engine.
+- **Fix:** `development` D116 (`MAX_NEW_ACCOUNT_GAS` 300,000 for a payee with no code), now merged. Verified: B17 and D16 paid `0x42e1…` on the merged engine.
 
 ### E2. The extension can't do two dependent steps, and drops one without saying so (High, fixed: D126)
 - **Seen:**
@@ -161,7 +161,7 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 
 | Piece | State |
 |---|---|
-| Engine: `activity` intent, indexer client, `chain_transfers`, `all_transfers` | From `policy-engine-daemon-inbound`, merged locally (`5c00c93`) |
+| Engine: `activity` intent, indexer client, `chain_transfers`, `all_transfers` | From `development`, merged locally (`5c00c93`) |
 | `mock_pipeline.py`: kind `activity` (direction, counterparty, unsynced, since, wallets, limit) and `history.direction` | Uncommitted |
 | `wallet-host.rs`: `SHOWS` allows `activity` | Uncommitted |
 | `panel.js`: "On-chain activity" card; chain rows in History marked "received" / "on chain" | Uncommitted |
@@ -171,9 +171,9 @@ The old `panel.js` called itself connected as soon as `connectNative()` returned
 Prompts that became `activity` (run E): "what transfers happened on the chain for my wallet?", "has rahul paid me?", "did anyone send me eth?", "what came into my wallet this week?", "which transactions are missing from my history?", "check the chain for my wallet", "show payments sent from my wallet by other apps", "show transfers on chain since 2026-11-01", "any transfers with 0xa42d…?", "show my last 3 chain transfers", "has anyone paid my savings wallet?", "show money I received". "has bob paid me?" (no such payee) was answered in chat.
 
 ## 6. State left
-- On `extension-wallet-fix`: the merge of `policy-engine-daemon-inbound` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, the attachments and redesign), the red-team fixes (`extension/RED-TEAM.md`), admin forwarding (D123) and the `activity` card (D124).
+- On `development`: the merge of `development` (`5c00c93`) and of `origin/extension-wallet` (`f07dd3f`, the attachments and redesign), the red-team fixes (`extension/RED-TEAM.md`), admin forwarding (D123) and the `activity` card (D124).
 - The merge changed `policy-engine/engine/src/types.rs` (shared contract): tell the other branch's owner.
-- Fixed or mitigated on `extension-wallet-fix` since: E2 to E9, E12, E13, E15, E16 (section 7). Still open: E10, E11 and E18 (engine fixes, deferred), and E17 (this machine).
+- Fixed or mitigated on `development` since: E2 to E9, E12, E13, E15, E16 (section 7). Still open: E10, E11 and E18 (engine fixes, deferred), and E17 (this machine).
 
 ## 7. Fix run (2026-11-17)
 

@@ -1,4 +1,4 @@
-//! f010201. store.json: password hash, payers, payees, never-ask list, spend ledger.
+//! development. store.json: password hash, payers, payees, never-ask list, spend ledger.
 //!
 //! Protected by running the engine as its own OS user (D29, D59, `scripts/setup-engine-user.sh`):
 //! the file is 0600 in that user's home. Run as your login user, anything you run can edit it.

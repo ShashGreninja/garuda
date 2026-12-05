@@ -1,4 +1,4 @@
-//! f030201. Local transaction history in SQLite.
+//! development. Local transaction history in SQLite.
 //!
 //! Two connections, on purpose:
 //!
@@ -419,8 +419,8 @@ CREATE TABLE IF NOT EXISTS request_meta_derived (
 /// v11 (D188): the asset of a payment request, `NULL` for ETH, a token symbol (`USDT`)
 /// otherwise; its `amount_wei` then holds the token's atomic units and its `amount_gwei` is 0,
 /// so no ETH sum counts it. Payments already had
-/// `asset_type`, `token_address`, `token_symbol` and `token_decimals`. It was v10 on the
-/// `MVP-StableCoins_and_otherTokens` branch before MVP's `chain_transfers` took v10.
+/// `asset_type`, `token_address`, `token_symbol` and `token_decimals`. V10 also existed in a separate schema without
+/// `chain_transfers`.
 const V11: &str = r#"
 ALTER TABLE payment_requests ADD COLUMN asset TEXT;
 "#;
@@ -1220,7 +1220,7 @@ impl Writer {
             ))
             .context("migrating the history to schema v9")?;
         }
-        // A history from `MVP-StableCoins_and_otherTokens` before it merged MVP is v10 with
+        // One v10 history variant has
         // `payment_requests.asset` and without `chain_transfers`. V10 only creates tables and
         // indexes IF NOT EXISTS, and NATIVE_REPAIR has nothing to repair in a new table.
         if v < V10_VERSION || (v == V10_VERSION && !has_table(&conn, "chain_transfers")?) {
@@ -4115,13 +4115,13 @@ mod tests {
         assert_eq!(kept, None);
     }
 
-    /// Both v10 histories reach v11: MVP's (`chain_transfers`, no `payment_requests.asset`)
-    /// and `MVP-StableCoins_and_otherTokens`'s from before it merged MVP (the reverse).
+    /// Both v10 histories reach v11: one with (`chain_transfers`, no `payment_requests.asset`)
+    /// and one with the reverse schema.
     // regression: D188
     #[test]
     fn either_v10_history_reaches_v11() {
         for (name, change) in [
-            ("v10-mvp", "ALTER TABLE payment_requests DROP COLUMN asset;"),
+            ("v10-chain-transfers", "ALTER TABLE payment_requests DROP COLUMN asset;"),
             (
                 "v10-stablecoins",
                 "DROP VIEW all_transfers; DROP TABLE chain_transfers;",

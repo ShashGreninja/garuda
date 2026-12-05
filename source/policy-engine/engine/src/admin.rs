@@ -1,4 +1,4 @@
-//! f010201. The `password set` and `access-mode` subcommands, and cap helpers the daemon uses.
+//! development. The `password set` and `access-mode` subcommands, and cap helpers the daemon uses.
 //! Payers, payees, caps, tags and pending payments are managed over the socket (`daemon`).
 //! Anything that loosens policy or adds trust needs the password (D69).
 

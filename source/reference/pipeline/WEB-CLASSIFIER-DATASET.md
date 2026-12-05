@@ -1,6 +1,6 @@
-# Plan: `MVP_web`, the web and paste injection classifier (part 1: the dataset)
+# Plan: `development`, the web and paste injection classifier (part 1: the dataset)
 
-Branch `MVP_web`, from `MVP` at 1933a46f, 2026-11-30. Owner: the model owner. Decisions: D95. Issues: I39, I52 (this branch), I61 (not this branch). This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
+Recorded on 2026-11-30 against baseline `1933a46f`. See decision D95 and issues I39 and I52. I61 is outside this plan. This file covers building the dataset only; training, calibration and wiring the model into `readers/web` and `readers/paste` get their own part when the dataset is done.
 
 ## 1. What the dataset must hold
 

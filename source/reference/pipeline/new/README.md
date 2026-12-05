@@ -1,6 +1,6 @@
 # Pipeline rebuild: P-LLM → program → interpreter → policy engine
 
-Branch `f010103_pllm_interpreter` (first named `f010102_pllm_interpreter`) (from `f0101_base_pipeline`), 2026-11-13. This folder documents the new pipeline architecture in detail. The shorter current-state summary is [../ARCHITECTURE.md](../ARCHITECTURE.md); decisions are D29-D40 in [../DECISIONS.md](../DECISIONS.md).
+Branch `development` (first named `development`) (from `development`), 2026-11-13. This folder documents the new pipeline architecture in detail. The shorter current-state summary is [../ARCHITECTURE.md](../ARCHITECTURE.md); decisions are D29-D40 in [../DECISIONS.md](../DECISIONS.md).
 
 | File | What |
 |---|---|

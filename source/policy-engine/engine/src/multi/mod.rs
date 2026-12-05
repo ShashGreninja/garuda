@@ -1,4 +1,4 @@
-//! f020203. One-off `pay` runs with several payees: batched or not, as the user chose.
+//! development. One-off `pay` runs with several payees: batched or not, as the user chose.
 //!
 //! - `settings`: the saved mode (A, B, B.1, B.2) and each wallet's batching method.
 //! - `plan`: the pure decider (chunks, separate transactions, gas against mode A).

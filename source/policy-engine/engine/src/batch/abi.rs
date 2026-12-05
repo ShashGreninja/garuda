@@ -1,4 +1,4 @@
-//! f020202. Contract bytecode compiled into the engine, and calldata encoding.
+//! development. Contract bytecode compiled into the engine, and calldata encoding.
 //!
 //! The hex files are `forge inspect` output for `policy-engine/contracts` (solc 0.8.30, pinned
 //! in its foundry.toml). `tests/bytecode.rs` rebuilds them with forge and fails if they
@@ -7,7 +7,7 @@
 use alloy_primitives::{Address, B256, U256, address, hex, keccak256};
 
 pub const BATCH_PAYER_INIT: &str = include_str!("../../../contracts/bytecode/BatchPayer.hex");
-/// f020203: a recorded BatchPayer must have exactly this runtime code to be used for
+/// development: a recorded BatchPayer must have exactly this runtime code to be used for
 /// `payChunk`; one deployed before `payChunk` existed has a different hash.
 pub const BATCH_PAYER_RUNTIME: &str =
     include_str!("../../../contracts/bytecode/BatchPayer.runtime.hex");
@@ -188,7 +188,7 @@ pub fn pay_calldata(payments: &[(Address, U256)]) -> Vec<u8> {
     out
 }
 
-/// f020203. True when `code` is today's BatchPayer (the one with `payChunk`) owned by
+/// development. True when `code` is today's BatchPayer (the one with `payChunk`) owned by
 /// `owner`. forge's runtime bytecode leaves the immutable `owner` as zero words, so the
 /// owner's padded word is zeroed in the deployed code before comparing; it must appear.
 pub fn is_current_batch_payer(code: &[u8], owner: Address) -> bool {
@@ -221,7 +221,7 @@ fn is_runtime_owned_by(code: &[u8], runtime_hex: &str, owner: Address) -> bool {
     found && norm == runtime
 }
 
-/// f020203. `payChunk(bytes32,address[],uint256[],bool)`, on both BatchPayer and BatchExecutor.
+/// development. `payChunk(bytes32,address[],uint256[],bool)`, on both BatchPayer and BatchExecutor.
 pub const PAY_CHUNK_SIG: &str = "payChunk(bytes32,address[],uint256[],bool)";
 pub const CHUNK_PAID_SIG: &str = "ChunkPaid(bytes32,uint256,uint256,uint256)";
 pub const PAYMENT_FAILED_SIG: &str = "PaymentFailed(bytes32,uint256,address,uint256)";

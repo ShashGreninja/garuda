@@ -22,7 +22,7 @@ node_modules/
 extension/dist/
 .DS_Store
 
-# web injection dataset and model work (MVP_web, D95): downloads, builds, Kaggle outputs
+# web injection dataset and model work (development, D95): downloads, builds, Kaggle outputs
 training/web_injection/data/
 
 security-audit/results

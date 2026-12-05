@@ -1,4 +1,4 @@
-"""Split assignment and the leakage check (PLAN-MVP_web.md section 4).
+"""Split assignment and the leakage check (WEB-CLASSIFIER-DATASET.md section 4).
 
 Group key: a page's registrable domain, joined with every other domain it shares a
 near-duplicate group with (dedup.py), so a mirror on another domain lands with its original.

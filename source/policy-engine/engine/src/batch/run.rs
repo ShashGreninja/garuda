@@ -1,4 +1,4 @@
-//! f020202. Helpers the daemon's batch, recurring and autopay paths share: payee facts read
+//! development. Helpers the daemon's batch, recurring and autopay paths share: payee facts read
 //! from the chain, the fee ceiling a batch signs with, and other code on a payer's account
 //! described in words.
 

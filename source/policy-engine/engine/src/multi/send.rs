@@ -1,4 +1,4 @@
-//! f020203. When a pending transaction counts as stuck, and the fees a replacement (speed up
+//! development. When a pending transaction counts as stuck, and the fees a replacement (speed up
 //! or cancel) signs with. The daemon's watchdog (`daemon/watch.rs`) uses these.
 
 use alloy_primitives::U256;

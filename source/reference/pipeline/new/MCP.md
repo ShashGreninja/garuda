@@ -1,6 +1,6 @@
 # External agents over MCP (`pipeline/mcp/`, `orchestrator/agent.py`)
 
-Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222, D238. Garuda for Linux installs the `wallet-mcp` launcher. Status: live (merged into `MVP`).
+Decisions: pipeline D88, D89, D130, D131; policy engine D180, D201, D221, D222, D238. Garuda for Linux installs the `wallet-mcp` launcher. Status: live (merged into `the integration baseline`).
 
 The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent takes the P-LLM's place: it reads the language and catalog, writes the script, and hands it with the user's words to the user's running wallet. Everything after the planner is the same as a typed message.
 

@@ -63,4 +63,4 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 
 ## 7. Pipeline test failures on macOS
 
-The macOS test machine also reproduced five failures on the MVP baseline: four in `test_zkapi_routing.py` and one in `test_refused_socks_connection_never_resolves_the_remote_provider_locally`.
+The macOS test machine also reproduced five failures on the the integration baseline baseline: four in `test_zkapi_routing.py` and one in `test_refused_socks_connection_never_resolves_the_remote_provider_locally`.

@@ -260,7 +260,7 @@ impl Models {
         }
     }
 
-    /// None: no file yet. A file in the MVP04 format (`pllm`, `qllm`, keys inside) is
+    /// None: no file yet. A file in the legacy format (`pllm`, `qllm`, keys inside) is
     /// converted, its keys moved to key files, and saved in this format. Anything else that
     /// can't be read is an error, and the file is left where it is.
     pub fn load(dir: &Path) -> Result<Option<Models>> {
@@ -349,7 +349,7 @@ impl Models {
     }
 }
 
-/// An MVP04 `models.json` (D111), read leniently: each role's primary model becomes its
+/// An legacy `models.json` (D111), read leniently: each role's primary model becomes its
 /// provider and model (fallbacks are dropped), and each endpoint key goes to its key file
 /// unless one is there already.
 fn from_mvp(v: &Value, dir: &Path) -> Option<Models> {
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn an_mvp04_file_is_converted() {
-        let dir = tmp("mvp");
+        let dir = tmp("legacy-models");
         std::fs::create_dir_all(&dir).unwrap();
         let old = json!({
             "pllm": {"primary": {"backend": "remote", "endpoint": "or", "model": "a/b:free"},

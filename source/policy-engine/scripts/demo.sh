@@ -39,7 +39,7 @@ fi
 # OBS=1: the collector, Jaeger, Prometheus and Grafana on 127.0.0.1 (observability/), and
 # EF_OTEL for the daemon and the wallet below. The stack keeps running after the demo ends.
 if [ "${OBS:-0}" = 1 ]; then
-    if docker compose -f "$REPO/observability/docker-compose.yml" up -d >/dev/null; then
+    if docker compose -f "$REPO/observability/compose.yaml" up -d >/dev/null; then
         export EF_OTEL=1
         export EF_OTEL_ENDPOINT=${EF_OTEL_ENDPOINT:-http://127.0.0.1:${EF_OBS_OTLP_PORT:-4318}}
         echo "Telemetry on: Grafana http://127.0.0.1:${EF_OBS_GRAFANA_PORT:-3000}, Jaeger http://127.0.0.1:${EF_OBS_JAEGER_PORT:-16686}" >&2

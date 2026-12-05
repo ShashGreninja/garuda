@@ -6,7 +6,7 @@ plumbing (`mask`, `ClassifierFailed`, `Verdict`) and `classify_lines` with a sta
 offline tests; `default_scorer` is only for training/web_injection/baseline.py, with the training
 extras installed (`uv sync --extra cpu --extra webdata`).
 
-Copied from branch f010102_ocr_injection (doc_tools/injection_classifier/classifier.py).
+Copied from branch development (doc_tools/injection_classifier/classifier.py).
 Changed here:
   - the core is `classify_lines(texts)`, returning every chunk's score, the highest
     score (M), which lines were flagged and whether a whole chunk had to be blamed (W),

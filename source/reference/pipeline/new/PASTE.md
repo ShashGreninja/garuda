@@ -1,6 +1,6 @@
 # Pasted text
 
-Branch `f010104_web_copy_pipeline_integration`, 2026-11-15. The terminal paste reader and the table detection come from branch `f0101_web_extract_and_detect_cpy_paste` (`ingest/paste.py`), copied into `pipeline/readers/paste/`. Decisions D41, D45.
+Branch `development`, 2026-11-15. The terminal paste reader and the table detection come from branch `development` (`ingest/paste.py`), copied into `pipeline/readers/paste/`. Decisions D41, D45.
 
 ## Telling pasted from typed text
 

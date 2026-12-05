@@ -12,12 +12,14 @@ The wallet's processes can send OpenTelemetry spans and metrics to a collector o
 
 ## Try it
 
+From `source/`, run the stack on its own or start it with the wallet demo.
+
 ```sh
-docker compose -f observability/docker-compose.yml up -d     # the stack, ports on 127.0.0.1 only
+docker compose -f observability/compose.yaml up -d     # the stack, ports on 127.0.0.1 only
 OBS=1 policy-engine/scripts/demo.sh                           # the demo with EF_OTEL=1 for the daemon and the wallet
 ```
 
-Open Grafana at http://127.0.0.1:3000 (folder "EthereumFoundation", no login) and Jaeger at http://127.0.0.1:16686. Another stack already on those ports? Move ours with `EF_OBS_OTLP_PORT`, `EF_OBS_JAEGER_PORT`, `EF_OBS_PROMETHEUS_PORT`, `EF_OBS_GRAFANA_PORT`, and point `EF_OTEL_ENDPOINT` at the new OTLP port. `docker compose -f observability/docker-compose.yml down` stops it; nothing is kept on disk beyond Prometheus's 7 days inside its container.
+Open Grafana at http://127.0.0.1:3000 (folder "EthereumFoundation", no login) and Jaeger at http://127.0.0.1:16686. Another stack already on those ports? Move ours with `EF_OBS_OTLP_PORT`, `EF_OBS_JAEGER_PORT`, `EF_OBS_PROMETHEUS_PORT`, `EF_OBS_GRAFANA_PORT`, and point `EF_OTEL_ENDPOINT` at the new OTLP port. `docker compose -f observability/compose.yaml down` stops it; nothing is kept on disk beyond Prometheus's 7 days inside its container.
 
 For the installed service, add `EF_OTEL=1` to `/etc/policy-engine/env` and restart it; run the wallet with `EF_OTEL=1` in its environment. The extension's host reads the same variable from the environment Chrome starts it with.
 
@@ -94,7 +96,7 @@ All are cumulative and sent every 10 seconds; histograms are in seconds. The col
 
 ## Dashboards and alerts
 
-Grafana provisions five dashboards from `observability/grafana/dashboards/`: **Overview** (turns, requests, results, latency, recent traces), **Payments and policy** (prompts, Cedar, passwords, unlock time, broadcasts, receipts), **Pipeline and models** (model calls, latency, failure rate, stage times, gate and interpreter outcomes, reader verdicts), **Security: attacks blocked** (what each layer stopped: ingest, injection checks, interpreter, gate, Cedar, declined cards; passwords, lockouts, strikes, agent plans) and **Chain, RPC and Tor**. Prometheus evaluates `observability/alerts.yml` (collector down, stuck or reverted payments, failing models or RPCs, Tor unreachable, password guessing, lockouts, injection held back, strikes). There is no Alertmanager: firing alerts show in Prometheus and on the dashboards.
+Grafana provisions five dashboards from `observability/grafana/dashboards/`: **Overview** (turns, requests, results, latency, recent traces), **Payments and policy** (prompts, Cedar, passwords, unlock time, broadcasts, receipts), **Pipeline and models** (model calls, latency, failure rate, stage times, gate and interpreter outcomes, reader verdicts), **Security: attacks blocked** (what each layer stopped: ingest, injection checks, interpreter, gate, Cedar, declined cards; passwords, lockouts, strikes, agent plans) and **Chain, RPC and Tor**. Prometheus evaluates `observability/prometheus/alerts.yml` (collector down, stuck or reverted payments, failing models or RPCs, Tor unreachable, password guessing, lockouts, injection held back, strikes). There is no Alertmanager: firing alerts show in Prometheus and on the dashboards.
 
 ## Cost and failure
 

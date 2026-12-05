@@ -1,4 +1,4 @@
-//! f020202. Measured gas costs for one chain, which the planner prices every option with.
+//! development. Measured gas costs for one chain, which the planner prices every option with.
 //!
 //! Nothing here is hardcoded from a fork's spec: `calibrate` measures each number from real
 //! receipts on an anvil fork of the target chain, because the rules move under us

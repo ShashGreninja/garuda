@@ -1,4 +1,4 @@
-//! f020202. What a batch must fit: the per-transaction gas and calldata limits from a measured
+//! development. What a batch must fit: the per-transaction gas and calldata limits from a measured
 //! [`GasProfile`], the calldata length of `pay(address[],uint256[])`, the batch mode, and the
 //! chain facts about a payee read before batching. Pure: no chain, no prompts. Which payments of
 //! a multi-payee `pay` share a batch is decided in `multi::plan`; `daemon::autopay` uses the
@@ -25,7 +25,7 @@ pub enum Mode {
     Delegated,
 }
 
-/// Per-transaction limits a batch must stay under. Also used by f020203's `multi::plan`.
+/// Per-transaction limits a batch must stay under. Also used by development's `multi::plan`.
 pub struct Limits {
     pub regular: u64,
     pub total: u64,

@@ -24,7 +24,7 @@ At start the child makes itself non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`), poin
 | `attach{path, name}` | `session.attach(path, name)` (path must be inside `TMPDIR`) | `ui` lines, then `attached{handle, band}` or `error` |
 | `safety{level}` | `session.set_level(level)` | `ok` |
 | `config{config}` | new settings and gateway on the same session (memory, handles and vault kept) | `ok` |
-| `ping{role, which}` | `gateway.ping(role, which)` (MVP03) | `pong` |
+| `ping{role, which}` | `gateway.ping(role, which)` (earlier revision) | `pong` |
 | `note{results}` | `session.notes` → the next turn's memory as `[engine answered: intent: code]` | nothing |
 
 `hint` (an onboarding question the wallet wrote) is added to the P-LLM's CONTEXT block as `the wallet asked the user: …`, never as the user's words. Strict parsing: an unknown `type` or field, a missing field or a bad `id` is answered `error{code: "bad_message"}`; a line over 1 MiB or stdin EOF ends the child. While a `ui` question or a `query` waits, only its `answer`/`done` (and `ready`) is read; anything else is refused with `bad_message`.

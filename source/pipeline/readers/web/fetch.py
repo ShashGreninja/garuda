@@ -1,6 +1,6 @@
 """Locked-down HTTPS fetcher for untrusted web pages.
 
-Copied from branch f0101_web_extract_and_detect_cpy_paste (ingest/web.py). Changed here:
+Copied from branch development (ingest/web.py). Changed here:
   - redirects may stay within the URL's registrable domain (acme.org <-> www.acme.org),
     not only the exact host, because sites commonly redirect the bare domain to www;
     the registrable domain comes from the Public Suffix List bundled with tldextract

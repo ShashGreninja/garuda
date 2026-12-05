@@ -1,6 +1,6 @@
 """The document message: what the extractor produces and the safety decision consumes.
 
-Copied from branch f010102_ocr_injection (doc_tools/doc_contract.py) and changed for
+Copied from branch development (doc_tools/doc_contract.py) and changed for
 this pipeline's document-safety rules (reference/pipeline/new/DOCUMENT-SAFETY.md):
 
     {"file": "invoice.pdf", "delta": 81.1,

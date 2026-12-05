@@ -1,4 +1,4 @@
-//! f020203. The pure decider for a one-off multi-payee `pay` run: which payments go into
+//! development. The pure decider for a one-off multi-payee `pay` run: which payments go into
 //! which chunk, which go as separate transactions, and what that costs against sending
 //! everything separately. No I/O; `multi::flow` feeds it chain facts and a gas profile.
 //!

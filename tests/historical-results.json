@@ -6754,7 +6754,7 @@
     "anvil": "anvil Version: 1.9.0",
     "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
     "cast": "cast Version: 1.9.0",
-    "cvc5": "This is cvc5 version 1.3.1 [git ea1b484 on branch HEAD]",
+    "cvc5": "This is cvc5 version 1.3.1 [git ea1b484]",
     "forge": "forge Version: 1.9.0",
     "go": "go version go1.27.4 linux/amd64",
     "node": "v22.23.5",

@@ -1,4 +1,4 @@
-//! f020202. The `cast` calls batching needs. Same rules as `cast.rs` (f010202): no shell, the
+//! development. The `cast` calls batching needs. Same rules as `cast.rs` (development): no shell, the
 //! RPC URL only in `ETH_RPC_URL`, never `--private-key`, errors redacted to scheme://host.
 //! `cast.rs` keeps its helpers private and is owned by another branch, so the few needed
 //! here are repeated rather than shared.
@@ -231,7 +231,7 @@ impl Chain<'_> {
         parse_sent(&stdout)
     }
 
-    /// f020203. The receipt of a known hash with its logs, if mined.
+    /// development. The receipt of a known hash with its logs, if mined.
     pub fn receipt_with_logs(&self, tx_hash: &str) -> Result<Option<(Receipt, Vec<Log>)>> {
         if !(tx_hash.starts_with("0x") && tx_hash.len() == 66 && hex::decode(tx_hash).is_ok()) {
             bail!("{tx_hash:?} is not a transaction hash");
@@ -245,7 +245,7 @@ impl Chain<'_> {
     }
 }
 
-/// f020203. One log from a receipt.
+/// development. One log from a receipt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Log {
     pub address: Address,

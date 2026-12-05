@@ -1,6 +1,6 @@
 """A checked web page -> the document message (tagged lines, core/doc_contract.py).
 
-Copied from branch f0101_web_extract_and_detect_cpy_paste (ingest/html_clean.py: the
+Copied from branch development (ingest/html_clean.py: the
 Markdown block builder, tables with colspan/rowspan, lists, definition lists, main region
 first, repeated menus once; ingest/bundle.py: the data-link rule). Changed here:
   - what is hidden is decided by the browser check (browser.py), not guessed from inline

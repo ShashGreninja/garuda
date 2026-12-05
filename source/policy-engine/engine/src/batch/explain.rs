@@ -1,4 +1,4 @@
-//! f020202. What the user reads: the plan report and the plain-language choice between the
+//! development. What the user reads: the plan report and the plain-language choice between the
 //! two ways of batching. Pure string building, so it is snapshot-tested.
 
 use std::fmt::Write;

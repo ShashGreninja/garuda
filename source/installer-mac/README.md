@@ -1,6 +1,6 @@
 # Garuda for macOS
 
-Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs in the terminal and does the same job as Garuda for Linux (`installer/` on `MVP-garuda-installer`): it reads the Mac, suggests an installation map you can change, asks which privacy level you want, and then installs what the manifest lists for that map. The code is a separate copy of the Linux installer with the platform parts rewritten. The decision behind it is policy-engine D195.
+Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs in the terminal and does the same job as Garuda for Linux (`installer/` on `development`): it reads the Mac, suggests an installation map you can change, asks which privacy level you want, and then installs what the manifest lists for that map. The code is a separate copy of the Linux installer with the platform parts rewritten. The decision behind it is policy-engine D195.
 
 ## Install from a bundle
 

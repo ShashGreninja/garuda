@@ -88,7 +88,7 @@ pipeline/
   tests/                 catalog, core, devtools, engine, flows, gate, ingest, interpreter, paste, qllm, serve, web, live, fixtures (reference/TESTING.md)
 schemas/pllm/output.llm.json      the P-LLM's output schema
 schemas/doc/*.schema.json         OCR and scan messages (unchanged)
-pipeline-outputs/                 imported from policy-engine-daemon-intents; schema/ generated here
+pipeline-outputs/                 imported from development; schema/ generated here
 policy-engine/                    the engine, the daemon and the wallet (docs/policy-engine/)
 ```
 

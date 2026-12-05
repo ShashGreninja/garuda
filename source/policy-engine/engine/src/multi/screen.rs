@@ -1,4 +1,4 @@
-//! f020203. The run's approval screen (one page: the mode reminder, every chunk with its
+//! development. The run's approval screen (one page: the mode reminder, every chunk with its
 //! payments, every separate transaction, totals) and the final report.
 //!
 //! `lines` and `report` are pure and built only from resolved data, preflight numbers and

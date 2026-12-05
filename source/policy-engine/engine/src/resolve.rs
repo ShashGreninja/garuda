@@ -1,4 +1,4 @@
-//! f010201. Payer/payee names -> addresses and caps. `lookup` and `build` are pure; the daemon
+//! development. Payer/payee names -> addresses and caps. `lookup` and `build` are pure; the daemon
 //! asks about unknown payees over the socket (`daemon/pay.rs`).
 
 use alloy_primitives::{Address, U256};

@@ -1,4 +1,4 @@
-//! f020203. `settings.json`, beside `store.json`: the user's saved batching mode (A, B, B.1,
+//! development. `settings.json`, beside `store.json`: the user's saved batching mode (A, B, B.1,
 //! B.2) and, per wallet, the batching method (BatchPayer contract or EIP-7702).
 //!
 //! Read and written only while `Store::open` holds the store's lock. Same protections as the

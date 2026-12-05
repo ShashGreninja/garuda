@@ -1,4 +1,4 @@
-//! f020202. Measures a [`GasProfile`] from real receipts on a throwaway anvil fork of the
+//! development. Measures a [`GasProfile`] from real receipts on a throwaway anvil fork of the
 //! target chain: same fork rules (Fusaka, Glamsterdam, ...), same state, no faucet, and
 //! nothing touches the real chain.
 //!

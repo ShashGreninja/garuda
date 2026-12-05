@@ -1,0 +1,2 @@
+# Prometheus owns alert rules. This file declares empty Grafana alert provisioning.
+apiVersion: 1

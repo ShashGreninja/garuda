@@ -1,4 +1,4 @@
-//! f020203. Pieces of a multi-payee run that the daemon's batch path (`daemon/batch.rs`) shares:
+//! development. Pieces of a multi-payee run that the daemon's batch path (`daemon/batch.rs`) shares:
 //! the on-chain chunk id and the costs of plain transfers for mode A.
 
 use alloy_primitives::{B256, keccak256};

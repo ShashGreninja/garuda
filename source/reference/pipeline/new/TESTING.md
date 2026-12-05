@@ -29,14 +29,14 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live            # live
 
 | Run | Result |
 |---|---|
-| Offline, 2026-11-16 (`MVP`, after `MVP04`) | 461 passed, 20 skipped |
-| Sepolia through the wallet, 2026-11-16 (`MVP04`) | OpenRouter `inclusionai/ling-3.2-flash:free` for both roles; "could you send rahul half a thousandth of an eth out of my savings wallet" → pipeline confirm of 0.0005 → the engine's card → sent, block 12145580 |
-| Offline, 2026-11-16 (`MVP0201`, serve) | 335 passed, 12 failed (contract drift fixed on `MVP01`), 20 skipped; real engine built |
+| Offline, 2026-11-16 (`the integration baseline`, after `earlier revision`) | 461 passed, 20 skipped |
+| Sepolia through the wallet, 2026-11-16 (`earlier revision`) | OpenRouter `inclusionai/ling-3.2-flash:free` for both roles; "could you send rahul half a thousandth of an eth out of my savings wallet" → pipeline confirm of 0.0005 → the engine's card → sent, block 12145580 |
+| Offline, 2026-11-16 (`earlier revision`, serve) | 335 passed, 12 failed (contract drift fixed on `earlier revision`), 20 skipped; real engine built |
 | Offline, 2026-11-14 (document safety) | 272 passed, 8 skipped (live); tesseract 5.5 and the new model present, so the real-file and real-model tests ran |
 | Live, 2026-11-14 | 8 passed (one retry after an OpenRouter rate limit) |
 | Offline, 2026-11-13 | 298 passed, 18 skipped (8 live, 10 need tesseract or the downloaded injection model) |
-| Live, OpenRouter `openrouter/free` (Ollama not running, so the probe fell through to the cloud) | 8 passed, twice (the results files were removed on MVP-testing) |
-| Real engine daemon (debug build from `policy-engine-daemon-intents`) | all 15 valid examples accepted by its parser; included in the offline count |
+| Live, OpenRouter `openrouter/free` (Ollama not running, so the probe fell through to the cloud) | 8 passed, twice (the results files were removed on development) |
+| Real engine daemon (debug build from `development`) | all 15 valid examples accepted by its parser; included in the offline count |
 | **End to end on anvil** (`pipeline/scripts/e2e.sh`, removed in D55, release engine, OpenRouter models) | wallet added, reads allowed, payees saved; `pay vinay 0.01 eth` sent; `pay vinay 0.01 and alice 0.02 for rent` → BatchPayer deploy card, then one batched transaction with both payees tagged `rent`; `add payee bob 0x… and pay bob 0.05` → one `sequence` (confirm + policy password, then the card), both steps ok; caps `status`; `insight` total 0.09 ETH (correct); `history`; invoice `$doc1` → user confirmed the document values → card showed the unsaved address and the attached file → sent; an injected text file → blocked at injection score 1.00, no Q-LLM call |
 | CLI smoke run against the real daemon (the CLI was removed in D55) | chat reply; `pay alice 0.01 eth` → engine `unknown_payer` (empty store); `show my caps` → `refused` (reads off) |
 

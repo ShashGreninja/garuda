@@ -248,7 +248,7 @@ contract BatchTest {
         return lo + (x % (hi - lo + 1));
     }
 
-    // --- payChunk (f020203: one-off pay runs, modes B, B.1, B.2) ---
+    // --- payChunk (development: one-off pay runs, modes B, B.1, B.2) ---
 
     bytes32 constant CHUNK = keccak256("R-test-C1");
     bytes32 constant CHUNK_PAID = keccak256("ChunkPaid(bytes32,uint256,uint256,uint256)");

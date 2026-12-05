@@ -4,7 +4,7 @@ The `wallet` front end starts the Python pipeline as a child process and talks t
 
 There are two front ends. The `wallet` TUI is the one this file describes. The browser extension's native host `wallet-host` (`policy-engine/bridge/`) is the second: it compiles in the wallet's launcher (`wallet/src/helper.rs`, through `#[path]`), so it starts the same child in the same sandbox and speaks this same protocol (policy engine Extension D162, pipeline D81). Where this file says "the wallet", it holds for `wallet-host` too, except that the host keeps its own model settings (`wallet-extension/models.json`, section 5; [policy-engine/EXTENSION-CAMEL.md](policy-engine/EXTENSION-CAMEL.md)).
 
-Status: **Built** on `MVP02` (Python side: pipeline D59; wallet side: policy engine D110). The onboarding `hint` (policy engine D112) is built on `MVP04`; the wallet's model settings are picked in its Preferences card (D136, `MVP-model-selection-fix`).
+Status: **Built** on `earlier revision` (Python side: pipeline D59; wallet side: policy engine D110). The onboarding `hint` (policy engine D112) is built on `earlier revision`; the wallet's model settings are picked in its Preferences card (D136, `development`).
 
 ## 1. Process
 

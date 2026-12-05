@@ -1,4 +1,4 @@
-# Page categories for the clean web set (PLAN-MVP_web.md sections 1 and 6, step 2).
+# Page categories for the clean web set (WEB-CLASSIFIER-DATASET.md sections 1 and 6, step 2).
 # DRAFT for approval by the branch owner. `share` is of web pages; the paste pool is extra.
 # `domains` and `path_hints` tell the Common Crawl step where to look (index queries by
 # domain, or URL paths matched across any domain); `crypto_domains.txt` feeds `crypto`.

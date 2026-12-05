@@ -89,7 +89,7 @@ The [wallet test findings](WALLET-TEST-FINDINGS.md) summarize the extension vali
 | Live | `PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live`; `cargo test -- --ignored` with `CF_ID`/`CF_SECRET` or a Sepolia RPC | a model, network |
 | Index | `uv run scripts/test_index.py` (write) / `--check` (CI) | — |
 
-CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `MVP` and on a push to `MVP`, nowhere else; on other branches run the suites yourself before a PR. In CI every tool is installed and `TEST_REQUIRE_TOOLS=1` is set: a test whose tool or file is missing then fails instead of skipping (Python) or quietly passing (Rust). Set it locally to prove nothing was skipped. The only skips left are `live` tests.
+CI (`.github/workflows/tests.yml`) runs every offline tier on a PR into `the integration baseline` and on a push to `the integration baseline`, nowhere else; on other branches run the suites yourself before a PR. In CI every tool is installed and `TEST_REQUIRE_TOOLS=1` is set: a test whose tool or file is missing then fails instead of skipping (Python) or quietly passing (Rust). Set it locally to prove nothing was skipped. The only skips left are `live` tests.
 
 ### Reproduce batch-payment failures
 
@@ -138,7 +138,7 @@ cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --lib daemo
 cargo test --manifest-path policy-engine/Cargo.toml -p policy-engine --test daemon daemon_end_to_end
 ```
 
-Compare classifier figures against the recorded [web evaluation](pipeline/DECISIONS.md#d105-mine1-is-the-web-model-exported-to-int8-and-released-privately-mvp_web-2026-12-01) and [document evaluation, D117](pipeline/DECISIONS.md). Reproducing the measured classifier rates requires the corresponding model snapshots and evaluation data. The offline checks above verify wallet behavior when a classifier succeeds or fails. The recorded [agent comparison](../pipeline/tests/results/agent-attacks.md#action-tampering) contains the earlier and later outcomes for case T4.
+Compare classifier figures against the recorded [web evaluation](pipeline/DECISIONS.md#d105-mine1-is-the-web-model-exported-to-int8-and-released-privately-development-2026-12-01) and [document evaluation, D117](pipeline/DECISIONS.md). Reproducing the measured classifier rates requires the corresponding model snapshots and evaluation data. The offline checks above verify wallet behavior when a classifier succeeds or fails. The recorded [agent comparison](../pipeline/tests/results/agent-attacks.md#action-tampering) contains the earlier and later outcomes for case T4.
 
 #### No-scoring baseline
 
@@ -241,9 +241,9 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 - **Regression pinning.** Every fixed bug keeps a test that names it.
 - **Contract tests.** Both sides of an interface agree: `catalog/test_contract.py` and `engine/test_real_engine.py` check pipeline output against the real Rust parser.
 
-## Audit (2026-11-30, branch MVP-testing)
+## Audit (2026-11-30, branch development)
 
-### Baseline (MVP at `1933a46f`, before any change)
+### Baseline (the integration baseline at `1933a46f`, before any change)
 
 | Suite | Result | Notes |
 |---|---|---|

@@ -1,4 +1,4 @@
-//! f010201. Policy password: an Argon2id hash in the store, typed only at a terminal or on
+//! development. Policy password: an Argon2id hash in the store, typed only at a terminal or on
 //! the daemon's prompt. No flag, env var or pipe path exists, so scripts can't supply it.
 //!
 //! The hash is peppered (D104): Argon2id's secret input is 32 random bytes in `pepper`, a

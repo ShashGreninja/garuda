@@ -8,7 +8,7 @@
 
 **The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep their own model (v3.3 until D117, then the document model below). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
 
-Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (`doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
+Branch `development`, 2026-11-14. The extractor and the injection classifier come from branch `development` (`doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
 
 ## Where it runs
 
@@ -146,7 +146,7 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 ## Changes to the copied code
 
-| File | From `f010102_ocr_injection` | Changed |
+| File | From `development` | Changed |
 |---|---|---|
 | `pipeline/ocr/extract.py` | `doc_tools/extractor.py` | hidden text -> whole `white_text` line kept (tag characters decoded); no new line at a wide gap, so a widely spaced row stays one line (D80); image-only lines -> `ocr_only`; unverified lines carry the text-layer reading; `read_document()` returns `DocMessage`; `ocr_file`/`to_ocr_message`/`OcrResult` removed |
 | `pipeline/injection/classifier.py` | `doc_tools/injection_classifier/classifier.py` | core `classify_lines()` returns a `Verdict` (flagged, chunk scores, M, W, delta_dash); a flagged chunk is narrowed by halving, not by leave-one-line-out (D80); fails closed with text-free messages; `classify(dict)` kept |

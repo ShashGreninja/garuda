@@ -4,7 +4,7 @@
 
 [Components](components.md) · [Architecture diagram](../diagram/5709_architecture.svg) · [Failure analysis](failure_analysis.md) · [Test results](../tests/results.md)
 
-Unlisted demo video link : https://youtu.be/fI3EflxqhDE
+[Watch the demo video](https://youtu.be/fI3EflxqhDE)
 
 An AI-assisted wallet for Ethereum testnets. Ask for a payment in the terminal wallet or Chrome side panel, or send a proposal from an external agent through the MCP harness. The harness uses the terminal wallet for pairing and approval. The local policy engine checks the payment against your spending rules, builds the approval card, and signs a one-off payment after you enter the keystore password or confirm on a Ledger.
 
@@ -226,11 +226,10 @@ ollama --version          # if you use local models
 ## 2. Get the code
 
 ```sh
-git clone --branch MVP-real-real https://github.com/ShashGreninja/EthereumFoundation.git
-cd EthereumFoundation/source
+cd source
 ```
 
-If you already have the submission checkout, enter its `source/` directory. Run the remaining source commands from `source/` unless a section says otherwise. On WSL, keep the checkout on the Linux filesystem for Unix sockets.
+From the root of the submission, enter `source/`. Run the remaining source commands from there unless a section says otherwise. On WSL, keep the checkout on the Linux filesystem for Unix sockets.
 
 ## 3. Build
 
@@ -756,10 +755,9 @@ When the checkout itself is in a bad state. First see what would go, then delete
 git status
 git clean -xdn                   # dry run: lists every untracked and ignored file
 git clean -xdf                   # deletes them, including .venv, target/ and the classifier
-git reset --hard origin/MVP-real-real  # drops local commits and changes on this branch
 ```
 
-Both `git clean -xdf` and `git reset --hard` permanently delete work, so read the dry run first. If in doubt, clone again into a new folder (section 2) and delete the old one once you've copied what you need.
+`git clean -xdf` permanently deletes local files. Review the dry run first, or unpack a fresh copy of the submission into a new folder.
 
 ## 12. Trace a run: see what each part sends
 
@@ -843,7 +841,7 @@ Put `watch(...)` lines in a file under `pipeline/devtools/flowtrace/hooks/`. All
 
 The local demo uses Anvil on loopback port 8545. The pipeline environment has historically used about 420 MB of disk space. Allow extra space for Rust build output, the classifier weights, Chromium and OCR tools. The example 7B Ollama model occupied about 4.7 GB on disk in the test environment.
 
-In four historical WSL invoice spot checks, summed application RSS peaked at 3,353–4,994 MiB and device GPU memory at 4,211–4,223 MiB. Summed RSS can count shared pages more than once. See the [resource samples and measurement method](../source/reference/OBSERVABILITY-TEST-REPORT-2026-12-04.md#cpu-ram-and-gpu-spot-checks).
+In four historical WSL invoice spot checks, summed application RSS peaked at 3,353–4,994 MiB and device GPU memory at 4,211–4,223 MiB. Summed RSS can count shared pages more than once. See the [resource samples and measurement method](../source/reference/reports/2026-12-04-wallet-benchmark.md#cpu-ram-and-gpu-spot-checks).
 
 ## Tests
 

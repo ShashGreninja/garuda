@@ -1,4 +1,4 @@
-//! Shared contract between f010201 (policy core) and f010202 (execution + approval).
+//! Shared types for policy evaluation, transaction execution and approval.
 //! Changing anything here affects both branches: tell the other side first.
 
 use alloy_primitives::{Address, U256};

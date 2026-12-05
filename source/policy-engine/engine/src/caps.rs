@@ -1,4 +1,4 @@
-//! f010201. Cap breach reporting and conservative wei -> gwei rounding for Cedar.
+//! development. Cap breach reporting and conservative wei -> gwei rounding for Cedar.
 //!
 //! Cedar's Long is i64 (overflows at ~9.22 ETH in wei), so Cedar compares gwei.
 //! Amounts round UP and caps round DOWN, so rounding can only ever deny, never allow.

@@ -1,9 +1,7 @@
 """The browser check: which text on a fetched page a person can actually see.
 
 Replaces the source branch's screenshot + OCR diff (ingest/web_render.py, visual_check.py)
-with an element check in Playwright's own pinned headless Chromium (spike measured on
-branch f010104: the page's scripts don't run, our check does, all CSS tricks in the
-branch's payout_site sample were caught, under a second a page).
+with an element check in Playwright's own pinned headless Chromium (the page scripts stay off and the visibility check caught every CSS trick in the payout_site fixture in under a second per page).
 
 How:
   1. The page is opened in Chromium with JavaScript OFF for the page. The HTML we already

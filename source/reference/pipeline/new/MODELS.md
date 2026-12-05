@@ -1,6 +1,6 @@
 # Models: per-role backends and the fallback policy
 
-Status: **Built.** Python model layer: `MVP03`. `serve.py` wiring: `MVP02`. Wallet side: `MVP04` (policy engine D111), replaced by the Preferences card's provider and model per role (D136, no fallbacks or `ping` from the wallet).
+Status: **Built.** Python model layer: `earlier revision`. `serve.py` wiring: `earlier revision`. Wallet side: `earlier revision` (policy engine D111), replaced by the Preferences card's provider and model per role (D136, no fallbacks or `ping` from the wallet).
 
 Code: `pipeline/core/config.py` (`Settings`, parsing), `pipeline/core/models.py` (`ModelGateway`). Input format: `reference/PIPELINE-STDIO.md` section 5. Decisions: pipeline D55 (protocol), D58 (roles and fallback).
 

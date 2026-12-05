@@ -99,7 +99,7 @@ impl App {
         config
     }
 
-    /// At startup: the saved settings (an MVP04 file is converted), else nothing until the
+    /// At startup: the saved settings (an legacy file is converted), else nothing until the
     /// user picks models in Preferences; the Getting started list on Home says so.
     pub(crate) fn models_start(&mut self, dir: Option<PathBuf>) {
         let Some(d) = dir else {

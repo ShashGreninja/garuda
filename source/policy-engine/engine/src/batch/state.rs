@@ -1,4 +1,4 @@
-//! f020202. `batch.json`, beside `store.json`: which batching setup each payer chose on each
+//! development. `batch.json`, beside `store.json`: which batching setup each payer chose on each
 //! chain, measured gas profiles, and how many cycles of each mandate are paid.
 //!
 //! It is only read and written while `Store::open` holds the store's lock, so two runs can

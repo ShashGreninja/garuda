@@ -1,4 +1,4 @@
-//! f010201. Cedar evaluation. Fails closed: any Cedar error stops the run.
+//! development. Cedar evaluation. Fails closed: any Cedar error stops the run.
 //! The policy is compiled in, so changing a rule needs a rebuild.
 
 use std::str::FromStr;
