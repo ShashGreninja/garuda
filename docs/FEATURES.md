@@ -100,7 +100,7 @@ What the wallet does today, what is a stand-in, and what is only declared. One t
 
 ## Rates and swaps
 
-In the browser extension on Sepolia, ask “How much USDC is 0.01 ETH worth?” The quote card shows the input, estimated output, effective rate, source and fetch time.
+In the browser extension, ask “How much USDC is 0.01 ETH worth?” The market reference card shows the input, estimated output, rate, source and fetch time.
 
 **Payments → Payment defaults** shows the saved batching mode and recurring method. **Privacy** applies the Tor settings together and selects zkAPI in Maximum mode. The engine owns both payment defaults and Chain Tor. The native host saves Model Tor for remote model calls.
 
@@ -108,7 +108,7 @@ Browser setup includes wallet and network, model forms and Filtering, and a dedi
 
 | Feature | Status | Where | Notes |
 |---|---|---|---|
-| Exchange rate | Live | `rate` intent, `engine/src/rates.rs`, `tokens.rs` | ETH, USDC and USDT on Sepolia: Uniswap V3 QuoterV2 through `cast call`, an indicative effective rate with a 15 s read cache. Unusable pools and quotes that disagree by more than 5% are refused (D143, D183). |
+| Exchange rate | Live | `/rate <base> <quote> [amount]`, `rate` intent, `engine/src/daemon/market.rs` | ETH, USDC and USDT on any supported testnet. Market reference from Kraken USD tickers, cached for 15 s (D247). |
 | Swap | Declared | `swap` intent | Planned: SwapRouter02 on Sepolia, signed in the daemon, slippage setting |
 
 ## Networks and RPC

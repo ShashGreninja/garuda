@@ -7290,12 +7290,16 @@ fn show_rate(data: &Value) -> String {
     let field = |key: &str| data[key].as_str().unwrap_or("?");
     let base = field("base");
     let quote = field("quote");
+    let (heading, rate, source) = if field("rate_kind") == "market_reference" {
+        ("Market reference\n", "Reference rate", "Kraken")
+    } else {
+        ("", "Effective rate", field("source"))
+    };
     format!(
-        "{} {base} ≈ {} {quote}\nEffective rate: {} {quote} per {base}\n{} · {}",
+        "{heading}{} {base} ≈ {} {quote}\n{rate}: {} {quote} per {base}\n{source} · {}",
         field("amount_in"),
         field("amount_out"),
         field("effective_rate"),
-        field("source"),
         field("fetched_at")
     )
 }
@@ -9400,6 +9404,23 @@ code: rpc_failed",
     pub(crate) fn type_in(app: &mut App, text: &str) {
         app.editor.set(text);
         app.key(KeyEvent::from(KeyCode::Enter)).unwrap();
+    }
+
+    // regression: policy engine D247
+    #[test]
+    fn labels_market_reference_rates() {
+        let data = json!({
+            "rate_kind": "market_reference", "source": "kraken",
+            "base": "USDT", "quote": "USDC", "amount_in": "10",
+            "amount_out": "9.8", "effective_rate": "0.98",
+            "fetched_at": "2026-12-05T00:00:00Z"
+        });
+        let text = show_rate(&data);
+        assert!(text.starts_with("Market reference\n10 USDT ≈ 9.8 USDC"));
+        assert!(text.contains("Reference rate: 0.98 USDC per USDT"));
+        assert!(text.contains("Kraken"));
+        let steps = show_steps(&json!([{ "ok": true, "data": data }]));
+        assert!(steps[0].1.contains(&text));
     }
 
     // regression: policy engine D184

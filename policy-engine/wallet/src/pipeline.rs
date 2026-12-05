@@ -59,7 +59,6 @@ fn stale(text: &str, w: &[&str]) -> bool {
             ["send", ..]
                 | ["ask", _, "for", ..]
                 | ["swap", ..]
-                | ["rate", ..]
                 | ["every", "day" | "week" | "month", "pay", ..]
                 | ["revoke", "mandates", ..]
                 | ["rotate", "executor", ..]
@@ -320,6 +319,10 @@ pub const TOPICS: &[Topic] = &[
         "balances and wallet status",
         &[
             ("/balance", "show balances for the saved wallets"),
+            (
+                "/rate USDT USDC [amount]",
+                "show a market reference conversion",
+            ),
             ("/policy", "show the spending rules and policy hash"),
             (
                 "/status",
@@ -732,6 +735,7 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         ["rate", base, quote, amount] => {
             Reply::Submit(json!({"intent": "rate", "base": base, "quote": quote, "amount": amount}))
         }
+        ["rate", ..] => Reply::Chat("Usage: /rate <base> <quote> [amount]".into()),
         ["help"] | ["?"] => Reply::Table(help(None)),
         ["help", topic] => Reply::Table(help(Some(topic))),
         ["pay" | "send", ..] => pay(&w[1..], default_payer),
@@ -1699,7 +1703,6 @@ mod tests {
             "pay vinay 1 from savings",
             "ask alice for 0.5",
             "swap 1 eth to usdc",
-            "rate eth usd",
             "every week pay vinay 0.01 4 times",
             "resume mandate 3 missed",
             "revoke mandates",
@@ -1798,6 +1801,24 @@ mod tests {
         ));
         assert!(slash("pay vinay 0.01", Some("savings")).is_none());
         assert!(slash("/nope", Some("savings")).is_none());
+    }
+
+    // regression: policy engine D247
+    #[test]
+    fn slash_rate_submits_the_requested_conversion() {
+        for (command, expected) in [
+            (
+                "/rate USDT USDC 10.25",
+                json!({"intent":"rate","base":"usdt","quote":"usdc","amount":"10.25"}),
+            ),
+            (
+                "/rate USDC ETH",
+                json!({"intent":"rate","base":"usdc","quote":"eth"}),
+            ),
+        ] {
+            assert_eq!(slash(command, None), Some(Reply::Submit(expected)));
+        }
+        assert!(matches!(slash("/rate USDC", None), Some(Reply::Chat(_))));
     }
 
     fn submitted(text: &str) -> Value {

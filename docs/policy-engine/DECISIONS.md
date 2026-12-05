@@ -1710,3 +1710,11 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 ### D246. Relay the fixed history SELECT for payment replay (`MVP-PenultimateFixes`) (2026-12-04)
 
 The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
+
+### D247. Use market reference prices for rate reads (`fixes`) (2026-12-05)
+
+The rate read uses Kraken bid–ask midpoints in USD to convert ETH, USDC and USDT. Sepolia pools can return very different prices because they trade separate test tokens. The daemon sends only public ticker symbols, follows the Tor preference, and returns a refusal if the data is unavailable. The Uniswap path remains available for execution quotes.
+
+### D248. Install the Garuda wallet launcher (`fixes`) (2026-12-05)
+
+The Linux and macOS installers put a relative `garuda` symlink next to the installed `wallet`. The wallet keeps its existing setgid permissions and owner ACL. The unpacked bundle still uses `./garuda` to install.

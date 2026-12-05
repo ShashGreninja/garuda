@@ -15,6 +15,7 @@ pub mod decisions;
 pub mod graphql;
 pub mod indexer;
 pub mod ledger;
+mod market;
 pub mod moveout;
 pub mod net;
 pub mod pay;
@@ -47,7 +48,7 @@ use zeroize::Zeroizing;
 use crate::input::fmt_eth;
 use crate::store::{self, Payer, Status, Store};
 use crate::types::{Declared, DirectoryRequest, Network, ReadRequest, Request};
-use crate::{cast, config, input, password, query, rates, storage};
+use crate::{cast, config, input, password, query, storage};
 
 use conn::{Conn, Outcome, Read, Stop, stop};
 
@@ -829,19 +830,16 @@ static SYNCING: AtomicBool = AtomicBool::new(false);
 fn read(ctx: &Ctx, r: ReadRequest) -> Outcome {
     let refused = |e: anyhow::Error| stop("refused", format!("{e:#}"));
     let data = match r {
-        // Planning and display, so a short-lived cached quote is fine; a swap quotes with
-        // `fresh: true` and checks the age (rates.rs).
+        // Public reference pricing is independent of the active chain.
         ReadRequest::Rate {
             base,
             quote,
             amount,
-        } => rates::quote(&ctx.net, &base, &quote, amount.as_deref(), false)
-            .map(|r| r.json())
-            .map_err(|e| Stop {
-                code: e.code(),
-                message: e.to_string(),
-                data: e.into_data(),
-            })?,
+        } => market::reference(&base, &quote, amount.as_deref()).map_err(|e| Stop {
+            code: e.code(),
+            message: e.to_string(),
+            data: e.into_data(),
+        })?,
         ReadRequest::Status { sections, payees } => {
             let data = query::reads_allowed(&ctx.store_path).map_err(refused)?;
             query::status(ctx, &data, &sections, &payees).map_err(refused)?
