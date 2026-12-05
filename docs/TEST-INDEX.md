@@ -938,12 +938,12 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | state_gas_is_split_out_only_under_eip_8037 | `policy-engine/engine/src/batch/profile.rs:212` | unit |  |  |  |
 | a_delegation_is_named_and_other_code_is_not | `policy-engine/engine/src/batch/run.rs:62` | unit |  |  |  |
 | save_round_trip_is_private | `policy-engine/engine/src/batch/state.rs:155` | unit |  |  |  |
-| re_sends_stop_at_the_speed_ceiling | `policy-engine/engine/src/daemon/autopay.rs:1170` | unit | D139 |  |  |
-| the_value_cap_bites_but_never_below_the_first_fee | `policy-engine/engine/src/daemon/autopay.rs:1191` | unit |  |  |  |
-| speeds_parse_and_order | `policy-engine/engine/src/daemon/autopay.rs:1211` | unit |  |  |  |
-| long_pending_runs_are_reported | `policy-engine/engine/src/daemon/autopay.rs:1221` | unit |  |  |  |
-| the_deploy_moves_the_list_one_word_down | `policy-engine/engine/src/daemon/autopay.rs:1238` | unit |  |  |  |
-| the_run_budget_counts_runs_and_cycles | `policy-engine/engine/src/daemon/autopay.rs:1261` | unit |  |  |  |
+| re_sends_stop_at_the_speed_ceiling | `policy-engine/engine/src/daemon/autopay.rs:1173` | unit | D139 |  |  |
+| the_value_cap_bites_but_never_below_the_first_fee | `policy-engine/engine/src/daemon/autopay.rs:1194` | unit |  |  |  |
+| speeds_parse_and_order | `policy-engine/engine/src/daemon/autopay.rs:1214` | unit |  |  |  |
+| long_pending_runs_are_reported | `policy-engine/engine/src/daemon/autopay.rs:1224` | unit |  |  |  |
+| the_deploy_moves_the_list_one_word_down | `policy-engine/engine/src/daemon/autopay.rs:1241` | unit |  |  |  |
+| the_run_budget_counts_runs_and_cycles | `policy-engine/engine/src/daemon/autopay.rs:1264` | unit |  |  |  |
 | the_card_says_how_payments_go_out | `policy-engine/engine/src/daemon/batch.rs:540` | unit |  |  |  |
 | the_worst_week_counts_every_cycle_a_week_can_hold | `policy-engine/engine/src/daemon/recurring.rs:1514` | unit |  |  |  |
 | the_worst_week_counts_the_cycles_a_run_pays_early | `policy-engine/engine/src/daemon/recurring.rs:1525` | unit | D107 BUG-01 |  |  |
@@ -1712,7 +1712,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/` (the website) is
 | D107 BUG-02 | lines_sent_during_a_prompt_dont_extend_its_deadline (`policy-engine/engine/src/daemon/conn.rs:469`) |
 | D107 BUG-03 | daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
 | D107 BUG-04 | sql_never_returns_derived_meta (`policy-engine/engine/src/query.rs:1106`)<br>daemon_end_to_end (`policy-engine/engine/tests/daemon.rs:369`) |
-| D139 | re_sends_stop_at_the_speed_ceiling (`policy-engine/engine/src/daemon/autopay.rs:1170`) |
+| D139 | re_sends_stop_at_the_speed_ceiling (`policy-engine/engine/src/daemon/autopay.rs:1173`) |
 | D148 | an_eip7708_log_is_the_same_eth_transfer (`policy-engine/engine/src/daemon/activity.rs:1232`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2912`)<br>a_time_column_compared_with_text_is_read_as_unix_seconds (`policy-engine/proto/src/sql.rs:428`)<br>the_last_n_sum_is_found_and_rewritten (`policy-engine/proto/src/sql.rs:479`) |
 | D149 | payment_gas_ceiling (`policy-engine/engine/src/cast.rs:1035`) |
 | D150 | an_empty_page_with_a_cursor_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1087`)<br>the_fallback_page_is_more_and_deletes_nothing (`policy-engine/engine/src/daemon/activity.rs:1119`)<br>a_pre_merge_v8_history_gets_the_base_tables_and_its_7708_copies_merged (`policy-engine/engine/src/storage.rs:2912`)<br>chain_rows_keep_the_receiving_side_and_filter_failed_and_unknown_times (`policy-engine/engine/src/storage.rs:3039`) |
