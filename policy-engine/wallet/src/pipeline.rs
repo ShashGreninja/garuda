@@ -342,6 +342,19 @@ pub const TOPICS: &[Topic] = &[
             ),
             ("/wallet", "pick the default wallet for this session"),
             (
+                "/add ledger cold",
+                "add your Ledger's first account as a wallet",
+            ),
+            (
+                "/lock wallet savings",
+                "stop all signing for it, scheduled payments too",
+            ),
+            ("/unlock wallet savings", "sign again (policy password)"),
+            (
+                "/move out of savings",
+                "send everything in a locked wallet to another of yours",
+            ),
+            (
                 "/use wallet [travel]",
                 "pick the default wallet or select it by name",
             ),
@@ -559,6 +572,9 @@ pub fn is_command(text: &str) -> bool {
             | ["set", "password"]
             | ["allow" | "deny", "reads"]
             | ["add", "wallet", _, _]
+            | ["lock" | "unlock", "wallet", _]
+            | ["move", "out", "of", _]
+            | ["add", "ledger", _]
             | ["clear", "pending"]
             | ["batch", "mode", _]
             | ["recurring", "method", _]
@@ -948,6 +964,20 @@ fn one(text: &str, default_payer: Option<&str>, live: bool) -> Reply {
         // The `wallet` intent (D105): only the name; the file is picked on the engine's prompt.
         ["add", "wallet", name] => {
             Reply::Submit(json!({"intent": "wallet", "action": "add", "name": name}))
+        }
+        // Key management (policy engine D226, D227): only the wallet's name; where a move goes
+        // is picked on the engine's prompt, and a Ledger's address is read from the device.
+        ["lock", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "lock", "name": name}))
+        }
+        ["unlock", "wallet", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "unlock", "name": name}))
+        }
+        ["move", "out", "of", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "move_out", "name": name}))
+        }
+        ["add", "ledger", name] => {
+            Reply::Submit(json!({"intent": "wallet", "action": "add_ledger", "name": name}))
         }
         ["caps" | "limits"] => Reply::Query(Query::Caps),
         ["payees" | "wallets" | "directory"] => Reply::Query(Query::Directory),
@@ -2203,6 +2233,24 @@ mod tests {
                 path: "/tmp/Key".into()
             }
         );
+    }
+
+    // regression: policy engine D226 D227
+    #[test]
+    fn key_management_commands_name_only_the_wallet() {
+        for (typed, action) in [
+            ("lock wallet savings", "lock"),
+            ("unlock wallet savings", "unlock"),
+            ("move out of savings", "move_out"),
+            ("add ledger savings", "add_ledger"),
+        ] {
+            assert!(is_command(typed), "{typed}");
+            assert_eq!(
+                interpret(typed, None),
+                Reply::Submit(json!({"intent": "wallet", "action": action, "name": "savings"})),
+                "{typed}"
+            );
+        }
     }
 
     #[test]

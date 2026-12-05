@@ -52,6 +52,7 @@ BLOCKS = {
     "policy-engine/wallet/src/helper.rs": "FE-SANDBOX", "policy-engine/wallet/tests/sandbox.rs": "FE-SANDBOX",
     "policy-engine/bridge/": "FE-BRIDGE",
     "extension/": "FE-EXT",
+    "installer/": "IN-GARUDA",
     "pipeline/tests/mcp/": "FE-AGENT", "pipeline/tests/redteam/": "FE-AGENT",
     "policy-engine/telemetry/": "OBS", "installer-mac/": "IN-GARUDA-MAC", "pipeline/tests/core/test_telemetry.py": "OBS, PL-CORE",
     "pipeline/tests/serve/test_telemetry_serve.py": "OBS, PL-SERVE",
@@ -60,7 +61,7 @@ BLOCKS = {
 ALL_BLOCKS = ["PL-CAT", "PL-CORE", "PL-PLLM", "PL-QLLM", "PL-INT", "PL-GATE", "PL-ORCH", "PL-READ", "PL-SERVE", "PL-DEV", "PL-TRAIN",
               "PE-PROTO", "PE-INPUT", "PE-RESOLVE", "PE-POLICY", "PE-SIGN", "PE-SEND", "PE-BATCH", "PE-HIST", "PE-CHAIN",
               "PE-RATES", "PE-DAEMON", "FE-WALLET", "FE-SANDBOX", "FE-BRIDGE", "FE-EXT",
-              "FE-AGENT", "OBS", "IN-GARUDA-MAC"]
+              "FE-AGENT", "OBS", "IN-GARUDA", "IN-GARUDA-MAC"]
 
 # ponytail: needs are guessed per file from words in its (test) source; a helper in another file is missed.
 NEEDS = {"anvil": r"\banvil\b", "cast": r'"cast"', "forge": r'"forge"', "curl": r'"curl"', "python3": r'"python3"',
@@ -107,7 +108,7 @@ def python_tests() -> list[dict]:
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", "pipeline/tests", "training/web_injection/tests"],
+        rc = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider"],
                          plugins=[Collector()])
     if rc not in (0, 5):
         sys.exit(f"pytest collection failed ({rc}):\n{buf.getvalue()[-3000:]}")
@@ -197,7 +198,8 @@ def solidity_tests() -> list[dict]:
 
 def go_tests() -> list[dict]:
     out = []
-    for f in sorted(ROOT.glob("installer-mac/**/*_test.go")):
+    files = [p for directory in ("installer", "installer-mac") for p in (ROOT / directory).rglob("*_test.go")]
+    for f in sorted(files):
         rel, text = f.relative_to(ROOT).as_posix(), f.read_text(errors="replace")
         lines = text.splitlines()
         for i, ln in enumerate(lines):

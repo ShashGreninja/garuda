@@ -171,14 +171,17 @@ KINDS: dict[str, Callable[[Settings, ModelRef, str, dict, float], ChatLike]] = {
 
 
 def via_zkapi(settings: Settings, ref: ModelRef) -> bool:
-    """In Maximum privacy, only remote models go through the wallet's zkAPI socket."""
+    """In Maximum privacy, only remote models go through the wallet's zkAPI socket.
+
+    A local model still runs on Ollama (policy-engine D227).
+    """
     return settings.inference_mode == "zkapi" and ref.backend == "remote"
 
 
 def default_factory(settings: Settings) -> ChatFactory:
     def make(ref: ModelRef, role: str, schema: dict, timeout: float) -> ChatLike:
-        backend = _zkapi if via_zkapi(settings, ref) else KINDS[ref.backend]
-        return backend(settings, ref, role, schema, timeout)
+        kind = _zkapi if via_zkapi(settings, ref) else KINDS[ref.backend]
+        return kind(settings, ref, role, schema, timeout)
     return make
 
 
@@ -334,7 +337,7 @@ class ModelGateway(PhaseEmitter):
         if (why == "unreachable" and self.settings.inference_mode == "normal"
                 and ref.backend == "remote" and self.settings.proxy
                 and not config.is_loopback(self.settings.remote[ref.endpoint].base_url)):
-            return ("unreachable through Tor: is tor running? Or turn \"Tor · model calls\" off "
+            return ("unreachable through Tor: is tor running? Or turn \"Tor · chain and models\" off "
                     "in Preferences (F6)")
         return why
 

@@ -136,6 +136,9 @@ const CODE_WORDS = {
     policy_denied: "Your policy doesn't allow this, so nothing was sent.",
     preflight_failed: "The wallet couldn't prepare this payment. Nothing was sent.",
     simulation_failed: "Simulated on the network first, this payment would fail. Nothing was signed.",
+    wallet_locked: "That wallet is locked. Nothing was signed; unlock it with the policy password first.",
+    key_file_unsafe: "The wallet's key file could be read by another user, so nothing was signed. Run chmod 600 on it.",
+    ledger_failed: "The Ledger couldn't sign. Plug it in, unlock it and open the Ethereum app.",
     simulation_changed: "What this payment would do changed after the card was shown. Nothing was signed; try again.",
     keystore_mismatch: "That keystore doesn't match the wallet. Nothing was sent.",
     signing_failed: "Signing failed. Nothing was sent.",
@@ -205,4 +208,3 @@ const SECRET_HINTS = [
 function keepInHistory(text) {
     return typeof text === "string" && !SECRET_HINTS.some((re) => re.test(text));
 }
-

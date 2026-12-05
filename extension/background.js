@@ -34,7 +34,6 @@ const modelReads = new Map();
 const setupActions = new Map();
 const privacyRequests = new Map();
 let privacyRecord = {};
-let privacyModel = null;
 let privacyChanging = false;
 let privacyTarget = null;
 let privacyError = "";
@@ -242,8 +241,8 @@ function publishPrivacy() {
     const { mode, pending } = privacyRecord;
     const chain = state.ready?.tor ?? null;
     const target = mode === "regular" ? false : true;
-    const mismatch = !!mode && (chain !== target || privacyModel !== target);
-    setState({ privacy: { mode, pending, chain, model: privacyModel, changing: privacyChanging, target: privacyTarget,
+    const mismatch = !!mode && chain !== target;
+    setState({ privacy: { mode, pending, chain, model: chain, changing: privacyChanging, target: privacyTarget,
         blocked: privacyChanging || !!pending || mismatch, error: privacyError } });
 }
 
@@ -264,21 +263,6 @@ function privacyRequest(message) {
     });
 }
 
-async function refreshPrivacy() {
-    if (!state.ready || privacyChanging) return;
-    const connection = port;
-    const record = privacyRecord;
-    try {
-        const reply = await privacyRequest({ type: "model_get" });
-        if (port !== connection || privacyChanging || record !== privacyRecord) return;
-        privacyModel = reply.ok && typeof reply.settings?.tor === "boolean" ? reply.settings.tor : null;
-    } catch {
-        if (port !== connection || privacyChanging || record !== privacyRecord) return;
-        privacyModel = null;
-    }
-    publishPrivacy();
-}
-
 async function changePrivacy(mode) {
     if (!state.ready) return toast("Connect to the wallet to change privacy mode.");
     if (typeof state.ready.tor !== "boolean") return toast("Update the wallet companion to change privacy modes.");
@@ -290,12 +274,6 @@ async function changePrivacy(mode) {
     const previous = privacyRecord;
     const on = mode !== "regular";
     try {
-        const model = await privacyRequest({ type: "model_get" });
-        if (model.type === "notice" || (model.ok && typeof model.settings?.tor !== "boolean")) {
-            throw Error("Update the wallet companion to change privacy modes.");
-        }
-        if (!model.ok) throw Error(model.message || "Could not read the wallet’s privacy settings.");
-        privacyModel = model.settings.tor;
         const pending = { ...previous, pending: mode };
         await chrome.storage.local.set({ [PRIVACY_KEY]: pending });
         privacyRecord = pending;
@@ -309,11 +287,6 @@ async function changePrivacy(mode) {
             }
             if (!state.ready) throw Error("The wallet disconnected. Reconnect and retry the privacy change.");
             state = { ...state, ready: { ...state.ready, tor: on } };
-        }
-        if (privacyModel !== on) {
-            const result = await privacyRequest({ type: "model_tor", on });
-            if (!result.ok || result.settings?.tor !== on) throw Error("Could not update Tor for remote models. Retry the privacy change.");
-            privacyModel = on;
         }
         if (state.ready?.tor !== on) throw Error("Chain routing changed. Retry the privacy change.");
         await chrome.storage.local.set({ [PRIVACY_KEY]: { mode } });
@@ -357,7 +330,6 @@ function connect() {
             request.reject(Error("The wallet disconnected. Reconnect and retry the privacy change."));
         }
         privacyRequests.clear();
-        privacyModel = null;
         setState({ conn: "down", why, ready: null, prompt: null, thinking: false, open: false, steps: [] });
         publishPrivacy();
         closeApprove();
@@ -413,10 +385,7 @@ function onHost(m) {
         const first = !state.ready;
         setState({ ready: m });
         publishPrivacy();
-        if (first) loaded.then(() => {
-            publishPrivacy();
-            refreshPrivacy();
-        });
+        if (first) loaded.then(publishPrivacy);
     } else if (m.type === "stage") {
         if (m.stage === "context" || m.stage === "model") addStep(m.stage);
     } else if (m.type === "prompt") {
@@ -582,7 +551,7 @@ function onView(role, m, source) {
             }
             return;
         }
-        if (m.t === "privacy_get") return refreshPrivacy();
+        if (m.t === "privacy_get") return publishPrivacy();
         if (m.t === "privacy_set" && PRIVACY_MODES.includes(m.mode)) return changePrivacy(m.mode);
         if (m.t === "setup_network" && typeof m.id === "string" && ["sepolia", "ephemery", "hoodi", "anvil"].includes(m.network)) {
             if (busy()) return source.postMessage({ k: "setup_action", tag: m.id, ok: false, message: "Finish the open request first." });

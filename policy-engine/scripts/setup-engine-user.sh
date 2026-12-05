@@ -85,7 +85,7 @@ fi
 
 if [[ $MODE != setgid ]]; then
   sudo -u "$HUMAN" env UV_CACHE_DIR="$HUMAN_HOME/.cache/uv" \
-    "$UV" sync --project "$REPO"
+    "$UV" sync --project "$REPO" --inexact   # no PyTorch here; --inexact keeps a dev checkout's training torch (D209)
 fi
 
 # The pipeline for setgid mode (pipeline I41, PIPELINE-STDIO section 6): a copy of this
@@ -109,7 +109,7 @@ install_pipeline() {
   export UV_PYTHON_INSTALL_DIR=$PIPELINE/python UV_CACHE_DIR=$PIPELINE/.uv-cache
   [[ -x $py ]] || "$UV" venv --python 3.14 "$PIPELINE/venv"
   if [[ -f $REPO/uv.lock ]]; then
-    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes) \
+    (cd "$REPO" && "$UV" export --frozen --no-dev --no-emit-project --no-hashes --emit-index-url) \
       >"$app/requirements.lock"
     "$UV" pip install --python "$py" -r "$app/requirements.lock"
   fi

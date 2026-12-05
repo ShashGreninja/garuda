@@ -471,6 +471,10 @@ pub struct Card {
     /// when nothing was simulated (a card that signs no payment, or a mismatch, which stops first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulation: Vec<String>,
+    /// `ledger` when a Ledger signs this card (D227): the client asks for no keystore password
+    /// (an empty `secret` approves) and says to confirm on the device. Absent for a keystore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
     /// A recurring setup paid by the engine's executor: how hard it pushes a run that isn't
     /// mined (one of `SPEEDS`, D139). The user picks it on the card; never the pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]

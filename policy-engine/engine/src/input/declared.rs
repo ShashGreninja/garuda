@@ -273,8 +273,16 @@ pub fn parse(intent: &str, json: &str) -> Result<Declared> {
         }
         "wallet" => {
             let r: Wallet = serde_json::from_str(json)?;
-            if r.action != "add" {
-                bail!("action: {:?} must be \"add\"", r.action);
+            // `lock`, `unlock` and `move_out` (D226), `add_ledger` (D227): only the wallet's
+            // name comes from the request; the target of a move is picked on the engine's prompt.
+            if !matches!(
+                r.action.as_str(),
+                "add" | "lock" | "unlock" | "move_out" | "add_ledger"
+            ) {
+                bail!(
+                    "action: {:?} must be \"add\", \"lock\", \"unlock\", \"move_out\" or \"add_ledger\"",
+                    r.action
+                );
             }
             let name = super::name(&r.name).context("name")?;
             super::account(&name).context("name")?;

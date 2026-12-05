@@ -22,6 +22,7 @@ The contract between the parts is the pipeline output format in `docs/PIPELINE-O
 | `policy-engine/` | Cargo workspace: `engine/` (`policy-engine` binary and daemon), `proto/` (`engine-proto`, the socket messages), `wallet/` (`wallet` TUI, its `/` command parser and the pipeline child's sandbox launcher), `scripts/` (systemd setup, anvil demo). `bridge/` is a separate Cargo workspace (below) |
 | `policy-engine/bridge/` | Separate Cargo workspace: `wallet-host`, the browser extension's native-messaging host, which runs the same sandboxed pipeline child (compiles in `wallet/src/helper.rs` with `#[path]`); see `docs/policy-engine/EXTENSION-CAMEL.md` |
 | `extension/` | Chrome side panel and approval window, the second front end; talks only to `wallet-host` (`extension/README.md`) |
+| `installer/` | Garuda, the Go terminal installer: machine detection, the installation map, the component manifest and the offline bundle (`build-bundle.sh`; policy-engine D192, D208) |
 | `policy-engine/engine/` | Rust crate (`policy-engine` binary) |
 | `policy-engine/policy/` | Cedar schema and policy (compiled into the binary) |
 | `docs/PIPELINE-OUTPUT.md` | The pipeline → engine output format, its intents and where they live |

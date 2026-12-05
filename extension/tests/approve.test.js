@@ -69,6 +69,14 @@ test("the engine's simulation is shown on its own, and only when there is one (D
     assert.doesNotMatch(approval({ kind: "approve", card: CARD }).main.textContent, /Simulated before signing/);
 });
 
+test("a Ledger card asks for no password and approves with an empty one (D227)", () => {
+    const c = approval({ kind: "approve", card: { ...CARD, signer: "ledger" } });
+    assert.match(c.main.textContent, /confirm each transaction on your Ledger/);
+    assert.ok(!c.main.all().some((e) => e.tagName === "INPUT" && e.type === "password"), "no password field");
+    find(c.main, "button", "Approve, then sign on Ledger").onclick();
+    assert.deepEqual(JSON.parse(JSON.stringify(c.posted)), [{ t: "answer", re: "p1", answer: { kind: "secret", secret: "" } }]);
+});
+
 test("approve without a password sends nothing", () => {
     const c = approval({ kind: "approve", card: CARD });
     find(c.main, "button", "Approve and sign").onclick();
