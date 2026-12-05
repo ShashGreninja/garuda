@@ -129,4 +129,4 @@ Use a fresh macOS VM or a spare Mac. A new account on a Mac that already has Gar
 
 On the fresh system, install from the archive, open the wallet, and verify the Chrome side panel and an agent balance request. Run the installer again to test reinstall, then follow the uninstall steps above. A reinstall on your current Mac uses the retained wallet data.
 
-See the [macOS installer README](installer-mac/README.md) for model recommendations and system paths.
+See the [macOS installer README](../installer-mac/README.md) for model recommendations and system paths.

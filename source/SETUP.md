@@ -24,7 +24,7 @@ installer-mac/install.sh
 
 It downloads the pinned classifiers, builds and verifies the bundle, and starts `sudo ./garuda`. Pass `--build-only` to save the archive and its `.sha256` checksum in `installer-mac/dist/` without installing.
 
-All three macOS setup paths ([setup-mac.md](setup-mac.md) and [section 6](#6-macos)):
+All three macOS setup paths ([setup-mac.md](docs/setup-mac.md) and [section 6](#6-macos)):
 
 | Way | What you need | What to run |
 |---|---|---|
@@ -305,7 +305,7 @@ The wallet, the engine and `wallet-host` build and run on macOS. The pipeline's 
 | `setfacl` on `wallet` | `chmod +a` on `wallet` and `wallet-host` |
 | Native host under `~/.config/<browser>/NativeMessagingHosts` | `/Library/Google/Chrome/NativeMessagingHosts/com.ef.wallet.json` and `~/Library/Application Support/<browser>/NativeMessagingHosts` |
 
-There are three ways to set up macOS (the full bundle and custom-asset walkthrough is in [setup-mac.md](setup-mac.md)):
+There are three ways to set up macOS (the full bundle and custom-asset walkthrough is in [setup-mac.md](docs/setup-mac.md)):
 
 1. Build and install from a clone with `installer-mac/install.sh`. On a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`, run from the repo root:
 

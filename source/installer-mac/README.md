@@ -14,7 +14,7 @@ Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs
 
 Build on a Mac of the target architecture with Go, Rust, Xcode Command Line Tools, Git, and uv. From the repo root, run `installer-mac/install.sh --build-only` to download the pinned classifiers and save the verified archive and its SHA-256 file without sudo. Both files go in `installer-mac/dist/` by default. Set `GARUDA_BUNDLE_DIST` to change the location. Run `installer-mac/install.sh` to build and install on this Mac.
 
-For a custom build, download the classifiers first using [the macOS setup guide](../setup-mac.md#build-with-custom-assets), then run the builder from the repo root. The builder downloads Python, Foundry, Tor, and Ollama for the build Mac and checks them against pinned publisher checksums. It caches the original archives in `~/.cache/garuda-bundle-mac` and repairs invalid Tor code signatures in the bundle copy.
+For a custom build, download the classifiers first using [the macOS setup guide](../docs/setup-mac.md#build-with-custom-assets), then run the builder from the repo root. The builder downloads Python, Foundry, Tor, and Ollama for the build Mac and checks them against pinned publisher checksums. It caches the original archives in `~/.cache/garuda-bundle-mac` and repairs invalid Tor code signatures in the bundle copy.
 
 Apple Silicon builds include zkAPI for Maximum privacy. The builder fetches the pinned zkAPI source unless you pass a local checkout. Intel builds support Regular and Enhanced.
 
