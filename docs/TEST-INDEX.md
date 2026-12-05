@@ -12,7 +12,7 @@ A Python test is one test function (its parametrized cases are counted in Notes)
 | rust | 529 | 27 | 3 | — | 112 | 7 | 559 |
 | solidity | 52 | — | — | — | — | — | 52 |
 | js | 56 | — | — | — | 6 | — | 56 |
-| **all** | 1134 | 196 | 4 | — | 222 | 19 | 1334 |
+| **all** | 1136 | 196 | 4 | — | 224 | 19 | 1336 |
 
 ## Blocks × tiers
 
@@ -49,7 +49,7 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | [FE-AGENT](#fe-agent) | 46 | 49 | 3 | — | 13 | — |
 | [OBS](#obs) | 30 | 5 | — | — | — | — |
 | [IN-GARUDA](#in-garuda) | 43 | 1 | — | — | 11 | — |
-| [IN-GARUDA-MAC](#in-garuda-mac) | 42 | — | — | — | 14 | — |
+| [IN-GARUDA-MAC](#in-garuda-mac) | 44 | — | — | — | 16 | — |
 | [(none)](#(none)) | — | 1 | — | — | — | — |
 
 ## Tests by block
@@ -1617,6 +1617,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | TestRecommendSystemPieces | `installer-mac/plan_test.go:51` | unit |  | go |  |
 | TestFacts | `installer-mac/plan_test.go:71` | unit |  | go |  |
 | TestModelSettings | `installer-mac/plan_test.go:88` | unit | policy-engine D194 | go |  |
+| TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache | `installer-mac/release_assets_test.go:13` | unit | policy-engine D249 | go |  |
+| TestDefaultBundleIncludesMaximumOnAppleSilicon | `installer-mac/release_assets_test.go:60` | unit | policy-engine D250 | go |  |
 | TestLaunchDaemonIsEnabledBeforeBootstrap | `installer-mac/setup_test.go:18` | unit | PR #124 | go |  |
 | TestEnsureDirMakesMissingParentsReachable | `installer-mac/setup_test.go:45` | unit | I60 | go |  |
 | TestChromeSystemRegistrationNeedsNoUserProfile | `installer-mac/setup_test.go:72` | unit | I61 | go |  |
@@ -1759,6 +1761,8 @@ An empty cell (—) is a gap to fill or to justify. `frontend/ownrail/` (the web
 | policy-engine D246 | TestInstallBundleComponentChecksChecksumAndKeepsSource (`installer-mac/install_test.go:60`) |
 | policy-engine D247 | TestDoneShowsUnpackedStepsAndOnlyWarnsForUnregisteredBrowsers (`installer-mac/ui_test.go:155`)<br>TestRestrictKeystoreUsesMacOSChmod (`installer-mac/wallet_test.go:12`) |
 | policy-engine D248 | TestSavedProfileWithoutSepoliaCredentialCanResume (`installer-mac/zkapi_test.go:40`)<br>rerun_reuses_only_a_registrations_matching_address (`policy-engine/wallet/src/addwallet.rs:285`) |
+| policy-engine D249 | TestReleaseAssetUsesOnlyVerifiedDownloadsAndCache (`installer-mac/release_assets_test.go:13`) |
+| policy-engine D250 | TestDefaultBundleIncludesMaximumOnAppleSilicon (`installer-mac/release_assets_test.go:60`) |
 
 ## Live and manual tests
 

@@ -14,7 +14,16 @@ Garuda for macOS installs the wallet on a Mac. It's a single Go binary that runs
 
 Build on a Mac of the target architecture with Go, Rust, Xcode Command Line Tools, Git, and uv. Run `uv sync --locked` and download the pinned document and web injection models using [SETUP.md](../SETUP.md).
 
-Put these release files in one folder. Add a `<filename>.sha256` sidecar for each file, with its trusted release digest in the first field.
+Run the builder from the repo root. It downloads Python, Foundry, Tor, and Ollama for the build Mac and checks them against pinned publisher checksums. It caches the original archives in `~/.cache/garuda-bundle-mac` and repairs invalid Tor code signatures in the bundle copy.
+
+Apple Silicon builds include zkAPI for Maximum privacy. The builder fetches the pinned zkAPI source unless you pass a local checkout. Intel builds support Regular and Enhanced. Add `--with-libreoffice` to include LibreOffice.
+
+```sh
+installer-mac/build-bundle.sh
+installer-mac/build-bundle.sh --with-libreoffice
+```
+
+To use your own release archives, put these files in one folder. Add a `<filename>.sha256` sidecar for each file, with its trusted release digest in the first field.
 
 | File | Contents |
 |---|---|
@@ -25,12 +34,12 @@ Put these release files in one folder. Add a `<filename>.sha256` sidecar for eac
 | `LibreOffice.dmg` | Optional signed LibreOffice disk image |
 
 ```sh
-bash installer-mac/build-bundle.sh /path/to/verified-assets
-# On Apple Silicon, pass the pinned zkAPI source checkout to include Maximum privacy.
-bash installer-mac/build-bundle.sh /path/to/verified-assets /path/to/zkapi-source
+installer-mac/build-bundle.sh /path/to/verified-assets
+# On Apple Silicon, use a local checkout of the pinned zkAPI source.
+installer-mac/build-bundle.sh /path/to/verified-assets /path/to/zkapi-source
 ```
 
-The archive and its checksum go in `installer-mac/dist`. The builder downloads the locked wheels and Chromium headless shell. Users can install the bundled Python and wheels without Homebrew or uv.
+The archive and its checksum go in `installer-mac/dist`. Set `GARUDA_BUNDLE_CACHE` or `GARUDA_BUNDLE_DIST` to use a different cache or output directory. The builder also downloads the locked wheels and Chromium headless shell. Users can install the bundled Python and wheels without Homebrew or uv.
 
 ## Try the demo
 

@@ -1724,3 +1724,13 @@ Garuda sets the selected Foundry keystore to mode `0600` as its owner before it 
 Garuda opts in to reusing an existing wallet registration. When the engine returns a duplicate-name error, the wallet client queries the directory and accepts the existing registration only if its name and address match the selected keystore. This requires no wallet or policy password and leaves the existing engine registration in place.
 
 The zkAPI client saves its configuration before it prompts for the shared Sepolia password. Garuda resumes setup for a saved Sepolia-over-SOCKS5 profile that lacks the credential. It checks the saved credential's metadata and enables zkAPI after that file exists. Funding can still be deferred.
+
+### D249. Fetch macOS bundle release assets automatically (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The macOS builder fetches Python, Foundry, Tor and Ollama for the native architecture and verifies each archive against a pinned publisher SHA-256 before using it. The cache keeps the original archive under its digest, and the builder checks it on reuse. Tor mirrors must serve the same bytes. The builder repairs invalid Mach-O signatures only in the copy made from the pinned upstream Tor archive and verifies the resulting binary before packaging it. A caller can still supply custom archives and their trusted checksums.
+
+LibreOffice is an opt-in download. Apple Silicon builds can fetch the pinned zkAPI source from the local repository or its origin. The two private injection models are downloaded separately as on Linux.
+
+### D250. Include zkAPI in every Apple Silicon bundle (`MVP_garuda_mac_parity`) (2026-12-05)
+
+The default Apple Silicon build includes the pinned zkAPI binaries and proof files. Builders can still provide the matching local checkout. Intel builds use Regular and Enhanced because the macOS zkAPI package targets Apple Silicon. Garuda still lets the user select their privacy level during installation.
