@@ -158,10 +158,10 @@ document.querySelectorAll('[data-filter]').forEach((button) =>
       );
   }),
 );
-const copy = document.querySelector('.copy-button');
-if (copy) {
-  const command = document.querySelector('#demo-command');
-  const status = document.querySelector('.copy-status');
+for (const action of document.querySelectorAll('[data-copy-command]')) {
+  const copy = action.querySelector('.copy-button');
+  const command = document.getElementById(action.dataset.copyCommand);
+  const status = action.querySelector('.copy-status');
   let statusTimer;
 
   copy.hidden = false;

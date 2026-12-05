@@ -25,6 +25,27 @@ import Layout from '../layouts/Layout.astro';
     </div>
   </InnerHero>
   <article class="reading paper">
+    <h2>Install on Linux</h2>
+    <p>
+      Use the Garuda bundle to install the wallet on x86-64 Linux. See the
+      <a href="https://github.com/ShashGreninja/EthereumFoundation/blob/MVP/installer/README.md#the-offline-bundle">
+        Linux installer guide
+      </a>
+      for supported systems and how to build the bundle.
+    </p>
+    <p>Run this command in a Linux terminal:</p>
+    <pre><code id="linux-install-command">Loading the install command…</code></pre>
+    <div class="copy-action" data-copy-command="linux-install-command">
+      <button type="button" class="ticket copy-button" hidden>
+        Copy Linux install command
+      </button>
+      <span role="status" class="copy-status"></span>
+    </div>
+    <p>Follow the installer prompts, then run <code>wallet</code>.</p>
+
+    <h2>macOS</h2>
+    <p>The macOS installer is coming soon.</p>
+
     <h2>Run the terminal demo</h2>
     <p>
       Open the wallet repository in a Bash shell with Rust, Foundry and Python 3
@@ -40,7 +61,7 @@ bash scripts/demo.sh</code>
       temporary passwords. In the wallet, enter <code>/status</code> to see the
       demo accounts.
     </p>
-    <div class="copy-action">
+    <div class="copy-action" data-copy-command="demo-command">
       <button type="button" class="ticket copy-button" hidden>
         Copy terminal commands
       </button>
@@ -50,6 +71,13 @@ bash scripts/demo.sh</code>
 </Layout>
 
 <script>
+  const installCommand = document.getElementById('linux-install-command');
+  const origin = window.location.origin;
+  if (installCommand) {
+    installCommand.textContent =
+      `curl -fsSLo garuda-install.sh '${origin}/downloads/install-linux.sh' && bash garuda-install.sh '${origin}'`;
+  }
+
   const button = document.getElementById('open-chrome-wallet');
   const help = document.getElementById('open-chrome-wallet-help');
   button?.addEventListener('click', (event) => {

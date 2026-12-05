@@ -13,6 +13,17 @@ npm run dev
 
 For the production preview, run `npm run build` followed by `npm run preview`. Open the local URL printed by Astro. Deploy the contents of `dist/` at a domain root.
 
+## Publish the Linux installer
+
+Build the Linux bundle using the [installer guide](../installer/README.md#the-offline-bundle). From this directory, copy the archive to the downloads folder under its public name and generate its checksum with that name:
+
+```sh
+cp ../installer/dist/garuda-RELEASE.tar public/downloads/garuda-linux-amd64.tar
+(cd public/downloads && sha256sum garuda-linux-amd64.tar > garuda-linux-amd64.tar.sha256)
+```
+
+Replace `RELEASE` with the archive's suffix. The deployed site must serve the archive and its checksum at `/downloads/` alongside `install-linux.sh`. If the host serves the large files separately, route those two URLs to the file host.
+
 ## Project
 
 - `src/pages/` contains the homepage, wallet overview, network catalogue, engineering notes and local demo guide. Dynamic Astro routes generate each network and article page at build time.
