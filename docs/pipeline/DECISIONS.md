@@ -836,3 +836,9 @@ The terminal wallet sends the `clear` and `detach` messages defined in [PIPELINE
 - **Choice:** `repeat my last payment` reads the latest recorded outgoing `pay` on the active network. `repeat payment #N` selects an earlier payment by recency. All rows for the selected run appear in one confirmation, using the recorded destination addresses and exact amounts. An unfinished or failed row is called out before the user chooses whether to replay the whole payment. A declined confirmation releases nothing.
 - **Boundary:** the pipeline runs a fixed SELECT through the existing wallet history query, outside the model and interpreter. Both front ends check the exact SELECT template and its numeric parameters. The ordinary approval still applies to the new payment.
 - **Tests:** `engine/test_payment_history.py` checks history grouping and ordering. `flows/test_turns.py` verifies confirmation, choosing another payment and declining a pending or failed transfer.
+
+### D139. Planner chat is limited to wallet help (`MVP-PromptGoodizer`) (2026-12-04)
+
+- **Why:** The planner treated requests needing no wallet data or action as general chat, so it gave programming lessons and told stories.
+- **Choice:** The system prompt allows greetings, wallet capabilities, help with a specific wallet task or outcome, wallet limits, and clarification. It gives unrelated requests and follow-ups a short redirect. Creative tasks receive the redirect regardless of medium or whether they mention the wallet. For mixed requests, it handles the separable wallet part under the normal wallet rules. This is prompt behavior with the existing chat and program output formats.
+- **Tests:** The prompt regression checks the examples. Live model cases check the redirect across turns, wallet help and clarification, and a balance check mixed with a story request.
