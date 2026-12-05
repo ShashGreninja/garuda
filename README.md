@@ -56,6 +56,10 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 [policy-engine/README.md](policy-engine/README.md) covers the wallet's commands, the model and onboarding steps, and the demo in detail.
 
+[Browser extension](extension/README.md)
+
+![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](docs/images/extension-side-panel.png)
+
 ## Install
 
 [SETUP.md](SETUP.md) covers every prerequisite, both install paths, what to do when something breaks, and how to wipe everything and start again. Since there are no prebuilt packages yet, install from a checkout:
