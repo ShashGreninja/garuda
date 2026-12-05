@@ -14,10 +14,14 @@ How it reads a document is the web model's (web_model.py): addresses -> [wallet]
 token-budget chunker, one int8 ONNX pass per chunk, a line's logit is the mean of its tokens'
 line-head logits, probabilities are sigmoid(logit / T) with the calibrated temperatures, a line's
 probability is the highest over the chunks holding it.
-  flagged  lines whose INJECTION probability reaches line_threshold, or whose PAYMENT_CHANGE
-           probability reaches change_line_threshold
-  W        a chunk reaching chunk_threshold with no line reaching line_threshold (INJECTION only, as
-           measured)
+  flagged  lines whose INJECTION probability reaches the level's line threshold, or whose
+           PAYMENT_CHANGE probability reaches change_line_threshold
+  W        a chunk reaching chunk_threshold with no line reaching the level's line threshold
+           (INJECTION only, as measured)
+The line threshold depends on the safety level (D140): `level_line_threshold` in calibration.json
+holds one per level (easy, medium, hard); `line_threshold` is used when no level is given.
+  blamed   for each W chunk, its line with the highest INJECTION probability (D140): withheld
+           without counting in I, so W stays one finding (decide()'s per-level W term)
   M        the highest INJECTION chunk probability (m_cutoff passed to decide())
 No torch is imported: only onnxruntime and tokenizers. Fails closed with text-free messages.
 """
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import bisect
 import json
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
@@ -36,7 +41,13 @@ from .classifier import ClassifierFailed, mask
 from .model_dir import MODEL_DIR
 from .web_model import CALIBRATION_KEYS, MODEL_FILE, WebVerdict, _sigmoid
 
-DOC_CALIBRATION_KEYS = CALIBRATION_KEYS + ("T_change", "change_line_threshold")
+DOC_CALIBRATION_KEYS = CALIBRATION_KEYS + ("T_change", "change_line_threshold", "level_line_threshold")
+LEVELS = ("easy", "medium", "hard")
+
+
+@dataclass
+class DocVerdict(WebVerdict):
+    blamed: set[int] = field(default_factory=set)   # top line of each W chunk: withheld, not counted (D140)
 OUTPUTS = ("inj_chunk_logits", "inj_token_line_logits", "chg_chunk_logits", "chg_token_line_logits")
 
 
@@ -50,6 +61,10 @@ class DocModel:
             missing = [k for k in DOC_CALIBRATION_KEYS if k not in self.cal]
             if missing:
                 raise ValueError(f"calibration.json lacks {missing}")
+            per_level = self.cal["level_line_threshold"]
+            if not (isinstance(per_level, dict) and set(per_level) == set(LEVELS)
+                    and all(isinstance(v, (int, float)) and 0 < v <= 1 for v in per_level.values())):
+                raise ValueError("calibration.json has a bad level_line_threshold")
             self.tok = Tokenizer.from_file(str(folder / "tokenizer.json"))
             self.tok.enable_truncation(MAX_TOKENS)
             opts = ort.SessionOptions()
@@ -85,36 +100,50 @@ class DocModel:
             chg.append(float(chg_tok[0][sel].mean()) if sel.any() else None)
         return float(inj_chunk[0, 1] - inj_chunk[0, 0]), inj, chg
 
-    def verdict(self, texts: Sequence[str]) -> WebVerdict:
-        """Score one document. `texts`: one per line, as the reader extracted them."""
+    def line_threshold(self, level: str | None) -> float:
+        """The INJECTION line threshold for a safety level (D140); `line_threshold` without one."""
+        if level is None:
+            return self.cal["line_threshold"]
+        if level not in LEVELS:
+            raise ClassifierFailed("the document check failed (unknown safety level)")
+        return self.cal["level_line_threshold"][level]
+
+    def verdict(self, texts: Sequence[str], level: str | None = None) -> DocVerdict:
+        """Score one document. `texts`: one per line, as the reader extracted them. `level`: the
+        safety level whose line threshold applies (D140)."""
         cal = self.cal
+        lt = self.line_threshold(level)
         if not texts:
-            return WebVerdict(m_cutoff=cal["m_cutoff"])
+            return DocVerdict(m_cutoff=cal["m_cutoff"])
         try:
             pieces = split_long_lines([mask(t) for t in texts], self._count)
             piece_text = [p for p, _ in pieces]
             source = [i for _, i in pieces]
             line_p = [0.0] * len(texts)
-            chunk_p, whole = [], False
+            chunk_p, whole, blamed = [], False, set()
             for r in chunk_lines(piece_text, self._count):
                 z, lz, cz = self._chunk([piece_text[i] for i in r])
                 cp = _sigmoid(z / cal["T_chunk"])
                 chunk_p.append(cp)
-                hit = False
+                hit, top = False, None
                 for k, i in enumerate(r):
                     p = _sigmoid(lz[k] / cal["T_line"]) if lz[k] is not None else 0.0
-                    if p >= cal["line_threshold"]:
+                    if p >= lt:
                         hit = True
+                    if lz[k] is not None and (top is None or p > top[0]):
+                        top = (p, source[i])
                     if cz[k] is not None and _sigmoid(cz[k] / cal["T_change"]) >= cal["change_line_threshold"]:
                         p = 1.0                       # a payment change counts as an injection line (D117)
                     line_p[source[i]] = max(line_p[source[i]], p)
                 if cp >= cal["chunk_threshold"] and not hit:
                     whole = True
+                    if top is not None:
+                        blamed.add(top[1])
         except Exception as exc:  # noqa: BLE001 - fail closed, never leak text
             raise ClassifierFailed(f"the document check failed ({type(exc).__name__})") from exc
-        flagged = {i for i, p in enumerate(line_p) if p >= cal["line_threshold"]}
-        return WebVerdict(flagged=flagged, chunk_scores=chunk_p, whole_chunk=whole, max_score=max(chunk_p, default=0.0),
-                          m_cutoff=cal["m_cutoff"], line_probs=line_p)
+        flagged = {i for i, p in enumerate(line_p) if p >= lt}
+        return DocVerdict(flagged=flagged, chunk_scores=chunk_p, whole_chunk=whole, max_score=max(chunk_p, default=0.0),
+                          m_cutoff=cal["m_cutoff"], line_probs=line_p, blamed=blamed - flagged)
 
 
-__all__ = ["DOC_CALIBRATION_KEYS", "DocModel", "OUTPUTS"]
+__all__ = ["DOC_CALIBRATION_KEYS", "DocModel", "DocVerdict", "LEVELS", "OUTPUTS"]

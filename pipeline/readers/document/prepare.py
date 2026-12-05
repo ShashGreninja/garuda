@@ -57,6 +57,7 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
     tests, run through classifier.py's chunking instead of the model."""
     if not msg.lines:
         return _blocked(name, "no readable line was found")
+    per_level = False   # documents scored here by the document model: its per-level W and line thresholds (D140)
     if verdict is None:
         from ...injection.classifier import ClassifierFailed, classify_lines
 
@@ -66,11 +67,13 @@ def prepare_message(msg, level: str, name: str, *, scorer=None, classifier_input
                 verdict = classify_lines(texts, scorer)
             else:
                 from ...injection.doc_model import DocModel
-                verdict = DocModel().verdict(texts)
+                verdict = DocModel().verdict(texts, level)
+                per_level = True
         except ClassifierFailed as exc:
             return _blocked(name, str(exc))
     d = decide(msg, verdict.flagged, verdict.max_score, verdict.whole_chunk, level,
-               getattr(verdict, "m_cutoff", M_THRESHOLD))
+               getattr(verdict, "m_cutoff", M_THRESHOLD), w_per_level=per_level,
+               blamed=getattr(verdict, "blamed", None) if per_level else None)
     read = []
     for ln in d.read:
         text, _ = sanitize(ln["text"])

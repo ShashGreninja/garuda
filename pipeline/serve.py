@@ -79,6 +79,7 @@ CHECK = {
     "hint": lambda v: v is None or (isinstance(v, str) and len(v) <= 2000),
     "path": lambda v: isinstance(v, str) and 0 < len(v) <= 4096,
     "name": lambda v: isinstance(v, str) and len(v) <= 255,
+    "private": lambda v: type(v) is bool,
     "level": lambda v: v in LEVELS,
     "role": lambda v: v in ("pllm", "qllm"),
     "which": lambda v: v in ("primary", "fallback"),

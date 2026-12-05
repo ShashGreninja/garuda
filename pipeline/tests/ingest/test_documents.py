@@ -173,11 +173,41 @@ def test_formula_terms():
     ("easy", {1, 2, 3}, 30, 1.0, False, "report"), ("medium", {1, 2, 3}, 30, 1.0, False, "block"),
     # easy blocks at 20 %
     ("easy", set(range(6)), 30, 1.0, False, "block"), ("easy", set(range(5)), 30, 1.0, False, "report"),
-    # a whole chunk blamed blocks everywhere
+    # a whole chunk blamed blocks everywhere (web pages and pastes; documents: D140)
     ("easy", {1}, 30, 1.0, True, "block"),
 ])
 def test_level_table(level, flagged, n, M, W, band):
     assert decide(msg(["verified"] * n), flagged, M, W, level).band == band
+
+
+@pytest.mark.regression("pipeline D140")
+@pytest.mark.parametrize("level,band", [("easy", "report"), ("medium", "ask"), ("hard", "block")])
+def test_a_whole_chunk_blame_on_a_document_is_one_finding_per_level(level, band):
+    """Attached documents: W reports on easy, asks on medium, blocks on hard (P3, D140); before, it
+    blocked clean documents at every level. Without w_per_level (web pages, pastes) it still blocks."""
+    m = msg(["verified"] * 30)
+    assert decide(m, set(), 0.6, True, level, 0.5, w_per_level=True).band == band
+    assert decide(m, set(), 0.6, True, level, 0.5).band == "block"
+
+
+@pytest.mark.regression("pipeline D140")
+def test_a_blamed_line_is_withheld_but_not_counted():
+    """The top line of a W chunk is left out and its address is a suspect, but I and r stay 0, so a
+    short document asks on medium instead of crossing r_max."""
+    m = msg(["verified"] * 9)
+    d = decide(m, set(), 0.6, True, "medium", 0.5, w_per_level=True, blamed={0})
+    assert d.band == "ask" and d.signals.Ic == 0 and d.signals.I == 0 and d.signals.r == 0.0
+    assert not any(r["line"] == 1 for r in d.read) and GOOD in d.suspects
+    assert d.document[0]["content"] == INJECTION_CONTENT and d.report[0]["blamed"]
+    text = report_text(d, "d")
+    assert "LIKELY INJECTION (whole chunk blamed), will NOT be read" in text and "most likely line was left out" in text
+    easy = decide(m, set(), 0.6, True, "easy", 0.5, w_per_level=True, blamed={0})
+    assert easy.band == "report" and not any(r["line"] == 1 for r in easy.read)
+
+
+def test_a_line_both_flagged_and_blamed_counts_once():
+    d = decide(msg(["verified"] * 30), {0}, 0.6, True, "medium", 0.5, w_per_level=True, blamed={0})
+    assert d.signals.Ic == 1 and "blamed" not in d.report[0]
 
 
 def test_white_text_counts_on_medium_and_hard_and_is_read_only_on_easy():
