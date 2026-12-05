@@ -1,4 +1,4 @@
-"""Telemetry from inside the sandbox (docs/OBSERVABILITY.md).
+"""Telemetry from inside the sandbox (reference/OBSERVABILITY.md).
 
 The pipeline's Landlock sandbox can reach only port 443 and the local model, so it never sends
 to the collector. With `EF_OTEL=1` (set by the wallet or `wallet-host` only while their own

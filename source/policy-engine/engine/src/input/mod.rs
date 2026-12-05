@@ -1,4 +1,4 @@
-//! Parses a pipeline output (`docs/PIPELINE-OUTPUT.md`). The required `intent` field picks
+//! Parses a pipeline output (`reference/PIPELINE-OUTPUT.md`). The required `intent` field picks
 //! the strict per-intent parser; the name/address/ETH parsers below are shared by every
 //! intent and by the other input paths (prompts, the CLI).
 

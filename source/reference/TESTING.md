@@ -1,6 +1,6 @@
 # Testing
 
-How tests are classified, tagged, run and indexed across the repo. The list of tests itself is generated: `docs/TEST-INDEX.md` (never edit it by hand; run `uv run scripts/test_index.py`). This file holds the rules and the reasoning; the index holds the facts.
+How tests are classified, tagged, run and indexed across the repo. The list of tests itself is generated: `reference/TEST-INDEX.md` (never edit it by hand; run `uv run scripts/test_index.py`). This file holds the rules and the reasoning; the index holds the facts.
 
 ## Test types
 
@@ -234,7 +234,7 @@ The per-commit and per-PR checklist that applies these rules is the `testing` sk
 ## Techniques used here
 
 - **Test pyramid.** Many fast unit tests, fewer integration tests, few e2e tests. Low tiers are fast and point at the broken line; high tiers prove the parts fit but are slow and flakier.
-- **Traceability matrix.** Block × tier in `docs/TEST-INDEX.md`, generated, so it cannot drift from the code.
+- **Traceability matrix.** Block × tier in `reference/TEST-INDEX.md`, generated, so it cannot drift from the code.
 - **Coverage** (`pytest-cov`, `cargo-llvm-cov`). Shows code no test runs. Used to find gaps, never as a percentage target: a line can run without its result being checked.
 - **Mutation testing** (`mutmut`, `cargo-mutants`). Plants small bugs and checks a test catches each one; a surviving mutant marks code that is run but not really tested. Slow, so it is a one-off report on the security-critical blocks (PL-GATE, PE-SIGN, PE-POLICY), recorded below ("Mutation testing and coverage").
 - **Property-based tests** (Hypothesis, proptest; forge fuzz). State an invariant and let the tool search for a counterexample. Used where hand-picked examples miss cases: parsers, money arithmetic, the gate.

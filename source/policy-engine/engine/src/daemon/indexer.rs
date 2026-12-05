@@ -10,7 +10,7 @@
 //! not as an HTML "success". On the indexer's own host (`http://127.0.0.1:9301`) no token
 //! is needed, and plain HTTP is allowed for a loopback URL only.
 //!
-//! The API is `docs/policy-engine/INDEXER-API.md` (v2): `[range]` methods take an options object
+//! The API is `reference/policy-engine/INDEXER-API.md` (v2): `[range]` methods take an options object
 //! after their positional arguments (`limit` 1-1000, default 100; `cursor` from the last
 //! page's `next_cursor`; `order`; `from_time`/`to_time`; ...).
 //!

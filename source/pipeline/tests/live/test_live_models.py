@@ -1,6 +1,6 @@
 """Live model tests: the real P-LLM and Q-LLM through the gateway. Settings are built with
 `Settings.from_config`, as the wallet sends them: from the JSON file named by
-PIPELINE_LIVE_CONFIG (docs/PIPELINE-STDIO.md section 5), or else local Ollama with
+PIPELINE_LIVE_CONFIG (reference/PIPELINE-STDIO.md section 5), or else local Ollama with
 OpenRouter as the auto fallback when pipeline/.env has OPENROUTER_API_KEY and
 PIPELINE_ALLOW_CLOUD=1. Run with:
 

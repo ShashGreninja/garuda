@@ -1,4 +1,4 @@
-"""pipeline.serve: the wallet <-> pipeline protocol (docs/PIPELINE-STDIO.md), in-process with a
+"""pipeline.serve: the wallet <-> pipeline protocol (reference/PIPELINE-STDIO.md), in-process with a
 scripted model and a fake wallet on the other end of stdin/stdout."""
 import json
 

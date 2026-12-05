@@ -27,7 +27,7 @@ request, in any mode (D65): a plan that queues anything else with it is refused.
 Conditions (D50): when the program queued requests inside an `if` on a read handle,
 the mode is `plan` and `requests` holds plan items: requests, and
 {"if": {"read", <arg>, "op", "value"}, "then": [items], "else": [items]} for the
-wallet to evaluate (docs/PIPELINE-STDIO.md, `reply`). Every request in every branch
+wallet to evaluate (reference/PIPELINE-STDIO.md, `reply`). Every request in every branch
 goes through the same checks; a condition's arguments are checked like the field
 they name, and its number like an amount. 201/202 number every request written.
 

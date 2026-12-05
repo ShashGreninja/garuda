@@ -1,5 +1,5 @@
 """A stand-in for `python -m pipeline.serve` in the wallet's tests: it speaks
-docs/PIPELINE-STDIO.md and answers each turn by its text. Run by main.rs's tests."""
+reference/PIPELINE-STDIO.md and answers each turn by its text. Run by main.rs's tests."""
 import json
 import sys
 import time

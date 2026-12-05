@@ -92,7 +92,7 @@ pub enum ToEngine {
         id: String,
         version: u32,
     },
-    /// A pipeline output (docs/PIPELINE-OUTPUT.md): any intent, an action or a read. Tags
+    /// A pipeline output (reference/PIPELINE-OUTPUT.md): any intent, an action or a read. Tags
     /// are the request's own `tags[]` (D91).
     Submit {
         id: String,
@@ -554,7 +554,7 @@ pub fn line<T: Serialize>(msg: &T) -> Vec<u8> {
     v
 }
 
-/// The client messages that may carry a `trace` (docs/ENGINE-SOCKET.md, "Tracing"). Never
+/// The client messages that may carry a `trace` (reference/ENGINE-SOCKET.md, "Tracing"). Never
 /// `answer`, which can hold a password, so an answer is always parsed straight from its bytes.
 const TRACED: &[&str] = &["submit", "sequence", "query"];
 

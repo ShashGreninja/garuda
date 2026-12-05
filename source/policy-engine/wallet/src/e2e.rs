@@ -1,6 +1,6 @@
 //! tier: e2e
 //! blocks: FE-AGENT, FE-WALLET, FE-SANDBOX, PL-SERVE, PL-CORE, PL-ORCH, PL-GATE, PE-DAEMON, PE-POLICY, PE-SIGN, PE-SEND
-//! Both user paths end to end (docs/TESTING.md), through the wallet's event loop, the
+//! Both user paths end to end (reference/TESTING.md), through the wallet's event loop, the
 //! sandboxed `python -I -m pipeline.serve` child, the `policy-engine` daemon binary, `cast` and
 //! anvil. The test uses the wallet's own keyboard and mouse handlers and draws cards into
 //! an in-memory terminal.

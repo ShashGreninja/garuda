@@ -6,7 +6,7 @@ Copied from branch f0101_web_extract_and_detect_cpy_paste (ingest/normalize.py).
     look-alike letters in flagged words replaced by the Latin letter they imitate
     ("ignоre" with a Cyrillic о is scored as "ignore"). The Q-LLM still reads the
     original line, and the flagged words are listed in the safety report. Web only, and
-    not part of the risk score (docs/pipeline/ISSUES.md has the follow-up for both).
+    not part of the risk score (reference/pipeline/ISSUES.md has the follow-up for both).
 
 Applied to every string of an Extraction (text, Markdown, table cells, OCR text,
 alt/title, metadata) and to pasted text.

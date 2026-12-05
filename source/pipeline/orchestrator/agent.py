@@ -1,7 +1,7 @@
 """A script from an external agent (Claude Code, Codex, ...) instead of the P-LLM's (pipeline D75).
 
 The user types their request into their agent; the agent writes the script and hands it, with
-the user's own words, to the running wallet over MCP (pipeline/mcp, docs/AGENT-INBOX.md). The
+the user's own words, to the running wallet over MCP (pipeline/mcp, reference/AGENT-INBOX.md). The
 wallet sends both to this child as an `agent` message (PIPELINE-STDIO section 3).
 
 Everything after the planner is the same as a typed turn: the user's words go through

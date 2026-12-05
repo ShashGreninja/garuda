@@ -61,7 +61,7 @@ pub(super) struct State {
     plan: VecDeque<Item>,
     results: Vec<Value>,
     intents: Vec<String>,
-    /// Telemetry for the open turn (docs/OBSERVABILITY.md): from the `turn` sent to the
+    /// Telemetry for the open turn (reference/OBSERVABILITY.md): from the `turn` sent to the
     /// pipeline to `finish`. Its `traceparent` goes on the turn and on its engine requests.
     otel: Option<HostTurn>,
 }

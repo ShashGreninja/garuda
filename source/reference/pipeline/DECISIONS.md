@@ -124,7 +124,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 ### D27. Send the `pay` intent through `policy-engine run <file>`, not the spool (2026-11-11)
 
-- **Choice:** `eth_transfer.prepare` emits `{"intent": "pay", "payer": ..., "payees": [<one>], "amounts": [<one>]}` (docs/PIPELINE-OUTPUT.md), checked against `schemas/engine/request.schema.json`; `PolicyEngineSink.run` also checks the two lists have the same length. The handoff stays `policy-engine run <file> --network <net>` with the terminal attached, run as the user's own account with the engine's default store.
+- **Choice:** `eth_transfer.prepare` emits `{"intent": "pay", "payer": ..., "payees": [<one>], "amounts": [<one>]}` (reference/PIPELINE-OUTPUT.md), checked against `schemas/engine/request.schema.json`; `PolicyEngineSink.run` also checks the two lists have the same length. The handoff stays `policy-engine run <file> --network <net>` with the terminal attached, run as the user's own account with the engine's default store.
 - **Reason:** the merged engine rejects the retired `{payer, payee, amount}` shape (policy-engine D30), so no payment could reach a send. The team chose to keep the pipeline calling the engine directly for now instead of moving to the HANDOFF-PLAN.md spool.
 - **Cost:** HANDOFF-PLAN.md keeps `run <file>` for development and tests only. Running it from the pipeline gives up the two-user isolation: the pipeline runs as the account that owns `store.json` and the keystores. The engine still re-validates every field, enforces caps and the Cedar policy, and shows the approval screen.
 - **Resolves:** I17.
@@ -205,7 +205,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 ### D41. Web pages and pastes go through the document path: same classifier, formula and levels (2026-11-15)
 
-- **Choice:** a web page (`$webN`) and a long paste (`$pasteN`) become tagged lines in the document message shape (`core/doc_contract.py`) and go through `readers/document/prepare.prepare_message`: the injection classifier, `decide()` with the session's level, sanitise, secret scan. Hidden page text is a `white_text` line, counted and withheld exactly as in a document. The formula and its limits are unchanged; only `report_text` got a label ("Web page", "Pasted text"). The Q-LLM reads them with a P-LLM schema like a document. Details: docs/pipeline/new/WEB.md, PASTE.md.
+- **Choice:** a web page (`$webN`) and a long paste (`$pasteN`) become tagged lines in the document message shape (`core/doc_contract.py`) and go through `readers/document/prepare.prepare_message`: the injection classifier, `decide()` with the session's level, sanitise, secret scan. Hidden page text is a `white_text` line, counted and withheld exactly as in a document. The formula and its limits are unchanged; only `report_text` got a label ("Web page", "Pasted text"). The Q-LLM reads them with a P-LLM schema like a document. Details: reference/pipeline/new/WEB.md, PASTE.md.
 - **Reason:** agreed with the user (2026-11-15): one risk score for every untrusted source, without changing the agreed document formula.
 - **Rejected:** extra score terms for web pages (render mismatch, hidden payment data, look-alike letters, no browser).
 
@@ -277,7 +277,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 - **Choice:** the pipeline may write an ASCII `.eth` name the user typed wherever a payee goes (`payees[]`, `tag_link.payee`, status `payees[]`) and as `payee_add.ens` instead of `address` (PIPELINE-OUTPUT sections 1 and 3.2, policy engine D106). It never writes a name the user didn't type, and never resolves one itself: the engine looks it up on Sepolia and shows the address on the card.
 - **Reason:** the user asked for ENS names to be resolved; keeping the lookup in the engine means a model can't choose the address.
 
-### D55. The pipeline speaks `docs/PIPELINE-STDIO.md` to the wallet (2026-11-16)
+### D55. The pipeline speaks `reference/PIPELINE-STDIO.md` to the wallet (2026-11-16)
 
 - **Choice:** the pipeline's own CLI, socket client and terminal UI give way to `python -I -m pipeline.serve`, the child the wallet starts (D49, policy engine D109). The five `UI` moments become `ui` lines the wallet draws; engine reads go out as `query` lines the wallet relays; the released requests come back as one `reply` in the Groq stub's shape (`chat`, a request, `steps`, or `plan` with `if` items the wallet evaluates, D50). Model settings arrive in `hello`/`config` instead of env and `.env`: per role a primary and an optional fallback, each `local` (Ollama) or `remote` (any OpenAI-compatible endpoint with the user's key, OpenRouter by default), and `on_fail` `auto`, `ask` or `off`. The child calls `prctl(PR_SET_DUMPABLE, 0)` first.
 - **Reason:** the user made the wallet TUI the only front end (2026-11-16), and asked for local and remote models to be switchable per role with a user-chosen fallback.
@@ -294,7 +294,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 ### D58. Each model role has a primary, a fallback and an `on_fail` policy, local or remote (2026-11-16)
 
-- **Choice:** `pllm` and `qllm` each take a `primary`, an optional `fallback` and `on_fail` (`auto`, `ask`, `off`), set by the wallet in `config` (PIPELINE-STDIO section 5, `Settings.from_config`). A model is `local` (Ollama) or `remote` (any OpenAI-compatible endpoint the user names, with its own key; OpenRouter is the default). The `cloud` backend is renamed `remote`; `Settings.from_env` stays only as the dev and test seed. Details: `docs/pipeline/new/MODELS.md`.
+- **Choice:** `pllm` and `qllm` each take a `primary`, an optional `fallback` and `on_fail` (`auto`, `ask`, `off`), set by the wallet in `config` (PIPELINE-STDIO section 5, `Settings.from_config`). A model is `local` (Ollama) or `remote` (any OpenAI-compatible endpoint the user names, with its own key; OpenRouter is the default). The `cloud` backend is renamed `remote`; `Settings.from_env` stays only as the dev and test seed. Details: `reference/pipeline/new/MODELS.md`.
 - **Rules:** `local.host` must be loopback (local calls are not masked, so they must stay on the machine; the user kept it so, 2026-11-16). Every remote call is masked, with a PII-only `CloudMasker` when the caller passed none. OpenRouter always gets `provider.data_collection: deny`; `OPENROUTER_DATA_COLLECTION` is gone. `ask` with no asker means no fallback. A local primary is checked per model (`ollama_has(host, model)`), not for all roles at once.
 - **Reason:** the user asked for the P-LLM and the Q-LLM to switch between local and remote inference easily, with a remote of their choice and their own key, and for the user to decide when the fallback is used (2026-11-15).
 
@@ -407,7 +407,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 ### D79. Remove `offchain/` and the saved test-result files (`MVP-testing`) (2026-11-30)
 
 - `offchain/rates.py`, its 13 tests and `.env.example` (which only set `UNISWAP_API_KEY` for it) are deleted. Nothing called the helper since the engine answers `rate` itself (pipeline D67, policy engine D143), and its tests were outside pytest's `testpaths`, so they never ran. Its limits (INADEQUACIES 12-14) go with it.
-- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `docs/TEST-INDEX.md` and CI runs replace them; `docs/TESTING.md` holds the repo-wide test rules.
+- `pipeline/tests/results/` and the `PIPELINE_TEST_RESULTS` hook in `conftest.py` are deleted. The files were from 2026-11-14 and listed 30 tests that no longer exist. The generated `reference/TEST-INDEX.md` and CI runs replace them; `reference/TESTING.md` holds the repo-wide test rules.
 
 ### D80. The injection classifier narrows a flagged chunk by halving; OCR no longer breaks a line at a wide gap (`MVP-testing`) (2026-11-30)
 
@@ -473,7 +473,7 @@ Supersedes D24. `combined_score = 1 − (1 − A)(1 − 0.5·C)`, with `A` a noi
 
 ### D88. External agents write the script; the wallet takes it as a second input (`MVP_harness_ingiration`) (2026-11-21)
 
-- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (docs/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
+- **Choice.** The user types a request into their own agent (Claude Code, Codex, Antigravity). The agent, through the MCP server `pipeline/mcp` (`wallet_context`, `check_script`, `submit_script`), writes the script in the P-LLM's place and sends it with the user's words to the wallet's agent socket (reference/AGENT-INBOX.md), on only with `wallet --agent`. The wallet sends the pipeline child an `agent{id, script, user_text}` message (PIPELINE-STDIO section 3). The child ingests `user_text` as a typed message, runs the script on the interpreter and releases it through the gate in its normal mode (`orchestrator/agent.py`): the same grounding and the same one check as a P-LLM program, then the same caps, Cedar policy and approval card. Meta 101 `mcp:external-agent`, 102 `agent`. The agent gets the outcome and `[{intent, code}]` only.
 - **Addresses.** An address the user typed becomes its `<ADDR_n>` in the script; an address only the agent wrote stays raw and is never added to the vault, so the gate refuses it.
 - **Rejected.** The agent typing into the wallet's TUI (screen-scraping, and its text would pass as typed with no mark); the agent as an interpreter tool (the P-LLM would still plan); an extra accept card and a separate agent budget (the user chose one check and the P-LLM pipeline's limits); the MCP process on `engine.sock` (it would get the engine's password prompts, and the wallet is the engine's only client).
 - **Limit.** `user_text` comes from the agent: a manipulated agent can send words the user didn't type. The caps, Cedar and the approval card with the user's password remain; see docs/pipeline/new/MCP.md.
@@ -489,7 +489,7 @@ The first agent decision was D71 on the branch and D75 in PR #82. Its current nu
 
 ### D90. The MCP server's identity, and the agent's name in meta 101 (`MVP_harness_ingiration`) (2026-11-30)
 
-- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, docs/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
+- **Choice.** `pipeline/mcp` sends every plan with `agent: {name, key}` (socket version 2, reference/AGENT-INBOX.md): the name from MCP `initialize` (`clientInfo.name`, cleaned by `inbox.clean_name`; `PIPELINE_AGENT_NAME` overrides it) and a key from `secrets.token_hex(32)` made when the process starts, held only in `Harness.key` (never in a tool result, never on disk). The wallet passes the allowed agent's name to the child as `agent.agent_name` (required, `[a-z0-9._-]{1,32}`), and `run_agent_script` sets meta 101 to `mcp:<name>` instead of `mcp:external-agent`.
 - **Why.** The wallet needs a key to ask the user about each new agent once (policy engine D180), and the request log should say which agent planned a request. Meta 101 already means "what planned it", so no new meta ID and no engine change.
 - **Rejected.** A pairing code the user types into the agent: it would pass through the agent's model and its provider, the untrusted part, and the agent would have to store it where any process of the user could read it.
 

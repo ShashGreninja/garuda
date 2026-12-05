@@ -41,4 +41,4 @@ Many agents load MCP tools only when they are first needed, so a tool can be mis
 
 1. Load it first: use your agent's way of finding or loading tools (a tool search, listing the MCP servers' tools, or enabling the `ef-wallet` server), then call `wallet_context` again.
 2. If it still fails, wait a few seconds and try once more: the server may still be starting.
-3. Only if both tries fail, tell the user the `ef-wallet` MCP server is not reachable from this chat, and suggest refreshing it in the agent's MCP settings or starting a new chat (setup: `docs/pipeline/new/MCP.md` in the wallet repo). Say what error you got. Do not say the wallet is off or paused: the wallet never saw the request.
+3. Only if both tries fail, tell the user the `ef-wallet` MCP server is not reachable from this chat, and suggest refreshing it in the agent's MCP settings or starting a new chat (setup: `reference/pipeline/new/MCP.md` in the wallet repo). Say what error you got. Do not say the wallet is off or paused: the wallet never saw the request.

@@ -1,6 +1,6 @@
 """
 Copied from branch f010102_ocr_injection (doc_tools/extractor.py) and changed for this
-pipeline's document-safety rules (docs/pipeline/new/DOCUMENT-SAFETY.md):
+pipeline's document-safety rules (reference/pipeline/new/DOCUMENT-SAFETY.md):
   - hidden text of any kind is no longer dropped silently: the whole line becomes a
     `white_text` line that keeps its text (invisible Unicode tag characters decoded),
     so the injection classifier can judge it and the user can be shown it;

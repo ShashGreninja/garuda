@@ -2,7 +2,7 @@
 
 One place lists everything the P-LLM may use. `spec.py` feeds the P-LLM prompt (`render()`; `render(compact=True)`, without the per-intent `e.g.` lines, for the planner's one retry after an HTTP 413, D74) and the gate (field kinds and untrusted policy). `intents.py` holds the pydantic models that *are* the engine contract on the pipeline side.
 
-## Intents (source: `policy-engine-daemon-intents`, docs/PIPELINE-OUTPUT.md section 3)
+## Intents (source: `policy-engine-daemon-intents`, reference/PIPELINE-OUTPUT.md section 3)
 
 | Intent | Kind | Engine status | Fields (pipeline call) |
 |---|---|---|---|
@@ -91,6 +91,6 @@ A required field missing or failing its check drops the record; an optional one 
 
 ## Adding an intent or a tool
 
-1. Intent: its row in docs/PIPELINE-OUTPUT.md first (with the engine owners), examples in `pipeline-outputs/valid` and `invalid`, a model in `intents.py` and `MODELS`, an `IntentSpec` in `spec.py` with kinds and untrusted policy for each field, `uv run python -m pipeline.catalog.export`, tests.
+1. Intent: its row in reference/PIPELINE-OUTPUT.md first (with the engine owners), examples in `pipeline-outputs/valid` and `invalid`, a model in `intents.py` and `MODELS`, an `IntentSpec` in `spec.py` with kinds and untrusted policy for each field, `uv run python -m pipeline.catalog.export`, tests.
 2. Tool: a `ToolSpec` in `spec.py`, a `_tool_<name>` method in `runtime.py` that returns `Tracked` values with the right provenance (`untrusted` for anything read from outside), tests in `tests/interpreter/`.
 3. The `adding-a-utility` skill has the checklist.

@@ -1,7 +1,7 @@
 """The training tests need the training extras (pipeline D120): `uv sync --extra cpu --extra webdata`.
 
 The wallet's own install (`uv sync`) has no PyTorch or transformers, so without them
-`test_training.py` isn't collected and a note says why. With TEST_REQUIRE_TOOLS=1 (CI, docs/TESTING.md)
+`test_training.py` isn't collected and a note says why. With TEST_REQUIRE_TOOLS=1 (CI, reference/TESTING.md)
 it is always collected, so a missing extra fails the run instead of hiding the tests."""
 from __future__ import annotations
 

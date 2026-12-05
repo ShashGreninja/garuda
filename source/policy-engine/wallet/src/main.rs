@@ -1,6 +1,6 @@
 //! `wallet`: the terminal front end of the AI-assisted wallet. The user types; the rule-based
 //! mock (`pipeline.rs`) or, for what it doesn't understand, the pipeline child (`helper.rs`,
-//! docs/PIPELINE-STDIO.md) turns it into a request; the policy engine daemon checks it and
+//! reference/PIPELINE-STDIO.md) turns it into a request; the policy engine daemon checks it and
 //! asks back through prompts (approval card, passwords), which open here as modals.
 //! Approval cards are drawn only from the engine's resolved fields.
 
@@ -110,7 +110,7 @@ fn main() -> Result<()> {
                      passwords in the terminal, as `add wallet NAME PATH` does in the wallet.\n\
                      --reuse-existing accepts a registered wallet whose name and address match.\n\n\
                      --agent lets an external agent (Claude Code, Codex, Antigravity) connected to\n\
-                     `python -I -m pipeline.mcp` send scripts to this wallet (docs/AGENT-INBOX.md).\n\n{}",
+                     `python -I -m pipeline.mcp` send scripts to this wallet (reference/AGENT-INBOX.md).\n\n{}",
                     pipeline::help(None)
                 );
                 return Ok(());
@@ -164,7 +164,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let flowtrace = trace::init(mode == helper::Mode::Dev);
-    // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md). After drop_group, and never in the
+    // Off unless EF_OTEL=1 (reference/OBSERVABILITY.md). After drop_group, and never in the
     // `--sandbox-exec` trampoline above, which returns before this.
     telemetry::init("wallet");
     let (tx, rx) = mpsc::channel();
@@ -216,7 +216,7 @@ fn main() -> Result<()> {
     if telemetry::enabled() {
         app.say(
             Who::Note,
-            "Telemetry is on: spans and metrics, never their contents, go to the collector on this machine (docs/OBSERVABILITY.md).",
+            "Telemetry is on: spans and metrics, never their contents, go to the collector on this machine (reference/OBSERVABILITY.md).",
         );
     }
     app.say(
@@ -835,7 +835,7 @@ struct App {
     last_ready: Option<Value>,
     /// The text of the message the pipeline is working on (dropped if the pipeline stops).
     turn: Option<String>,
-    /// Telemetry for the typed message or agent plan being worked on (docs/OBSERVABILITY.md).
+    /// Telemetry for the typed message or agent plan being worked on (reference/OBSERVABILITY.md).
     otel: Option<OtelTurn>,
     /// The external agent's plan being run, answered on its connection when it ends.
     agent: Option<agent::Job>,
@@ -1097,7 +1097,7 @@ impl App {
         self.otel_maybe_end();
     }
 
-    // ---- telemetry (docs/OBSERVABILITY.md) ------------------------------------------------
+    // ---- telemetry (reference/OBSERVABILITY.md) ------------------------------------------------
 
     /// Starts the span of a new message or agent plan; its `traceparent`, while telemetry is on.
     fn otel_begin(&mut self, source: &'static str) -> Option<String> {

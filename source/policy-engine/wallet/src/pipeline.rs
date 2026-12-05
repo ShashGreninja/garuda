@@ -1,6 +1,6 @@
 //! The `/` command parser. `interpret` turns a `/` command into one thing to do with fixed
 //! rules. Words without `/` never come here: they go to the pipeline child (D137; `helper.rs`,
-//! docs/PIPELINE-STDIO.md), whose replies take the same shapes (`reply.rs`).
+//! reference/PIPELINE-STDIO.md), whose replies take the same shapes (`reply.rs`).
 //!
 //! What the engine answers never comes back here: query rows go to the user only.
 
@@ -15,7 +15,7 @@ pub enum Reply {
     Unknown,
     /// A `table::table` text (help), drawn as a table.
     Table(String),
-    /// A pipeline output for the engine: any intent (docs/PIPELINE-OUTPUT.md section 3).
+    /// A pipeline output for the engine: any intent (reference/PIPELINE-OUTPUT.md section 3).
     Submit(Value),
     /// Several pipeline outputs from one prompt that depend on each other, run in order by
     /// the engine under one lock.

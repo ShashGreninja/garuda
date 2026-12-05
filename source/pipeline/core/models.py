@@ -258,7 +258,7 @@ class ModelGateway(PhaseEmitter):
 
     def _call(self, ref: ModelRef, role: str, system: str, messages: Sequence[BaseMessage], schema: dict,
               masker: CloudMasker | None, cloud_allowed: bool) -> ModelResult:
-        """One model, in a `pipeline.model_call` span (docs/OBSERVABILITY.md): the role, backend,
+        """One model, in a `pipeline.model_call` span (reference/OBSERVABILITY.md): the role, backend,
         model name, how it ended and how long it took; never the prompt or the reply."""
         backend = "zkapi" if via_zkapi(self.settings, ref) else ref.backend
         started = time.monotonic()

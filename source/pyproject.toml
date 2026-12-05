@@ -83,7 +83,7 @@ markers = [
   "integration: several modules, or one real external piece (child process, engine binary, Chromium, tesseract, the classifier model)",
   "e2e: the full user path: a front end, pipeline.serve, the daemon and anvil",
   "regression(id, ...): pinned to a bug that happened, named by its id (pipeline D25, pipeline I48, PR #78)",
-  "block(id, ...): the functional block(s) when the test's path names the wrong one (docs/TESTING.md)",
+  "block(id, ...): the functional block(s) when the test's path names the wrong one (reference/TESTING.md)",
   "live: calls real models (Ollama if running, else OpenRouter with the key in pipeline/.env); runs only with PIPELINE_LIVE_TESTS=1",
 ]
 filterwarnings = [

@@ -14,9 +14,9 @@ side panel ──native messaging (stdio)──► wallet-host ──► engine.
                                               └──► python -I -m pipeline.serve  (Landlock sandbox)
 ```
 
-On Linux the host runs directly. On Windows it runs inside WSL, and Chrome starts it through `wsl.exe`. The protocol and the model settings are in [docs/policy-engine/EXTENSION-CAMEL.md](../docs/policy-engine/EXTENSION-CAMEL.md).
+On Linux the host runs directly. On Windows it runs inside WSL, and Chrome starts it through `wsl.exe`. The protocol and the model settings are in [reference/policy-engine/EXTENSION-CAMEL.md](../reference/policy-engine/EXTENSION-CAMEL.md).
 
-The [user guide](../docs/policy-engine/EXTENSION-RELEASE.md) covers installing the packaged companion and loading the extension folder in Chrome.
+The [user guide](../reference/policy-engine/EXTENSION-RELEASE.md) covers installing the packaged companion and loading the extension folder in Chrome.
 
 ## Setup (Linux, or Windows + WSL)
 
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File extension\native-host\install.ps1 -Mode
 
 Reload the extension and open the side panel. If it stays disconnected, the host log says why: `~/.local/state/ef-wallet/wallet-host.log` (inside WSL on Windows).
 
-![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](../docs/images/extension-side-panel.png)
+![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](../reference/images/extension-side-panel.png)
 
 ## Talking to it
 
@@ -131,9 +131,9 @@ In Maximum, expand the client or funding section to check the client or review a
 
 The screenshots show a balance check and payment approval with demo Anvil data.
 
-![Garuda chat showing a savings wallet balance of 100 test ETH](../docs/images/extension-balance.png)
+![Garuda chat showing a savings wallet balance of 100 test ETH](../reference/images/extension-balance.png)
 
-![Extension approval window for a 0.01 ETH test payment](../docs/images/extension-approval.png)
+![Extension approval window for a 0.01 ETH test payment](../reference/images/extension-approval.png)
 
 ## How it is built
 

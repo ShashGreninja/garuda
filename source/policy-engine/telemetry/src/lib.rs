@@ -1,4 +1,4 @@
-//! Observability for the policy engine, the wallet and `wallet-host` (docs/OBSERVABILITY.md):
+//! Observability for the policy engine, the wallet and `wallet-host` (reference/OBSERVABILITY.md):
 //! spans and metrics sent as OTLP/HTTP JSON to an OpenTelemetry Collector on this machine,
 //! which passes traces to Jaeger and metrics to Prometheus.
 //!
@@ -12,8 +12,8 @@
 //!   telemetry, never a request.
 //!
 //! A trace follows a request across processes with a W3C `traceparent`: the wallet puts it on
-//! the pipeline's `turn` (docs/PIPELINE-STDIO.md) and on its engine messages
-//! (docs/ENGINE-SOCKET.md, "Tracing"); the pipeline's own spans come back to the wallet as
+//! the pipeline's `turn` (reference/PIPELINE-STDIO.md) and on its engine messages
+//! (reference/ENGINE-SOCKET.md, "Tracing"); the pipeline's own spans come back to the wallet as
 //! `OT ` lines on its stderr ([`relay`]), because its sandbox can't reach the collector.
 
 pub mod allow;

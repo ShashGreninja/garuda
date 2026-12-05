@@ -9,7 +9,7 @@ you ── "send 0.01 eth to rahul" ──► agent (writes the script)
                                       │ MCP stdio
                                       ▼
                          python -I -m pipeline.mcp   submit_script(script, user_text)
-                                      │ agent socket (docs/AGENT-INBOX.md)
+                                      │ agent socket (reference/AGENT-INBOX.md)
                                       ▼
                          wallet --agent ── `agent` ──► pipeline child: ingest(user_text), interpreter, gate (normal mode)
                                       │                 (no P-LLM)

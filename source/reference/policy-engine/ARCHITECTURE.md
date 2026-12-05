@@ -243,7 +243,7 @@ The daemon sends the card as a `prompt.approve` ([../ENGINE-SOCKET.md](../ENGINE
 
 ### Tests
 
-The rules, the commands and the tiers are in [../TESTING.md](../TESTING.md); the generated list of every test is `docs/TEST-INDEX.md`. The integration test files:
+The rules, the commands and the tiers are in [../TESTING.md](../TESTING.md); the generated list of every test is `reference/TEST-INDEX.md`. The integration test files:
 
 - `engine/tests/daemon.rs`: the daemon on anvil, driven over its socket the way the wallet does, from setting the password to a paid card checked on chain.
 - `engine/tests/networks.rs`: the network and RPC provider rules.

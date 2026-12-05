@@ -4,7 +4,7 @@
 //! A Ledger wallet end to end (D227) against Ledger's emulator, Speculos, running the real
 //! Ethereum app: added with its address shown on the device, then a payment the device signs,
 //! mined on `anvil`; a locked Ledger wallet pays nothing. Runs only when `POLICY_LEDGER_TCP`
-//! names the emulator's APDU port on this machine (`docs/TESTING.md`); Speculos must be seeded
+//! names the emulator's APDU port on this machine (`reference/TESTING.md`); Speculos must be seeded
 //! with anvil's test mnemonic and run an automation that approves.
 //!
 //! Its own binary, so it owns `HOME` and the anvil it starts.

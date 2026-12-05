@@ -50,13 +50,13 @@ policy-engine/scripts/demo.sh
 
 This runs everything as your own user, with no root. It builds the binaries, runs `uv sync` for the pipeline, starts anvil and the daemon in a temporary folder, seeds a wallet with 100 test ETH, a few payees and a payment history, and opens the wallet. If `uv` is missing, `/` commands still work.
 
-![Garuda terminal wallet on the demo chain, showing the first-run checklist and a savings wallet](docs/images/wallet-home.png)
+![Garuda terminal wallet on the demo chain, showing the first-run checklist and a savings wallet](reference/images/wallet-home.png)
 
 A payment stops at an approval card first, and the wallet reports the result once the engine has signed and sent it.
 
-![Approval card for a 0.01 ETH transfer from savings to Rahul](docs/images/wallet-approval.png)
+![Approval card for a 0.01 ETH transfer from savings to Rahul](reference/images/wallet-approval.png)
 
-![Terminal wallet reporting the sent payment and its transaction hash](docs/images/wallet-anvil-result.png)
+![Terminal wallet reporting the sent payment and its transaction hash](reference/images/wallet-anvil-result.png)
 
 To send one real payment on Sepolia from a funded Foundry keystore:
 
@@ -68,7 +68,7 @@ KEYSTORE=~/.foundry/keystores/<name> policy-engine/scripts/demo.sh sepolia
 
 [Browser extension](extension/README.md)
 
-![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](docs/images/extension-side-panel.png)
+![Garuda extension side panel with the savings wallet, Anvil network, and quick actions](reference/images/extension-side-panel.png)
 
 ## Install
 
@@ -101,9 +101,9 @@ node --test extension/tests/*.test.js                         # the extension's 
 PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 ```
 
-[docs/TESTING.md](docs/TESTING.md) explains the test types and their tags, what each suite needs, and the rules for adding tests.
+[reference/TESTING.md](reference/TESTING.md) explains the test types and their tags, what each suite needs, and the rules for adding tests.
 
-See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension validation, live Anvil results, and observability checks.
+See the [wallet test findings](reference/WALLET-TEST-FINDINGS.md) for extension validation, live Anvil results, and observability checks.
 
 ## Layout
 
@@ -114,6 +114,6 @@ See the [wallet test findings](docs/WALLET-TEST-FINDINGS.md) for extension valid
 | [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
 | [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
-| [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
+| [`reference/`](reference/) | The contracts between the parts, [FEATURES.md](reference/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
-The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.
+The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](reference/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](reference/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](reference/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.

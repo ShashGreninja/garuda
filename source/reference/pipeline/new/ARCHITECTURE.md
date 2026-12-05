@@ -85,7 +85,7 @@ pipeline/
     session.py           Session (vault, documents, engine reads, UI, notes), make_session
     graph.py             LangGraph StateGraph: plan → interpret → release; run_turn returns the Released
   devtools/flowtrace/    the dev-only flow tracer (FLOWTRACE.md)
-  tests/                 catalog, core, devtools, engine, flows, gate, ingest, interpreter, paste, qllm, serve, web, live, fixtures (docs/TESTING.md)
+  tests/                 catalog, core, devtools, engine, flows, gate, ingest, interpreter, paste, qllm, serve, web, live, fixtures (reference/TESTING.md)
 schemas/pllm/output.llm.json      the P-LLM's output schema
 schemas/doc/*.schema.json         OCR and scan messages (unchanged)
 pipeline-outputs/                 imported from policy-engine-daemon-intents; schema/ generated here

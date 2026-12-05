@@ -18,7 +18,7 @@
 # RAHUL, ANSHIKA, PARTH, KABIR and STRANGER override the addresses (default: anvil's dev
 # accounts 1-5). POLICY_RPC_URL overrides Sepolia's RPC. KEEP=1 keeps the temporary folder.
 # OBS=1 starts the local observability stack (Docker) and turns telemetry on for the daemon and
-# the wallet (docs/OBSERVABILITY.md).
+# the wallet (reference/OBSERVABILITY.md).
 set -euo pipefail
 
 NET=${1:-anvil}

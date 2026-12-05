@@ -1,4 +1,4 @@
-//! The pipeline's `reply` object (docs/PIPELINE-STDIO.md, "The `reply` object") as a
+//! The pipeline's `reply` object (reference/PIPELINE-STDIO.md, "The `reply` object") as a
 //! `Reply` for `act()`: a chat line, one request, a `steps` sequence or a `plan` with `if`
 //! items. The shapes are those the Groq stub accepted (D75), so the real pipeline's answers
 //! run through the same cards, plans and sequences. The engine still checks everything.

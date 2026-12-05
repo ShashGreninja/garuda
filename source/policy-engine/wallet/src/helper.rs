@@ -1,4 +1,4 @@
-//! The pipeline child (docs/PIPELINE-STDIO.md): how it is started and sandboxed (sections 1
+//! The pipeline child (reference/PIPELINE-STDIO.md): how it is started and sandboxed (sections 1
 //! and 6, pipeline I41), its session dir, and the lines it sends, parsed strictly (sections 2
 //! and 4). The wallet's side of each message is in `main.rs`.
 

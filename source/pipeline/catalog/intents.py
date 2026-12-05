@@ -1,6 +1,6 @@
 """The pipeline's side of the engine contract: one pydantic model per intent.
 
-Source of truth: docs/PIPELINE-OUTPUT.md (section 3, the intent registry, and
+Source of truth: reference/PIPELINE-OUTPUT.md (section 3, the intent registry, and
 section 4.1). The engine re-validates everything (`policy-engine/engine/src/input/`);
 these models are stricter where the doc says the pipeline must emit the
 canonical form (lowercase names, uppercase assets, EIP-55 addresses).

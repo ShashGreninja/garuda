@@ -83,7 +83,7 @@ pub struct Conn {
     pub decided_at: Option<u64>,
     /// The `requests.run_id`s the message being answered ran, for its `responses` row (D103).
     pub runs: Vec<String>,
-    /// The `traceparent` the last message read carried (docs/ENGINE-SOCKET.md, "Tracing"),
+    /// The `traceparent` the last message read carried (reference/ENGINE-SOCKET.md, "Tracing"),
     /// taken by `handle` for that message's span.
     pub trace: Option<String>,
     /// The id and code of the last `done` sent, so the message's span can say how it ended.

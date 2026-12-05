@@ -1,4 +1,4 @@
-//! f020202. Mandates: the payments of a pipeline `recurring` request (`docs/PIPELINE-OUTPUT.md`
+//! f020202. Mandates: the payments of a pipeline `recurring` request (`reference/PIPELINE-OUTPUT.md`
 //! 3.1), one per payee, and their schedule. `batch` reads no other input format (D57).
 //!
 //! Dates are whole UTC days. A cycle is one due date of one mandate.

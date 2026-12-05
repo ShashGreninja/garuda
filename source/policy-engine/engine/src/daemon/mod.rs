@@ -86,7 +86,7 @@ pub fn run(socket: &Path, ctx: Ctx) -> Result<()> {
     harden();
     // Off unless EF_OTEL=1; then spans and metrics to a collector on this machine only.
     if telemetry::init("policy-engine") {
-        eprintln!("policy-engine daemon: telemetry on (docs/OBSERVABILITY.md)");
+        eprintln!("policy-engine daemon: telemetry on (reference/OBSERVABILITY.md)");
     }
     // Tor for chain traffic as saved (on unless turned off), before any call goes out (D185).
     tor::init(!Store::open(&ctx.store_path)?.data.tor_off)?;
@@ -265,7 +265,7 @@ fn msg_type(m: &ToEngine) -> &'static str {
 }
 
 /// One client message inside an `engine.message` span, a child of the client's span when the
-/// message carried a `traceparent` (docs/OBSERVABILITY.md). It records the message type, the
+/// message carried a `traceparent` (reference/OBSERVABILITY.md). It records the message type, the
 /// intent, the number of steps and the result code; nothing from the request itself.
 fn handle(c: &mut Conn, ctx: &Ctx, m: ToEngine) {
     let trace = c.trace.take();

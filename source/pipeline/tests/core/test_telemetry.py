@@ -1,4 +1,4 @@
-"""pipeline.core.telemetry: `OT` lines on stderr for the front end to relay (docs/OBSERVABILITY.md),
+"""pipeline.core.telemetry: `OT` lines on stderr for the front end to relay (reference/OBSERVABILITY.md),
 and the allow-list they must fit, shared with the Rust relay and the collector."""
 import json
 import re

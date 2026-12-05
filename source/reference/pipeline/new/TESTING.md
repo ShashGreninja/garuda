@@ -1,6 +1,6 @@
 # Testing
 
-Repo-wide rules (test types, tags, blocks) are in `docs/TESTING.md`; the list of tests is generated into `docs/TEST-INDEX.md`. This file keeps the pipeline's suite notes and the history of recorded runs.
+Repo-wide rules (test types, tags, blocks) are in `reference/TESTING.md`; the list of tests is generated into `reference/TEST-INDEX.md`. This file keeps the pipeline's suite notes and the history of recorded runs.
 
 ## Suites
 

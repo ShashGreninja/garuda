@@ -410,7 +410,7 @@ pub fn preflight(tx: &ResolvedTx, net: &Network) -> Result<Preflight> {
     })
 }
 
-/// Runs one chain call inside an `engine.rpc` span and counts it (docs/OBSERVABILITY.md): the
+/// Runs one chain call inside an `engine.rpc` span and counts it (reference/OBSERVABILITY.md): the
 /// `cast` subcommand (an `rpc` call's method), the network and how it ended, never the
 /// arguments (addresses, raw transactions) or the RPC URL. Just `f()` while telemetry is off.
 pub(crate) fn observed<T>(

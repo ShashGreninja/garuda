@@ -81,7 +81,7 @@ cp -a "$src/extension/native-host" "$companion/extension/"
 cp "$src/extension/native-host/companion.sh" "$companion/"
 cp -a "$src/"{pipeline,schemas,pipeline-outputs,uv.lock,pyproject.toml,README.md} "$companion/"
 rm -rf -- "$companion/pipeline/tests"
-cp "$src/docs/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
+cp "$src/reference/policy-engine/EXTENSION-RELEASE.md" "$companion/SETUP.md"
 
 (
   cd "$src"

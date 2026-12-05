@@ -1,6 +1,6 @@
 """How the pipeline talks to the person, for the session and the gate.
 
-`UI` is the interface; `RelayUI` sends it to the wallet over stdout (docs/PIPELINE-STDIO.md
+`UI` is the interface; `RelayUI` sends it to the wallet over stdout (reference/PIPELINE-STDIO.md
 section 4); tests use `ScriptedUI`. Everything shown comes from code, never from a model,
 except the P-LLM's chat reply, which goes back as `reply{chat}` and the wallet labels it.
 The pipeline never asks for a password: `secret` exists only so the protocol stays one shape.

@@ -1,4 +1,4 @@
-"""Test-run plumbing (docs/TESTING.md):
+"""Test-run plumbing (reference/TESTING.md):
 - live tests (real models) run only with PIPELINE_LIVE_TESTS=1;
 - every test has exactly one tier (unit, integration, e2e): the file's `pytestmark`, or a
   per-test override, which wins; a `regression` names its bug;
@@ -29,7 +29,7 @@ def pytest_collection_modifyitems(config, items):
             if not m.args or not all(isinstance(a, str) and a.strip() for a in m.args):
                 bad.append(f"{item.nodeid}: regression needs the bug's id, e.g. regression(\"pipeline D25\")")
     if bad:
-        raise pytest.UsageError("test tagging (docs/TESTING.md):\n  " + "\n  ".join(bad))
+        raise pytest.UsageError("test tagging (reference/TESTING.md):\n  " + "\n  ".join(bad))
     # The closest tier wins: move file and class tiers down onto each test, so `-m unit` doesn't
     # also select a test that a per-test mark made integration.
     for item in items:

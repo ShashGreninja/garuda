@@ -1,4 +1,4 @@
-"""The pipeline as the wallet's child process: JSON lines on stdin/stdout (docs/PIPELINE-STDIO.md).
+"""The pipeline as the wallet's child process: JSON lines on stdin/stdout (reference/PIPELINE-STDIO.md).
 
     .venv/bin/python -I -m pipeline.serve
 
@@ -93,7 +93,7 @@ CHECK = {
     "script": lambda v: isinstance(v, str) and 0 < len(v) <= MAX_SCRIPT,
     "user_text": lambda v: isinstance(v, str) and 0 < len(v) <= 4000,
     "agent_name": lambda v: isinstance(v, str) and AGENT_NAME.fullmatch(v) is not None,
-    # A W3C traceparent while the front end's telemetry is on (docs/OBSERVABILITY.md); a bad
+    # A W3C traceparent while the front end's telemetry is on (reference/OBSERVABILITY.md); a bad
     # one is refused like any bad field, so it never becomes a parent.
     "trace": lambda v: telemetry.parse_traceparent(v) is not None,
 }

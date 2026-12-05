@@ -678,7 +678,7 @@ fn parse_history(m: &Value) -> Result<Vec<Value>, &'static str> {
 /* ---------- engine side ---------- */
 
 fn send_engine(s: &mut Shared, v: &Value) -> Result<(), String> {
-    // The open turn's trace on what it sends (docs/ENGINE-SOCKET.md, "Tracing"); never on an
+    // The open turn's trace on what it sends (reference/ENGINE-SOCKET.md, "Tracing"); never on an
     // answer, which can hold a password.
     let traced = match (s.camel.traceparent(), v["type"].as_str()) {
         (Some(tp), Some("submit" | "sequence" | "query")) if v.get("trace").is_none() => {
@@ -1390,7 +1390,7 @@ fn main() {
     if args.get(1).is_some_and(|arg| arg == "--sandbox-exec") {
         camel_helper::sandbox_exec(&args[2..]);
     }
-    // Off unless EF_OTEL=1 (docs/OBSERVABILITY.md); never in the trampoline above.
+    // Off unless EF_OTEL=1 (reference/OBSERVABILITY.md); never in the trampoline above.
     telemetry::init("wallet-host");
     let ended = run();
     telemetry::flush(std::time::Duration::from_secs(2));

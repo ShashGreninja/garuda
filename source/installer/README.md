@@ -2,7 +2,7 @@
 
 Garuda is the wallet's installer, a single Go binary that runs in the terminal. It reads the machine and proposes an installation map. You can change the map and pick a privacy level. Then Garuda installs what the manifest lists for that map.
 
-For Linux or WSL 2, follow the [Garuda installation guide](../docs/policy-engine/GARUDA-INSTALL.md). A published release has an HTTPS bootstrap and a single `.run` file with the signed manifest and payload. Run `sh ./garuda-linux-amd64.run` if you already have the file. A development build can run `--demo` or install from an unpacked bundle.
+For Linux or WSL 2, follow the [Garuda installation guide](../reference/policy-engine/GARUDA-INSTALL.md). A published release has an HTTPS bootstrap and a single `.run` file with the signed manifest and payload. Run `sh ./garuda-linux-amd64.run` if you already have the file. A development build can run `--demo` or install from an unpacked bundle.
 
 ## Build and run
 
@@ -40,13 +40,13 @@ After installation, run `garuda` from a new terminal to open the wallet. Run `ga
 
 Garuda checks each bundled file against the manifest's SHA-256. An install downloads Ollama, its models, distribution packages and any selected coding clients that are missing.
 
-To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's cast against the publishers' checksums and checks the wheels against `uv.lock`. The target machine needs glibc 2.35 or later, systemd, and Landlock ABI 4. The [release guide](../docs/policy-engine/GARUDA-INSTALL.md) lists the target distributions and the release checks.
+To build it you need podman (or `ENGINE=docker`), Go, uv and git. The build checks Python and Foundry's cast against the publishers' checksums and checks the wheels against `uv.lock`. The target machine needs glibc 2.35 or later, systemd, and Landlock ABI 4. The [release guide](../reference/policy-engine/GARUDA-INSTALL.md) lists the target distributions and the release checks.
 
 To host the same files later, run `build-bundle.sh --base-url https://...`. The manifest then downloads each of our files from that URL, so upload the bundle's files there.
 
 ## Your own agent (MCP)
 
-After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda installs missing Linux clients and adds its skill and MCP server to their settings. In Codex, type `$` and select **garuda**. In the other clients, use `/garuda`. Gemini CLI requires a supported API key or eligible organization. The [agent setup guide](../docs/pipeline/new/AGENT-CONNECT.md) covers Windows clients, connection checks and how to disconnect.
+After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect coding agents. Use Space to select Claude Code, Codex, Antigravity, Gemini CLI, or any combination, then press Enter. Garuda installs missing Linux clients and adds its skill and MCP server to their settings. In Codex, type `$` and select **garuda**. In the other clients, use `/garuda`. Gemini CLI requires a supported API key or eligible organization. The [agent setup guide](../reference/pipeline/new/AGENT-CONNECT.md) covers Windows clients, connection checks and how to disconnect.
 
 
 ## What it reads
@@ -125,4 +125,4 @@ go vet ./... && go test ./...
 ./container-test.sh            # a real install and uninstall as root, in Debian and Fedora containers (podman)
 ```
 
-`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `docs/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D272. Its known limits are in INADEQUACIES 94, 95 and 98.
+`go test` never changes the machine. The real install test, `TestContainerInstall`, runs only inside the containers that `container-test.sh` starts. Each test file opens with its tier comment (`// tier: unit` or `// tier: integration`). The tests are indexed under the `IN-GARUDA` block in `reference/TEST-INDEX.md`. The decisions behind Garuda are policy-engine D192 to D272. Its known limits are in INADEQUACIES 94, 95 and 98.

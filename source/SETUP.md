@@ -2,7 +2,7 @@
 
 ## Install with Garuda on Linux
 
-The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. Those distro versions only say which binaries run. The installed wallet also needs Landlock ABI 4, which first shipped in Linux 6.7 (check with `uname -r`). On WSL 2 the kernel comes from WSL, not from the distro, so switching distros doesn't change it. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
+The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. Those distro versions only say which binaries run. The installed wallet also needs Landlock ABI 4, which first shipped in Linux 6.7 (check with `uname -r`). On WSL 2 the kernel comes from WSL, not from the distro, so switching distros doesn't change it. See the [Garuda installation guide](reference/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
 
 Prebuilt Linux, WSL 2 and macOS bundles are in the project's [Google Drive folder](https://drive.google.com/drive/folders/1OUiukhj0dNJEmPnmirVoKvlBHhdFwNo3?usp=sharing). To download one without opening the folder in a browser, take the file's Drive ID from its share link and run:
 
@@ -38,7 +38,7 @@ installer-mac/install.sh
 
 It downloads the pinned classifiers, builds and verifies the bundle, and starts `sudo ./garuda`. Pass `--build-only` to save the archive and its `.sha256` checksum in `installer-mac/dist/` without installing.
 
-All three macOS setup paths ([setup-mac.md](docs/setup-mac.md) and [section 6](#6-macos)):
+All three macOS setup paths ([setup-mac.md](reference/setup-mac.md) and [section 6](#6-macos)):
 
 | Way | What you need | What to run |
 |---|---|---|
@@ -319,7 +319,7 @@ The wallet, the engine and `wallet-host` build and run on macOS. The pipeline's 
 | `setfacl` on `wallet` | `chmod +a` on `wallet` and `wallet-host` |
 | Native host under `~/.config/<browser>/NativeMessagingHosts` | `/Library/Google/Chrome/NativeMessagingHosts/com.ef.wallet.json` and `~/Library/Application Support/<browser>/NativeMessagingHosts` |
 
-There are three ways to set up macOS (the full bundle and custom-asset walkthrough is in [setup-mac.md](docs/setup-mac.md)):
+There are three ways to set up macOS (the full bundle and custom-asset walkthrough is in [setup-mac.md](reference/setup-mac.md)):
 
 1. Build and install from a clone with `installer-mac/install.sh`. On a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`, run from the repo root:
 
@@ -328,7 +328,7 @@ There are three ways to set up macOS (the full bundle and custom-asset walkthrou
    installer-mac/install.sh --build-only   # saves the verified archive and .sha256 in installer-mac/dist/ without sudo
    ```
 
-   Set `GARUDA_BUNDLE_DIST` to write the build output to another directory. To supply your own release archives or a local zkAPI checkout on Apple Silicon, use `installer-mac/build-bundle.sh` as shown in [setup-mac.md](setup-mac.md#build-with-custom-assets). To dry-run the installer screens without changing the machine, run:
+   Set `GARUDA_BUNDLE_DIST` to write the build output to another directory. To supply your own release archives or a local zkAPI checkout on Apple Silicon, use `installer-mac/build-bundle.sh` as shown in [setup-mac.md](reference/setup-mac.md#build-with-custom-assets). To dry-run the installer screens without changing the machine, run:
 
    ```sh
    cd installer-mac && go build -o garuda . && ./garuda --demo
@@ -401,7 +401,7 @@ On an installed Mac, Garuda writes `~/.config/wallet/models.json` for you, so th
 
 ## 8. Connect a coding agent (MCP)
 
-Optional. Your own agent (Claude Code, Codex, Antigravity, Gemini CLI, any MCP client) can write the request instead of the wallet's planner and send it to the running wallet. The wallet checks it against your words and asks one question about the whole plan, then the engine shows its approval card, and you type your keystore password there. The agent gets back what happened, never a balance or an address. The full guide is [AGENT-CONNECT](docs/pipeline/new/AGENT-CONNECT.md).
+Optional. Your own agent (Claude Code, Codex, Antigravity, Gemini CLI, any MCP client) can write the request instead of the wallet's planner and send it to the running wallet. The wallet checks it against your words and asks one question about the whole plan, then the engine shows its approval card, and you type your keystore password there. The agent gets back what happened, never a balance or an address. The full guide is [AGENT-CONNECT](reference/pipeline/new/AGENT-CONNECT.md).
 
 ### What you do yourself
 
@@ -745,7 +745,7 @@ point("gate", "Chosen route", {"route": r})   # logs a value from inside a funct
 watch("pipeline.x.y:Class.method", "qllm")    # logs a function without editing it
 ```
 
-Put `watch(...)` lines in a file under `pipeline/devtools/flowtrace/hooks/`. All of these do nothing while `FLOWTRACE` is off. `uv run pytest pipeline/tests/devtools` fails if a hooked function was moved or renamed, so fix the hook in the same change. The full guide is `docs/pipeline/new/FLOWTRACE.md`.
+Put `watch(...)` lines in a file under `pipeline/devtools/flowtrace/hooks/`. All of these do nothing while `FLOWTRACE` is off. `uv run pytest pipeline/tests/devtools` fails if a hooked function was moved or renamed, so fix the hook in the same change. The full guide is `reference/pipeline/new/FLOWTRACE.md`.
 
 ### If it doesn't work
 

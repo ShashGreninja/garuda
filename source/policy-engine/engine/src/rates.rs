@@ -104,7 +104,7 @@ pub struct Rate {
 }
 
 impl Rate {
-    /// The `data` of a `rate` answer (docs/PIPELINE-OUTPUT.md).
+    /// The `data` of a `rate` answer (reference/PIPELINE-OUTPUT.md).
     pub fn json(&self) -> Value {
         json!({
             "base": self.base,

@@ -1,4 +1,4 @@
-"""Engine reads through the wallet (docs/PIPELINE-STDIO.md, pipeline D49 and D55).
+"""Engine reads through the wallet (reference/PIPELINE-STDIO.md, pipeline D49 and D55).
 
 The pipeline never opens `engine.sock`. `RelayEngine` sends a `query` line; the wallet
 forwards it to the engine (or refuses it) and sends the engine's `done` back. `connect()`

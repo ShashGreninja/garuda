@@ -1,4 +1,4 @@
-"""Telemetry through pipeline.serve (docs/OBSERVABILITY.md): a `turn` with the front end's
+"""Telemetry through pipeline.serve (reference/OBSERVABILITY.md): a `turn` with the front end's
 `trace` gives one linked set of spans on stderr, with codes and counts only, never the words."""
 import json
 

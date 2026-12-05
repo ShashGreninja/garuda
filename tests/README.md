@@ -38,6 +38,6 @@ writes the fresh candidate to the log directory.
 
 Live tests, native macOS behavior and the separate security audit runs have
 explicit entries under `not_run`. The offline report includes the wallet
-ambiguity and Chromium approval E2Es. The [test index](../source/docs/TEST-INDEX.md)
+ambiguity and Chromium approval E2Es. The [test index](../source/reference/TEST-INDEX.md)
 maps the rest of the cases to product areas. Keep the historical audit
 reports alongside their original model and source metadata.

@@ -1,7 +1,7 @@
 """Settings: model settings per role, plus the pipeline's own knobs.
 
 Two ways in. `Settings.from_config` parses the `config` object the wallet sends
-(docs/PIPELINE-STDIO.md section 5) and reads no files and no environment.
+(reference/PIPELINE-STDIO.md section 5) and reads no files and no environment.
 `Settings.from_env` is the dev and test seed: it maps the old variables
 (`PLLM_MODEL`, `PIPELINE_BACKENDS`, `OPENROUTER_*`, ...) onto the same per-role
 structure.

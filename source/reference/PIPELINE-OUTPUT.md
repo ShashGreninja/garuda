@@ -438,7 +438,7 @@ All example pipeline outputs live in `pipeline-outputs/` (D28).
 
 | Path | What | Status | Owner |
 |---|---|---|---|
-| `docs/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
+| `reference/PIPELINE-OUTPUT.md` | This file: the human-readable spec, rules and registry | Live | Both components |
 | `pipeline-outputs/valid/<intent>[-<case>].json` | Hand-written files that must parse: one per intent (`pay.json` is also the README example), plus `pay-meta`, `pay-tags`, `pay-document`, `pay-ens`, `directory-tag-link`, `directory-payee-ens`, `directory-tag-remove`, `deposit-rotate`, `network-calibrate`, `tx_control-clear-pending` and `request-address` | Live (`cargo test`) | Both |
 | `pipeline-outputs/invalid/<case>.json` | Files that must be rejected, each for the reason its name gives (the test checks the error): list lengths that differ (`pay`, `recurring`, `tags`, `assets`), a duplicate payee, a recurring amount above its cap, an unknown config change, a meta ID out of range, a meta object value, a bad `swap.exact`, an unknown `status` section, `revoke` with mandates, a `wallet` request carrying a keystore path, an ENS name that isn't `.eth`, a `payee_add` with both `address` and `ens`, a `request` amount with more than 18 decimals, a `request` without `wallet`, a `request` with an unknown field, a `wallet` `create` action, the retired `config` intent, a `settings` request carrying a password, an empty `preferences`, a `clear_pending` with a `target`. The expected error substrings are in `input::tests::shared_examples` | Live (`cargo test`) | Both |
 | `pipeline-outputs/schema/<intent>.schema.json` | JSON Schema for each intent, **generated** from the pydantic models (`model_json_schema()`, `uv run python -m pipeline.catalog.export`) and committed | Live | Pipeline |
@@ -584,5 +584,5 @@ When a request uses values read from an attached document, the pipeline records 
 - **405** lists every document value of the request as `<field path>:L<line numbers>(<reliability>)`, separated by `; `. Line numbers count across the whole document, from 1. Example: `"payees[0]:L12(unreliable_unverified); amounts[0]:L13(verified)"`.
 - **601** is the least reliable entry of 405: `verified` < `reliable_unverified` < `unreliable_unverified`.
 - Lines flagged as prompt injection are never read, so no value comes from them. Lines with hidden (white) text are read only at safety level `easy`; a value from one is `reliable_unverified`.
-- **604** and **605** describe the check the document passed; the decision rules are in `docs/pipeline/new/DOCUMENT-SAFETY.md`.
+- **604** and **605** describe the check the document passed; the decision rules are in `reference/pipeline/new/DOCUMENT-SAFETY.md`.
 
