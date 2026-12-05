@@ -3,8 +3,8 @@
     python -I bundle-manifest.py BUNDLE_DIR RELEASE [--base-url URL]
 
 The bundled files (core, cast, zkAPI, Python, the pipeline's wheels, the pipeline, both injection
-models, the headless browser) must already be in BUNDLE_DIR. The build script also sets
-PY_VERSION, FOUNDRY_VERSION, and CHROMIUM_REVISION. In the manifest each is its file name, read from beside the
+models, the headless browser) must already be in BUNDLE_DIR, and PY_VERSION and FOUNDRY_VERSION
+set (build-bundle.sh does both). In the manifest each is its file name, read from beside the
 manifest at install time; with --base-url, each becomes BASE_URL/NAME instead, for when the same
 files are hosted. Ollama stays upstream's URL, pinned to the SHA-256 its release publishes. Every
 file is checked against its SHA-256 before use.
@@ -12,7 +12,6 @@ file is checked against its SHA-256 before use.
 import hashlib
 import json
 import os
-import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -53,10 +52,9 @@ def main() -> None:
     def c(id: str, name: str, version: str, **kw) -> dict:
         return {"id": id, "name": name, "version": version, "source": "upstream", "size_mb": 1, **kw}
 
-    chromium = os.environ["CHROMIUM_REVISION"]
-    if not re.fullmatch(r"chromium_headless_shell-[0-9]+", chromium):
-        raise ValueError("invalid Playwright Chromium revision")
-    browser_bin = f"{{dest}}/{chromium}/chrome-headless-shell-linux64/chrome-headless-shell"
+    browser_check = ("for b in {dest}/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell; do "
+                     "m=$(ldd \"$b\" | grep 'not found'); [ -z \"$m\" ] || "
+                     "{ echo \"the headless browser is missing system libraries:\"; echo \"$m\"; exit 1; }; done")
     comps = [
         c("core", "Garuda wallet: policy engine, wallet, native host", release, dest="/opt/garuda/core", **ours("core.tar.gz")),
         c("cast", "Foundry cast and Anvil", os.environ["FOUNDRY_VERSION"], dest="/opt/garuda/foundry", **ours("cast.tar.gz")),
@@ -65,7 +63,7 @@ def main() -> None:
           run=[f"{P}/python/bin/python3.14", "-m", "venv", f"{P}/venv"], **ours("python.tar.gz")),
         # The wheels and their lock; installed with no index, then removed.
         c("pydeps", "Pipeline packages", release, dest=f"{P}/wheels",
-          run=["/bin/sh", "-c", f"{VPY} -m pip install -q --disable-pip-version-check --no-index "
+          run=["/bin/sh", "-c", f"{VPY} -m pip install -q --no-cache-dir --disable-pip-version-check --no-index "
                "--find-links {dest}/wheels --require-hashes --no-deps -r {dest}/requirements.lock && rm -rf {dest}"],
           **ours("wheels.tar.gz")),
         c("pipeline", "Pipeline", release, dest=f"{P}/app",
@@ -78,18 +76,16 @@ def main() -> None:
         c("tesseract", "Tesseract", "distro", packages={"deb": "tesseract-ocr tesseract-ocr-eng",
                                                          "rpm": "tesseract tesseract-langpack-eng"}, size_mb=30),
         c("tor", "Tor, for chain traffic and remote models", "distro", packages={"deb": "tor", "rpm": "tor"}, size_mb=10),
-        c("curl", "HTTPS downloads for coding agent setup", "distro",
-          packages={"deb": "curl ca-certificates", "rpm": "wget ca-certificates"}, size_mb=2),
+        c("curl", "HTTPS for exchange rates and coding agent setup", "distro",
+          packages={"deb": "curl ca-certificates", "rpm": "/usr/bin/curl wget ca-certificates"}, size_mb=2),
         c("browser-libs", "Libraries for the headless browser", "distro", when={"browser": "install"}, size_mb=40, packages={
             "deb": "libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libatk1.0-0t64|libatk1.0-0 "
                    "libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libx11-6 libxcomposite1 "
                    "libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libxcb1 libxkbcommon0 libasound2t64|libasound2",
             "rpm": "glib2 nspr nss atk at-spi2-atk at-spi2-core libX11 libXcomposite libXdamage libXext libXfixes "
                    "libXrandr mesa-libgbm libxcb libxkbcommon alsa-lib"}),
-        c("browser", "Chromium headless shell", chromium, dest=f"{P}/browsers", when={"browser": "install"},
-          run=[browser_bin, "--version"], **ours("browsers.tar.gz")),
-        c("libreoffice", "LibreOffice", "distro", when={"office": "install"}, size_mb=400,
-          packages={"deb": "libreoffice-writer libreoffice-calc", "rpm": "libreoffice-writer libreoffice-calc"}),
+        c("browser", "Chromium headless shell", release, dest=f"{P}/browsers", when={"browser": "install"},
+          run=["/bin/sh", "-c", browser_check], **ours("browsers.tar.gz")),
         c("vulkan", "Vulkan runtime", "distro", when={"accel": "vulkan", "ollama": "yes"}, size_mb=30,
           packages={"deb": "mesa-vulkan-drivers", "rpm": "mesa-vulkan-drivers"}),
         c("ollama", "Ollama", OLLAMA_VERSION, dest="/opt/garuda/ollama", when={"ollama": "yes"}, size_mb=1700,

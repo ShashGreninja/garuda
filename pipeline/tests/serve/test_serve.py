@@ -5,7 +5,7 @@ import json
 import pytest
 
 from pipeline.gate.release import Released
-from pipeline.serve import MAX_LINE, Server, reply_of
+from pipeline.serve import MAX_LINE, BadMessage, Server, parse, reply_of
 from pipeline.tests.fixtures.fake_wallet import FakeEngine, FakeWallet
 from pipeline.tests.helpers import DOCS, ScriptedGateway, chat, make_session, program, records
 
@@ -72,6 +72,21 @@ def test_strict_parsing_refuses_and_carries_on(line, detail):
     assert w.of("ok", re="w3") and srv.session.level == "hard"       # the loop went on
 
 
+@pytest.mark.unit
+@pytest.mark.regression("I71")
+@pytest.mark.parametrize("private", [False, True])
+def test_attach_private_flag_is_validated_as_a_boolean(private):
+    msg = {"type": "attach", "id": "w2", "path": "/tmp/invoice.pdf", "private": private}
+    assert parse(json.dumps(msg).encode()) == msg
+
+
+@pytest.mark.unit
+def test_attach_private_flag_rejects_non_boolean_values():
+    msg = {"type": "attach", "id": "w2", "path": "/tmp/invoice.pdf", "private": "false"}
+    with pytest.raises(BadMessage, match="bad 'private' in attach"):
+        parse(json.dumps(msg).encode())
+
+
 def test_nothing_but_hello_before_hello():
     w = FakeWallet().send(turn("hi")).send(hello())
     _, srv = run(w)
@@ -131,7 +146,7 @@ def test_attach_then_pay_the_document(tmp_path, monkeypatch):
     f = tmp_path / "upload-1.txt"
     f.write_text((DOCS / "invoice_clean.txt").read_text(), encoding="utf-8")
     w = FakeWallet(confirms=[True]).send(hello())
-    w.send({"type": "attach", "id": "w2", "path": str(f), "name": "invoice.txt"})
+    w.send({"type": "attach", "id": "w2", "path": str(f), "name": "invoice.txt", "private": False})
     w.send(turn("pay the invoice in $doc1", id_="w3"))
     g = ScriptedGateway().push("pllm", program('d = parse_document("$doc1")\ni = qllm_extract(d, "invoice")\n'
                                                'pay(payees=[i.payee], amounts=[i.amount])', INVOICE))
@@ -185,6 +200,23 @@ def test_detach_forgets_document_handles_without_reusing_them(tmp_path, monkeypa
     assert w.of("ok", re="remove") == [{"type": "ok", "re": "remove"}]
     assert [m["handle"] for m in w.of("attached")] == ["$doc1", "$doc2"]
     assert list(srv.session.documents) == ["$doc2"]
+
+
+def test_detach_one_handle_keeps_the_other_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    path = tmp_path / "invoice.txt"
+    path.write_bytes((DOCS / "invoice_clean.txt").read_bytes())
+    w = FakeWallet().send(hello())
+    for rid in ("a", "b", "c"):
+        w.send({"type": "attach", "id": rid, "path": str(path)})
+    w.send({"type": "detach", "id": "remove", "handle": "$doc2"})
+    w.send({"type": "detach", "id": "bad", "handle": "$web1"})
+    _, srv = run(w)
+
+    assert w.of("ok", re="remove") == [{"type": "ok", "re": "remove"}]
+    assert list(srv.session.documents) == ["$doc1", "$doc3"]
+    [err] = w.of("error", re="bad")
+    assert err["code"] == "bad_message" and "handle" in err["message"]
 
 
 def test_attach_outside_the_session_dir_is_refused(tmp_path, monkeypatch):

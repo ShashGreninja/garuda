@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -34,7 +33,7 @@ type System struct {
 	DiskFreeMB int
 	Landlock   int // ABI version, 0 when the kernel has none
 	GPUs       []GPU
-	Has        map[string]bool // ollama, soffice, browser, systemd, sudo
+	Has        map[string]bool // ollama, browser, systemd, sudo
 }
 
 // InstallRoot is where Garuda puts what it installs.
@@ -53,43 +52,9 @@ func Detect() System {
 		_, err := exec.LookPath(name)
 		s.Has[name] = err == nil
 	}
-	s.Has["soffice"] = lookAny("soffice", "libreoffice") && lookAny("lowriter") && lookAny("localc")
 	s.Has["systemd"] = exists("/run/systemd/system")
 	s.Has["browser"] = len(glob(pipelineRoot+"/browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell")) > 0
 	return s
-}
-
-var chromiumRevision = regexp.MustCompile(`^chromium_headless_shell-[0-9]+$`)
-
-func hasBundleBrowser(man Manifest, owner string) bool {
-	for _, component := range man.Components {
-		if component.ID != "browser" {
-			continue
-		}
-		if chromiumRevision.MatchString(component.Version) {
-			browser := browserRevisionPath(pipelineRoot+"/browsers", component.Version)
-			return isExecutable(browser) && checkOwnerCommand(owner, "checking installed Chromium", nil, browser, "--version") == nil
-		}
-		// Older manifests versioned the browser archive with the release tag.
-		record, err := loadRecord()
-		if err == nil && record.Release == man.Release && record.Components["browser"] == component.Version {
-			for _, candidate := range glob(pipelineRoot + "/browsers/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell") {
-				if isExecutable(candidate) && checkOwnerCommand(owner, "checking installed Chromium", nil, candidate, "--version") == nil {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func browserRevisionPath(root, revision string) string {
-	return filepath.Join(root, revision, "chrome-headless-shell-linux64", "chrome-headless-shell")
-}
-
-func isExecutable(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
 func parseOSRelease(text string) (pretty, family string) {
@@ -249,13 +214,4 @@ func exists(path string) bool {
 func glob(pattern string) []string {
 	m, _ := filepath.Glob(pattern)
 	return m
-}
-
-func lookAny(names ...string) bool {
-	for _, n := range names {
-		if _, err := exec.LookPath(n); err == nil {
-			return true
-		}
-	}
-	return false
 }

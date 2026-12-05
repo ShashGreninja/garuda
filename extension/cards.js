@@ -25,11 +25,12 @@ function resultCard(m) {
 }
 
 function rateCard(d) {
-    const c = engineCard("Indicative exchange rate");
+    const market = d.rate_kind === "market_reference";
+    const c = engineCard(market ? "Market reference" : "Indicative exchange rate");
     c.body.append(
-        row("Quote", `${d.amount_in} ${d.base} ≈ ${d.amount_out} ${d.quote}`),
-        row("Effective rate", `${d.effective_rate} ${d.quote} per ${d.base}`),
-        row("Source", d.source),
+        row(market ? "Estimate" : "Quote", `${d.amount_in} ${d.base} ≈ ${d.amount_out} ${d.quote}`),
+        row(market ? "Reference rate" : "Effective rate", `${d.effective_rate} ${d.quote} per ${d.base}`),
+        row("Source", market ? "Kraken" : d.source),
         row("Fetched", d.fetched_at)
     );
     return c;

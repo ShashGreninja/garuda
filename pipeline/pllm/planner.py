@@ -10,13 +10,13 @@ What it sees (all trusted or masked):
 - the masked conversation (user messages and its own earlier replies; never a
   program's results, which go to the user only).
 
-It is called once per message, with one retry for invalid Python syntax. Its output is validated (JSON Schema,
-then the pydantic model below) and handed to the interpreter; it is never
-called again for that message.
+It is called once per message, with one retry when a program fails the interpreter's static checks.
+Its output is validated against JSON Schema and the Pydantic model below before interpretation.
 """
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
@@ -29,8 +29,15 @@ from ..core import schemas
 from ..core.errors import PipelineError
 from ..core.paths import PIPELINE_DIR
 from ..core.security.vault import CloudMasker
+from ..devtools.flowtrace import point
+from ..interpreter.runtime import check
+from ..interpreter.values import ScriptError
+from .batch import expand_shared_payment
 
-SYSTEM = (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+SYSTEM, _, FINAL_SCOPE_CHECK = (
+    (PIPELINE_DIR / "pllm" / "prompts" / "system.txt").read_text(encoding="utf-8")
+    .partition("\n\nFINAL SCOPE CHECK\n")
+)
 OUTPUT_SCHEMA = "pllm/output.llm.json"
 
 
@@ -67,7 +74,7 @@ def payment_support(assets: list[str]) -> str:
 
 
 def capabilities(assets: list[str]) -> str:
-    return ("rate lookup supports ETH, USDC, and USDT on Sepolia; a usable pool quote is required. "
+    return ("Market reference rates cover ETH, USDC, and USDT on any supported testnet. "
             f"{payment_support(assets)} A supported rate does not imply that an asset can be paid or sent.")
 
 
@@ -135,38 +142,60 @@ class Planner:
         self.schema = schemas.load(OUTPUT_SCHEMA)
 
     def system_prompt(self, ctx: PlannerContext) -> str:
-        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}"
+        return f"{SYSTEM}\n\n{render()}\n\n{ctx.block()}\n\nFINAL SCOPE CHECK\n{FINAL_SCOPE_CHECK}"
 
     def plan(self, memory: list[BaseMessage], message: str, ctx: PlannerContext) -> PlannerResult:
-        import ast
-
         masker = CloudMasker(wallet_names=ctx.wallets, payee_names=[p["name"] for p in ctx.payees])
         msgs = [*memory, HumanMessage(message)]
-        result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), msgs, self.schema, masker=masker)
-        try:
-            out = PllmOutput.model_validate(result.data)
-        except ValidationError as exc:
-            first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
-            raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
-        if out.script:
-            fixed = unescape_script(out.script)
-            if fixed != out.script:
-                out = out.model_copy(update={"script": fixed})
+        system = self.system_prompt(ctx)
+        for attempt in range(2):
+            result = self.gateway.invoke_json("pllm", system, msgs, self.schema, masker=masker)
             try:
-                ast.parse(out.script)
-            except SyntaxError:
-                # Retry syntax only, before any interpreter execution or engine result.
-                retry = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
-                    content="Your program was not valid Python syntax. Return the complete corrected JSON; preserve the user's requested assets and amounts.")]
-                result = self.gateway.invoke_json("pllm", self.system_prompt(ctx), retry, self.schema, masker=masker)
-                try:
-                    out = PllmOutput.model_validate(result.data)
-                except ValidationError as exc:
-                    first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
-                    raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
-                if out.script:
-                    out = out.model_copy(update={"script": unescape_script(out.script)})
+                out = PllmOutput.model_validate(result.data)
+            except ValidationError as exc:
+                first = exc.errors(include_input=False, include_url=False)[0].get("msg", "invalid")
+                raise PipelineError("E_PLAN_REJECTED", detail=first.removeprefix("Value error, ")) from None
+            if not out.script:
+                break
+            out = out.model_copy(update={"script": unescape_script(out.script)})
+            if needs_cap_question(out.script, memory, message):
+                point("pllm", "Asked for a recurring cap the user never gave")
+                out = PllmOutput(kind="chat", reply=CAP_QUESTION)
+                break
+            try:
+                tree = check(out.script)
+            except ScriptError as exc:
+                detail = f"line {exc.line}: {exc.detail}" if exc.line else exc.detail
+                if attempt:
+                    raise PipelineError(exc.code, detail=detail) from None
+                msgs = [*msgs, AIMessage(content=json.dumps(result.data)), HumanMessage(
+                    content=f"The interpreter rejected your program ({detail}). Return the complete corrected JSON. "
+                            "Preserve the user's requested recipients, assets and amounts.")]
+            else:
+                script = expand_shared_payment(out.script, tree, message)
+                if script != out.script:
+                    out = out.model_copy(update={"script": script})
+                break
         return PlannerResult(out, result.model, result.backend)
+
+
+CAP_QUESTION = ("What's the most a single payment may ever be? Give one cap per payee, "
+                "at least the amount, or say same as the amount.")
+_RECURRING = re.compile(r"\brecurring\s*\(")
+# shortcut: a word list, not a parse of the cap; widen it if users phrase caps in ways it misses.
+_CAP_WORDS = re.compile(r"\b(caps?|capped|at most|max|maximum|limit|up to|no more than|not more than|"
+                        r"ceiling|same)\b", re.IGNORECASE)
+
+
+def needs_cap_question(script: str, memory: list[BaseMessage], message: str) -> bool:
+    """A recurring payment's cap must come from the user (pipeline D144). Models copy the amount
+    into it, so code asks instead, unless the user named a cap or is answering this question."""
+    if not _RECURRING.search(script):
+        return False
+    said = [message, *(m.content for m in memory if isinstance(m, HumanMessage))]
+    if any(_CAP_WORDS.search(str(t)) for t in said):
+        return False
+    return not any(isinstance(m, AIMessage) and CAP_QUESTION in str(m.content) for m in memory)
 
 
 def unescape_script(script: str) -> str:

@@ -232,6 +232,9 @@ func main() {
 		if err := markInstallComplete(); err != nil {
 			fail(err)
 		}
+		if exists(castDir + "/anvil") {
+			fmt.Println("Local test chain: run `garuda anvil` in another terminal, then choose /network anvil in the wallet.")
+		}
 		agents, err := runHarnessUI()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Agent setup did not finish.", err)
@@ -243,7 +246,7 @@ func main() {
 		if connected {
 			fmt.Println("Done.")
 		} else {
-			fmt.Println("Done. Open a new terminal and run: wallet")
+			fmt.Println("Done. Open a new terminal and run: garuda")
 		}
 	}
 }
@@ -355,7 +358,7 @@ func uninstallPlan(demo bool) string {
 	for _, s := range []string{
 		InstallRoot + " (Ollama, its models, zkAPI)",
 		pipelineRoot + " (the pipeline, Python, the classifiers, the browser)",
-		"/usr/local/bin/policy-engine, wallet, wallet-host, wallet-mcp, cast, zkapi-clientd, zkapi-walletd",
+		"/usr/local/bin/garuda, policy-engine, wallet, wallet-host, wallet-mcp, cast, zkapi-clientd, zkapi-walletd",
 		"the policy-engine service",
 		"the extension's native-host registrations",
 	} {
@@ -366,7 +369,7 @@ func uninstallPlan(demo bool) string {
 		"/var/lib/policy-engine: your store, history and keystores",
 		"the policy-engine user and pe-clients group, which own that data",
 		"~/.config/wallet: model settings and API keys",
-		"LibreOffice, Tesseract, Tor and the Vulkan runtime (they belong to your distribution)",
+		"Tesseract, Tor and the Vulkan runtime (they belong to your distribution)",
 	} {
 		b.WriteString(sAccent.Render("  ✓ ") + sText.Render(s) + "\n")
 	}

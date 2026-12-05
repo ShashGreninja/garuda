@@ -242,9 +242,18 @@ func (in *Installer) packages(names string) error {
 		pkgs[i] = p
 	}
 	if in.Family == "deb" {
-		return run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
+		err := run("env", append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
+		if err == nil {
+			// The .debs are installed; the cached copies only take disk on a small guest.
+			_ = run("apt-get", "clean")
+		}
+		return err
 	}
-	return run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
+	err := run("dnf", append([]string{"install", "-y", "-q"}, pkgs...)...)
+	if err == nil {
+		_ = run("dnf", "clean", "packages")
+	}
+	return err
 }
 
 func pick(family string, alts []string) (string, error) {
@@ -495,7 +504,20 @@ func markInstallComplete() error {
 	}
 	r.State = "complete"
 	r.Installed = time.Now().UTC().Format(time.RFC3339)
-	return writeRecord(r)
+	if err := writeRecord(r); err != nil {
+		return err
+	}
+	return removeStagedArchives()
+}
+
+// removeStagedArchives drops the release files the install staged. They are kept while an
+// interrupted install can still be resumed; once it is complete they only duplicate what is
+// already unpacked.
+func removeStagedArchives() error {
+	if downloads == "" {
+		return nil
+	}
+	return os.RemoveAll(downloads)
 }
 
 func writeRecord(r Record) error {

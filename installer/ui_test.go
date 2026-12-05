@@ -63,10 +63,6 @@ func TestFlowToDone(t *testing.T) {
 	if m.plan.QLLM != "local" {
 		t.Fatal("r must restore the recommendation")
 	}
-	m = press(m, "down", "down", "right") // Select Quick from the install-profile row.
-	if m.plan.Office != "skip" {
-		t.Fatalf("office = %s", m.plan.Office)
-	}
 
 	m = press(m, "enter")
 	if m.screen != scPrivacy {
@@ -76,11 +72,6 @@ func TestFlowToDone(t *testing.T) {
 	m = press(m, "left", "enter")
 	if m.screen != scInstall || m.plan.Privacy != "regular" {
 		t.Fatalf("screen %d privacy %s", m.screen, m.plan.Privacy)
-	}
-	for _, s := range m.steps {
-		if strings.Contains(s.label, "LibreOffice") {
-			t.Fatal("LibreOffice was skipped on the map but is still installed")
-		}
 	}
 	w, h := lipgloss.Width(m.viewInstall()), lipgloss.Height(m.viewInstall())
 	for i := 0; i < 10000 && m.screen == scInstall; i++ {
@@ -96,31 +87,22 @@ func TestFlowToDone(t *testing.T) {
 	t.Log("\n" + m.View())
 }
 
-// regression: policy-engine D249
-func TestFullAndQuickInstallProfiles(t *testing.T) {
+// regression: policy-engine D258
+func TestBrowserInstallFollowsDetection(t *testing.T) {
 	for _, installed := range []bool{false, true} {
 		s := sys(4, true)
-		s.Has["soffice"], s.Has["browser"] = installed, installed
+		s.Has["browser"] = installed
 		m := started(t, s)
 		want := "install"
 		if installed {
 			want = "present"
 		}
-		if m.plan.Office != want || m.plan.Browser != want {
-			t.Fatalf("Full with installed=%v: %+v", installed, m.plan)
+		if m.plan.Browser != want {
+			t.Fatalf("browser = %s with installed=%v, want %s", m.plan.Browser, installed, want)
 		}
 		selected := ids(m.selected())
-		if selected["libreoffice"] != !installed || selected["browser"] != !installed || selected["browser-libs"] != !installed {
-			t.Fatalf("Full selected wrong components with installed=%v: %v", installed, selected)
-		}
-		m = press(m, "down", "down", "right")
-		selected = ids(m.selected())
-		if selected["libreoffice"] || selected["browser"] || selected["browser-libs"] || !selected["core"] {
-			t.Fatalf("Quick selected wrong components: %v", selected)
-		}
-		m = press(m, "left")
-		if m.plan.Office != want || m.plan.Browser != want {
-			t.Fatalf("switching back to Full did not restore %s: %+v", want, m.plan)
+		if selected["browser"] != !installed || selected["browser-libs"] != !installed {
+			t.Fatalf("selected %v with installed=%v", selected, installed)
 		}
 	}
 }

@@ -723,6 +723,13 @@ fn daemon_end_to_end() {
         "Sent 0.01 ETH to vinay from savings on anvil, for new1. \
          vinay has 0.09 ETH of the 0.1 ETH weekly cap left."
     );
+    // The same facts as fields, for a client's batch table.
+    assert_eq!(data["txs"][0]["payee"], "vinay");
+    assert_eq!(data["txs"][0]["amount"], "0.01 ETH");
+    assert_eq!(
+        (&data["payer"], &data["network"]),
+        (&json!("savings"), &json!("anvil"))
+    );
     let hash = data["txs"][0]["tx_hash"].as_str().unwrap().to_string();
     let (_, _, tx) = done(c.query(Query::Tx { hash: hash.clone() }));
     assert_eq!(tx["transaction"]["tags"], json!(["new1"]));

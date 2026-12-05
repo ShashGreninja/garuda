@@ -79,6 +79,8 @@ CHECK = {
     "hint": lambda v: v is None or (isinstance(v, str) and len(v) <= 2000),
     "path": lambda v: isinstance(v, str) and 0 < len(v) <= 4096,
     "name": lambda v: isinstance(v, str) and len(v) <= 255,
+    "private": lambda v: type(v) is bool,
+    "handle": lambda v: isinstance(v, str) and re.fullmatch(r"\$doc[1-9][0-9]{0,5}", v) is not None,
     "level": lambda v: v in LEVELS,
     "role": lambda v: v in ("pllm", "qllm"),
     "which": lambda v: v in ("primary", "fallback"),
@@ -103,7 +105,7 @@ FIELDS = {
     "turn": ({"id", "segments"}, {"hint", "trace"}),
     "agent": ({"id", "script", "user_text", "agent_name"}, {"trace"}),
     "attach": ({"id", "path"}, {"name", "private"}),
-    "detach": ({"id"}, set()),
+    "detach": ({"id"}, {"handle"}),
     "clear": ({"id"}, set()),
     "safety": ({"id", "level"}, set()),
     "ping": ({"id", "role", "which"}, set()),
@@ -383,7 +385,7 @@ class Server:
         self.send({"type": "attached", "re": rid, "handle": handle, "band": band})
 
     def on_detach(self, rid: str, msg: dict) -> None:
-        self.session.remove_documents()
+        self.session.remove_documents(msg.get("handle"))
         self.send({"type": "ok", "re": rid})
 
     def on_clear(self, rid: str, msg: dict) -> None:

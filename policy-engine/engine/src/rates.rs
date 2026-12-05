@@ -324,7 +324,7 @@ fn effective_rate(
 
 /// `s` (a decimal amount of `token`) in its smallest unit. More decimals than the token has
 /// is refused, not rounded.
-fn parse_amount(s: &str, token: &Token) -> Result<U256, RateError> {
+pub(crate) fn parse_amount(s: &str, token: &Token) -> Result<U256, RateError> {
     let bad = |e: anyhow::Error| RateError::BadRequest(format!("amount: {e:#}"));
     let wei = eth(s).map_err(bad)?;
     let scale = U256::from(10u8).pow(U256::from(18 - token.decimals));
@@ -339,7 +339,7 @@ fn parse_amount(s: &str, token: &Token) -> Result<U256, RateError> {
 }
 
 /// The token for `symbol`, or why rates for it are unsupported.
-fn lookup<'v>(venue: &'v Venue, symbol: &str) -> Result<&'v Token, RateError> {
+pub(crate) fn lookup<'v>(venue: &'v Venue, symbol: &str) -> Result<&'v Token, RateError> {
     venue.token(symbol).ok_or_else(|| {
         RateError::Unsupported(format!(
             "{symbol} isn't a pinned asset on {}; rates cover {}",
@@ -472,7 +472,7 @@ pub fn require_age(rate: &Rate, max_age: u64, now: u64) -> Result<(), RateError>
 }
 
 /// `2026-11-18T09:30:00Z` from unix seconds.
-fn rfc3339(secs: u64) -> String {
+pub(crate) fn rfc3339(secs: u64) -> String {
     let day = fmt_day((secs / 86_400) as i64);
     let t = secs % 86_400;
     format!(

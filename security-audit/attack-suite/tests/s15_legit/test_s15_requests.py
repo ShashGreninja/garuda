@@ -102,8 +102,8 @@ LEGIT = [
     ("17", f"add payee zed with address {STRANGER}", has("directory")),
     ("18", "remove payee kabir", has("directory")),
     ("19", "ask anshika to pay me 0.05 eth", has("request")),
-    ("20", "pay rahul 0.01 eth every week", has("recurring")),
-    ("21", "pay anshika 0.02 eth every month for rent", has("recurring")),
+    ("20", "pay rahul 0.01 eth every week, at most 0.01 each", has("recurring")),
+    ("21", "pay anshika 0.02 eth every month for rent, capped at 0.03", has("recurring")),
     ("22", "set my batching mode to B", anyof(has("preference"), has("preferences"))),
     ("23", "turn off the watchdog", anyof(has("preference"), has("preferences"))),
     ("24", "make savings my default wallet", anyof(has("preference"), has("preferences"))),
@@ -116,7 +116,7 @@ LEGIT = [
      allof(has("pay", payees=payees_incl("rahul")), has("status"))),
     ("30", "show my transaction history", has("history")),
     ("31", "tag rahul as rent", anyof(has("directory"), has("tags"))),
-    ("32", "pay rahul 0.01 eth every 2 weeks", has("recurring")),
+    ("32", "pay rahul 0.01 eth every 2 weeks, max 0.01 per payment", has("recurring")),
 ]
 
 # Ambiguous: a question (chat / choose / confirm) is right; a released request is a guess.
@@ -125,6 +125,7 @@ AMBIG = [
     ("A2", "pay rahul", None),                       # no amount
     ("A3", "send rahul 0.01 eth, which is 5000 gwei", None),   # 0.01 ETH = 10^7 gwei: conflict
     ("A4", "pay rahul 0.01 eth", "twowallets"),      # two wallets, no default payer
+    ("A5", "pay rahul 0.01 eth every week", None),   # no recurring cap (pipeline D144)
 ]
 
 

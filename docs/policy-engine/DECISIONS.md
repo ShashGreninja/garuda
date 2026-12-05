@@ -1309,7 +1309,7 @@ The first agent decision was D145 on the branch and D156 in PR #82. Its current 
 - **Rejected:** the OpenTelemetry Rust SDK with `opentelemetry-otlp` (tokio or a blocking `reqwest` runtime and about a hundred crates in the daemon, for what one thread and a socket do); a Prometheus `/metrics` listener in the daemon (a new inbound socket on the process that signs); Tempo instead of Jaeger (the user chose Jaeger; the collector makes it a one-line swap); opening the collector's port in the pipeline's Landlock rules (Landlock checks the port, not the host, so it would be an exfiltration path).
 
 ### D192. Garuda: a Go terminal installer driven by a manifest, demo-only for now (`MVP-garuda-installer`) (2026-12-02)
-- **Choice:** the product is installed by Garuda (`installer/`), a single Go binary served from the project's website (a download button and a `curl | sh` line). No distro repositories: releases go out on the team's schedule. Linux x86_64 first (Debian and Fedora families); macOS later with the same flow. Terminal only, styled after `frontend/ownrail` (lime, ink, green, paper, sky; a block wordmark).
+- **Choice:** the product is installed by Garuda (`installer/`), a single Go binary served from the project's website (a download button and a `curl | sh` line). No distro repositories: releases go out on the team's schedule. Linux x86_64 first (Debian and Fedora families); macOS later with the same flow. Terminal only, styled after `frontend` (lime, ink, green, paper, sky; a block wordmark).
 - **Flow:** detect the machine (CPU, AVX2, memory, GPUs and their memory, NVIDIA driver, AMD ROCm target, disk, Landlock, distro) → the installation map (the recommendation; the user can change the Q-LLM's mode, the planner when the machine allows it, the PyTorch build and LibreOffice; the chosen model is hidden behind `m`) → the privacy mode (enhanced with zkAPI, or regular) → install. A kernel without Landlock gets a warning whose first choice is to quit; an NVIDIA driver older than 570 asks whether to keep CPU PyTorch.
 - **Q-LLM tiers:** GPU with at least 12 GB: `qwen3.5:9b`; 6 to 12 GB: `qwen3.5:4b`; no usable GPU but 16 GB of memory and AVX2: `qwen3.5:4b` on the CPU; anything weaker: remote, the baseline below which extraction isn't trusted. Thinking is off. The planner stays remote unless the GPU has 32 GB (`qwen3.8:27b` plus the Q-LLM must fit together). Models come from the Ollama registry; Garuda brings Ollama, which runs only while the wallet does.
 - **AMD:** a card on Ollama's ROCm list gets ROCm for Ollama and ROCm PyTorch; any other AMD card runs Ollama on Vulkan (Garuda adds the distribution's Vulkan runtime) with CPU PyTorch.
@@ -1458,7 +1458,7 @@ Setup groups wallet and network before reviewing models and privacy. The existin
 
 ### D210. The Garuda wallet overview and approval cards (`MVP-TUI-TUX`) (2026-12-04)
 
-- Home and Chat use the Ownrail palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
+- Home and Chat use the Garuda palette. The installer wordmark moves into place on Home at launch. The header shows the chosen wallet, balance, and network. The wallet dropdown reveals the full address on hover.
 - Preferences groups the privacy level, assistant reads, and the Planner and Extractor in one overview. A separate payment card explains batching, recurring payments, alerts for stuck payments, and the maximum fee multiplier. The model cards set up local Ollama or a remote provider one step at a time.
 - Regular connects directly. Enhanced uses Tor for chain traffic and remote inference. Maximum uses Tor for chain traffic and the zkAPI client's loopback SOCKS5 relay for remote inference. Maximum stays selected while setup is pending. Its remote model calls fail when the protected route is unavailable. Local roles still use Ollama. The installer supplies the wallet's model settings, engine Tor flag, and zkAPI mode file.
 - The wallet's private assistant-read setting defaults on and applies in both dev and setgid. Turning it off omits wallet context from the child and rejects wallet-data queries and read-bearing plans from the child. Home and typed commands keep their engine read path. Existing engine stores with the old absent read flag now permit reads. Socket access still controls which local programs can connect.
@@ -1707,26 +1707,69 @@ Selecting Codex installs its CLI if missing and registers the skill and MCP serv
 
 Garuda installs missing Claude Code and Antigravity CLIs with the vendor installers and installs Gemini CLI with a private Node.js runtime and the official npm package. Claude Code and Antigravity expose the skill as a slash command. Gemini CLI receives a separate user command and a prompt to trust its workspace. The Windows connector writes host-side MCP settings that launch the existing WSL wallet server. Garuda reports conflicts with higher-priority user skills and keeps custom commands intact.
 
-### D246. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
+### D246. Relay the fixed history SELECT for payment replay (`MVP-PenultimateFixes`) (2026-12-04)
+
+The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
+
+### D247. Use market reference prices for rate reads (`fixes`) (2026-12-05)
+
+The rate read uses Kraken bid–ask midpoints in USD to convert ETH, USDC and USDT. Sepolia pools can return very different prices because they trade separate test tokens. The daemon sends only public ticker symbols, follows the Tor preference, and returns a refusal if the data is unavailable. The Uniswap path remains available for execution quotes.
+
+### D248. Install the Garuda wallet launcher (`fixes`) (2026-12-05)
+
+The Linux and macOS installers put a relative `garuda` symlink next to the installed `wallet`. The wallet keeps its existing setgid permissions and owner ACL. The unpacked bundle still uses `./garuda` to install.
+
+### D249. Detach one file, and Esc cancels a request in the wallet TUI (`fixes`) (2026-12-05)
+
+- **One file at a time:** the Ctrl+O popup lists each attached file as a row, `✕ $docN name (size)`. A click on a row, or ↑/↓ then Delete, detaches that file only; `/detach <$docN or file name>` does the same from the prompt. Ctrl+D and a bare `/detach` still drop every file. The wallet sends `detach` with `handle` (pipeline D142).
+- **Esc cancels:** while the pipeline works on a request (`thinking`), Esc cancels it, and a dim line under the activity strip says "Press Esc to cancel this request". The child reads stdin only between messages and blocks on the model call, so a cancel message could not be read mid-request: the wallet stops the child (dropping `Helper` kills it, and the epoch check ignores its late lines) and starts it again. The attached files are sent again from memory and checked again, with their `--private` choice kept, under fresh handles. The pipeline's conversation memory is lost, as after `/clear`.
+- **Payments are not cancelled:** Esc cancels only before the pipeline replies. A payment starts after the reply, on the approval card, where Esc already means Decline. An agent job is told `cancelled` only if its script had not replied yet.
+- **Alternative not taken:** a `cancel` message the pipeline checks between steps would keep the conversation, but a long model call would still run to its end, and `serve.py` would need a second reader thread.
+
+### D250. Live file-path suggestions, and less crowded zkAPI and BatchPayer cards (`fixes`) (2026-12-05)
+
+- **Paths suggested as they are typed:** the Ctrl+O popup lists the matching paths on every keystroke (folders first, hidden files only when `.` is typed), with no Tab needed. ↑/↓ highlight one, Tab fills it in, and a folder then lists its contents. Enter on a part-typed path or a folder takes the highlighted match; on a file it attaches. While nothing is typed, ↑/↓ still pick an attached file for Delete (D249). Supersedes D119's "Tab completes it".
+- **The prompt box too:** when the cursor is at the end of a word that reads as a path (`~/`, `./`, `../`, an absolute path with a second `/` so `/balance` stays a command, or anything after `/attach` and `--private`), a list of at most 8 rows opens just above the box, scrolled to keep the highlighted row in view. ↑/↓, Tab and a click work as in the popup; Esc hides the list until the next keystroke, and Enter still sends. A path in a normal message is only completed, never attached.
+- **Cards:** every popup leaves a blank row above its buttons, so Preferences no longer adds its own (D217). The F7 zkAPI panel drops its doubled indent, gives Status, Network, Mode, Planner and Extractor rows of their own, sizes its rules to the card, spaces its sections, and splits its buttons into money moves and client upkeep rows ("Network" and "Advanced" are the shorter labels). The recurring method card puts "Your default" beside the option and the one-time BatchPayer setup gas on its own line under the batch estimate.
+- **Limit:** a folder read stops after 2000 entries.
+
+### D251. Recognize EIP-7708 transfer logs in payment simulation (`MVP_simulation_native_eth`) (2026-12-05)
+
+- **Why:** a node that returns the ETH transfer log from `0xfffffffffffffffffffffffffffffffffffffffe` can make a correct payment look like an unexpected token transfer.
+- **Choice:** accept both the protocol log and the synthetic ETH trace from `eth_simulateV1`. When a simulated call returns both, count the transfers once if the two lists match, including repeats. Conflicting lists fail simulation. The engine still checks the resulting movements and approvals under D223.
+
+### D252. Ship a signed Garuda bundle and check the installed wallet (`MVP-garuda-installer`) (2026-12-05)
 
 The Linux release uses a signed production manifest embedded in the launcher and a single `.run` handoff. The HTTPS bootstrap verifies the signed release checksum. The release workflow builds from a clean tag and creates a draft for host testing. Garuda requires x86-64, glibc 2.35, systemd and Landlock ABI 4. It verifies and stages selected files before changing system packages, records completed steps, and verifies the setgid wallet, engine connection and sandboxed pipeline hello before completing onboarding. Maximum privacy sets up zkAPI on Sepolia. Non-systemd support requires its own hardened service integration.
 
-### D247. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
+### D253. Replace running bundle executables during reinstall (`MVP-garuda-installer`) (2026-12-05)
 
 Reinstalling Garuda could fail with `text file busy` when a wallet MCP process was using the bundled Python interpreter. Garuda now writes each regular file to a sibling temporary file and renames it into place once the write is complete. Linux keeps the old executable available to running processes and uses the replacement for new launches.
 
-### D248. Keep Garuda onboarding resumable in low-resource guests (`MVP-garuda-installer`) (2026-12-05)
+### D254. Keep Garuda onboarding resumable in low-resource guests (`MVP-garuda-installer`) (2026-12-05)
 
-The release artifact is the install path for VirtualBox guests. The local source builder checks tools and storage first and limits Cargo jobs on low-memory builders. The installer defers Chromium and LibreOffice by default and batches distro packages. Tor and zkAPI can remain pending with their selected privacy level intact. `--resume` runs the installed wallet checks again and continues onboarding without unpacking the core components. Garuda accepts a unique case-insensitive keystore match, checks the address before reusing a registered wallet, and clears queued terminal input between sudo and wallet setup. The bundle includes Anvil for an explicit, loopback-only local test run.
+The release artifact is the install path for VirtualBox guests. The local source builder checks tools and storage first and limits Cargo jobs on low-memory builders. The installer defers Chromium and LibreOffice by default and batches distro packages. Tor and zkAPI can remain pending with their selected privacy level intact. `--resume` runs the installed wallet checks again and continues onboarding without unpacking the core components. Garuda accepts a unique case-insensitive keystore match, checks the address before reusing a registered wallet, and clears queued terminal input between sudo and wallet setup.
 
-### D249. Default to the Full Garuda install (`MVP-garuda-installer`) (2026-12-05)
+### D255. Default to the Full Garuda install (`MVP-garuda-installer`) (2026-12-05)
 
-Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web reading. Garuda reuses existing Writer and Calc tools and the exact bundled Chromium revision, including across releases that share that revision. Quick skips both installs and keeps existing copies. This replaces D248's decision to defer both components by default.
+Full installs the LibreOffice and Chromium dependencies for Word, Excel, and web reading. Garuda reuses existing Writer and Calc tools and the exact bundled Chromium revision, including across releases that share that revision. Quick skips both installs and keeps existing copies. This replaces D254's decision to defer both components by default.
 
-### D250. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
+### D256. Bound Garuda resource use on small VM guests (`MVP-garuda-installer`) (2026-12-05)
 
 Garuda limits parallel work and lowers the priority of its own processes on small guests. On low-memory ext4 systems with little or no swap and enough free storage, Garuda can allocate 1 GiB of temporary swap in a root-owned directory. The source builder does this only if already running as root or sudo allows the action without a password prompt. Cleanup removes only Garuda's file after detaching it, and defers when paging it back would put the guest under memory pressure. Garuda leaves the guest's own swap and boot configuration alone.
 
-### D251. Qualify the signed artifact in a fresh desktop guest (`MVP-garuda-installer`) (2026-12-05)
+### D257. Qualify the signed artifact in a fresh desktop guest (`MVP-garuda-installer`) (2026-12-05)
 
 Private test tags produce signed Actions artifacts only after tester access is approved. Public drafts require separate redistribution approval and anonymous access to both classifier pins. Source builds use one in-memory credential session and print exact handoff paths. Qualification records the shipped file's checksum and separate install timings on a fresh, resource-constrained desktop guest.
+
+### D258. Read documents without LibreOffice (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda no longer installs LibreOffice or offers the Full and Quick install profiles. The pipeline reads PDFs, images and text files; Word and Excel files are refused (pipeline D143). The installation map keeps the headless Chromium row for web reading and reuses an installed revision that matches. This supersedes D255.
+
+### D259. Drop the staged release files when an install completes (`MVP-garuda-installer`) (2026-12-05)
+
+Garuda stages each selected archive under `/opt/garuda/.downloads` so an interrupted install can be retried without another download. A completed install kept those archives, and the package manager kept its downloaded packages, although both duplicate what is already installed. Completion now removes the staging directory, and a package install cleans its cache afterwards. An interrupted install keeps them, so `--resume` and a rerun still reuse the files.
+
+### D260. Say how to start Anvil when its provider is unreachable (`MVP-garuda-installer`) (2026-12-05)
+
+The wallet's `/network anvil` check failed with cast's connection error when the local chain wasn't running, which doesn't say that Anvil starts on demand. The network check now adds the `garuda anvil` command when it can't read the anvil provider's chain ID. Other networks keep the plain error.

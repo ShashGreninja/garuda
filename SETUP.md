@@ -1,17 +1,31 @@
 # Setup
 
-This guide takes a fresh Linux machine to a working wallet. It also covers what to do when setup goes wrong, up to wiping everything and starting again.
+## Install with Garuda on Linux
 
-For an installer on Linux or WSL 2, see the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md). The sections below cover building and setting up the wallet from source.
+The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
 
-There are two ways to run the wallet:
+On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
+
+If you already have the bundle, replace `RELEASE` with the suffix in its filename and run:
+
+```sh
+tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
+```
+
+Follow the installer prompts. When setup finishes, run `wallet` and follow the [first-run instructions](#6-first-run-in-the-wallet).
+
+## macOS
+
+The macOS installer bundle is coming soon.
+
+## Build from source
+
+Follow sections 1 to 3 before running the demo or setting up the service manually. The later sections cover first run, troubleshooting, and resetting the installation.
 
 | Way | Root needed | What it's for |
 |---|---|---|
 | [The demo](#4-path-a-the-demo-no-root) | No | Trying it out. Everything runs as you, in a temporary folder that is deleted when the wallet closes. |
 | [The service](#5-path-b-the-service) | Yes, once | Daily use. The policy engine runs as its own OS user under systemd, so your programs can't read its store, history or keystores. |
-
-Do sections 1 to 3 either way.
 
 ## 1. What you need
 
@@ -24,7 +38,7 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 | A C compiler (`gcc`) | Rust links with it | Yes |
 | uv | Installs the Python pipeline and Python 3.14 | For the AI part. Without it the wallet answers with its rule-based mock only. |
 | Ollama | Runs a local model | Used by the default extractor. Install it if either role uses a local model. |
-| `tesseract`, LibreOffice Writer and Calc | Read attached PDFs, images, docx and xlsx | Only for attachments other than `.txt`, `.md` and `.csv` |
+| `tesseract` | Read attached PDFs and images | Only for attachments other than `.txt`, `.md` and `.csv` |
 | `acl` (`setfacl`) | Restricts the wallet binary to you | Only for the service in `setgid` mode |
 
 ### System packages
@@ -32,13 +46,13 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 Fedora:
 
 ```sh
-sudo dnf install -y gcc git curl acl tesseract libreoffice-writer libreoffice-calc
+sudo dnf install -y gcc git curl acl tesseract
 ```
 
 Debian or Ubuntu:
 
 ```sh
-sudo apt install -y build-essential git curl acl tesseract-ocr libreoffice-writer libreoffice-calc
+sudo apt install -y build-essential git curl acl tesseract-ocr
 ```
 
 ### Rust

@@ -57,7 +57,7 @@ func TestSelect(t *testing.T) {
 	m, _ := LoadManifest(demoManifest)
 
 	gpu := ids(m.Select(Recommend(sys(16, true, nv(12282, "575.64"))).Facts("rpm")))
-	for _, want := range []string{"core", "zkapi", "ollama", "qllm-9b", "libreoffice", "browser"} {
+	for _, want := range []string{"core", "zkapi", "ollama", "qllm-9b", "browser"} {
 		if !gpu[want] {
 			t.Errorf("12 GB NVIDIA plan is missing %s", want)
 		}

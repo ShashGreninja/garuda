@@ -97,7 +97,7 @@ PIPELINE_LIVE_TESTS=1 uv run pytest pipeline/tests/live       # real models
 | [`pipeline/`](pipeline/) | The CaMeL pipeline: planner, Q-LLM, interpreter, release gate, document readers, injection checks |
 | [`schemas/`](schemas/) | JSON Schemas internal to the pipeline |
 | [`pipeline-outputs/`](pipeline-outputs/) | Example requests the engine must accept (`valid/`) or reject (`invalid/`) |
-| [`frontend/ownrail/`](frontend/ownrail/) | The project's website (Astro). It isn't part of the wallet |
+| [`frontend/`](frontend/) | The project's website (Astro). It isn't part of the wallet |
 | [`docs/`](docs/) | The contracts between the parts, [FEATURES.md](docs/FEATURES.md), and each component's architecture, decisions, issues and known limits |
 
 The parts talk through three documented contracts: the request format ([PIPELINE-OUTPUT.md](docs/PIPELINE-OUTPUT.md)), the engine socket ([ENGINE-SOCKET.md](docs/ENGINE-SOCKET.md)) and the wallet ↔ pipeline protocol ([PIPELINE-STDIO.md](docs/PIPELINE-STDIO.md)). What isn't protected yet is written down in each `INADEQUACIES.md`.

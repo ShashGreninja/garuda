@@ -75,12 +75,12 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
         FieldSpec("starts", "free", "first payment date YYYY-MM-DD, not in the past", many=True, untrusted="confirm"),
         FieldSpec("every", "free", "\"day\", \"week\" or \"month\"", many=True),
         FieldSpec("counts", "amount", "number of payments in total (integer >= 1)", many=True),
-        FieldSpec("caps", "amount", "most one deduction may ever be, >= the amount (use the amount if the user gave none)", many=True, untrusted="confirm"),
+        FieldSpec("caps", "amount", "most one deduction may ever be, >= the amount, exactly as the user gave it; never assume one (ask in chat if the user gave none)", many=True, untrusted="confirm"),
         FieldSpec("method", "free", "\"7702\" (default, payees collect) or \"batch_payer\" (paid from a deposit)", required=False),
         FieldSpec("deposit_cycles", "amount", "batch_payer only: cycles to deposit now", required=False),
         FieldSpec("align_days", "free", "batch_payer only: 0-31", required=False),
         FieldSpec("skip_missed", "free", "batch_payer only: bool", required=False),
-    ), 'recurring(payees=["netflix"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.01"])', payer=True),
+    ), 'recurring(payees=["netflix"], amounts=["0.01"], starts=["2026-12-01"], every=["month"], counts=[12], caps=["0.02"])', payer=True),
     IntentSpec("directory", "action", "live", "Change saved payees and tags (user approves; some need the policy password).", (
         FieldSpec("changes", "directory", "list of change objects (below)", many=True),
     ), 'directory(changes=[{"change": "payee_add", "name": "vinay", "address": "<ADDR_1>", "weekly_cap": "0.5"}])'),
@@ -186,7 +186,7 @@ INTENTS: dict[str, IntentSpec] = {s.name: s for s in (
     IntentSpec("insight", "read", "live", "Answer a question about past payments with ONE SQLite SELECT over the tables in ENGINE SCHEMA.", (
         FieldSpec("sql", "free", "one SELECT; sum amounts with amount_gwei"),
     ), 'insight(sql="SELECT COUNT(*) FROM transactions")'),
-    IntentSpec("rate", "read", "live", "Indicative Sepolia pool quote for ETH, USDC, or USDT, including fee and price impact. The engine may refuse a quote when pools disagree or have no usable liquidity. Never substitute another asset.", (
+    IntentSpec("rate", "read", "live", "Market reference conversion between ETH, USDC, and USDT. The engine fetches the prices. Never substitute another asset.", (
         FieldSpec("base", "typed", "asset symbol the user requested"), FieldSpec("quote", "typed", "asset symbol the user requested"),
         FieldSpec("amount", "amount", "amount of base to quote; leave it out for the default size (0.01 ETH, 10 USDC or 10 USDT)", required=False),
     ), 'rate(base="ETH", quote="USDC")'),
@@ -226,7 +226,7 @@ class ToolSpec:
 
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in (
     ToolSpec("parse_document", 'parse_document("$doc1")', "Doc",
-             "An attached file ($docN: pdf, docx, xlsx, image, txt, md, csv) or pasted text ($pasteN), "
+             "An attached file ($docN: pdf, image, txt, md, csv) or pasted text ($pasteN), "
              "already OCR'd and scanned for prompt injection when it came in. Only the lines that passed "
              "are kept. You never see its content.", untrusted_output=True),
     ToolSpec("qllm_extract", 'qllm_extract(doc, "invoice")', "Record (or list of Records if the schema has many=true)",

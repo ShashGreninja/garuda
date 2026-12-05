@@ -305,6 +305,12 @@ mkdir -p "$2" && echo '{}' > "$2/config.json"
 	if err := asUser("bob", binDir+"/wallet"); err == nil {
 		t.Error("bob can run wallet")
 	}
+	if err := asUser("alice", binDir+"/garuda"); err != nil {
+		t.Errorf("alice cannot run garuda: %v", err)
+	}
+	if err := asUser("bob", binDir+"/garuda"); err == nil {
+		t.Error("bob can run garuda")
+	}
 
 	// zkAPI on PATH, and its proof files where zkapi-clientd looks: beside the resolved binary.
 	for _, b := range zkapiLinks {

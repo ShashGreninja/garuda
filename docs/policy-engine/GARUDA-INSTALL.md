@@ -16,7 +16,7 @@ When someone gives you the release file directly, run it with `sh ./garuda-linux
 
 The bootstrap and distribution package installation require internet access. If selected, Ollama, local model weights, and coding clients can add downloads. Remote inference needs the provider credentials configured in the wallet. Garuda asks for the policy password and a Foundry keystore in the terminal.
 
-Use the prebuilt artifact for VirtualBox testing. The installation map defaults to **Full**, which adds LibreOffice for Word and Excel and the pinned headless Chromium for web reading. Garuda reuses LibreOffice with Writer and Calc and any already installed copy of the matching Garuda Chromium revision. Choose **Quick** on the **Install profile** row to skip both installations and keep any existing copies. Local model downloads are opt-in with either profile. Garuda prints timings for the install steps. The source build checks tools and storage up front and uses one Cargo job below 8 GiB RAM by default. `CARGO_BUILD_JOBS` overrides it.
+Use the prebuilt artifact for VirtualBox testing. The installation map adds the pinned headless Chromium for web reading and reuses an installed copy of the matching revision. Garuda reads PDFs, images and text files without an office suite; Word and Excel files are refused (pipeline D143). Local model downloads are opt-in. Garuda prints timings for the install steps. The source build checks tools and storage up front and uses one Cargo job below 8 GiB RAM by default. `CARGO_BUILD_JOBS` overrides it.
 
 On smaller guests, Garuda limits concurrency and lowers its own CPU and disk scheduling priority. Below 6 GiB RAM, when memory is tight, there is little or no swap, and the disk has room, it can add 1 GiB of temporary swap on the guest's ext filesystem. The source builder uses it only if already running as root or `sudo -n` succeeds. Garuda tries to remove the file after the install or build. If the VM still needs the swap, Garuda prints its path and a cleanup command. Retry after freeing RAM. Garuda only manages the files it creates under `/var/tmp/garuda-swap.*`.
 
@@ -24,11 +24,11 @@ Enter your Linux account password only if sudo prompts for it. The policy passwo
 
 Enhanced and Maximum wait for Tor. If Tor is still connecting, choose whether to keep waiting or resume later. Maximum uses the shared zkAPI Sepolia test-access password issued by the zkAPI team. You can defer zkAPI, leaving remote inference pending while you use local wallet commands. Configure or fund zkAPI in the wallet’s F7 panel. To resume agent setup, use the printed retry command or the [agent connection guide](../pipeline/new/AGENT-CONNECT.md).
 
-If onboarding is pending, run `garuda --resume` or add `--resume` to the original bundle command. Garuda checks the installed files and wallet startup before continuing. For an interruption earlier in the install, run the same release file normally. Garuda checks the digest of any remaining staged archives before reusing them. The progress record is `/opt/garuda/install.json`. Run `garuda uninstall` after installation, or `sh ./garuda-linux-amd64.run uninstall` if the launcher has not been installed yet. Uninstall keeps the policy engine’s wallet data and the owner’s wallet settings.
+If onboarding is pending, run `garuda --resume` or add `--resume` to the original bundle command. Garuda checks the installed files and wallet startup before continuing. For an interruption earlier in the install, run the same release file normally. Garuda checks the digest of any remaining staged archives before reusing them, and removes them once the install completes. The progress record is `/opt/garuda/install.json`. Run `garuda uninstall` after installation, or `sh ./garuda-linux-amd64.run uninstall` if the launcher has not been installed yet. Uninstall keeps the policy engine’s wallet data and the owner’s wallet settings.
 
 The bundle includes both `cast` and Anvil. Run `garuda anvil` in a separate terminal as your regular user, then select `/network anvil` in the wallet. The local node runs in the foreground on `127.0.0.1:8545`, chain ID `31337`. Stop it with Ctrl+C. The default wallet network stays Sepolia.
 
-If you skipped the optional browser, run `sh ./garuda-linux-amd64.run --add-browser` with the same release file after the wallet is set up.
+If the browser is missing from an existing install, run `sh ./garuda-linux-amd64.run --add-browser` with the same release file after the wallet is set up.
 
 ## Build and qualify a release
 
@@ -48,13 +48,12 @@ Run `bash installer/setup-builder.sh` on an x86-64 Ubuntu or Debian **builder**.
 
 ### Record qualification
 
-Record the commit, tag, run ID, SHA-256 of the exact `.run`, Ubuntu image and kernel, vCPU/RAM/disk settings, network and package cache state, and CLI exit status for each case. Keep these results with the draft. For VirtualBox start from a clean Ubuntu Desktop snapshot with 6 vCPUs, 4.3 GiB RAM, and 25 GiB disk. Record available disk across `/`, `/opt` and `/var/tmp` before, during, and after each install to capture peak disk use. Keep the installer timing lines for download, verification, extraction, package installation, and onboarding. Target under five minutes for the cached core phase and record cold Full installation separately.
+Record the commit, tag, run ID, SHA-256 of the exact `.run`, Ubuntu image and kernel, vCPU/RAM/disk settings, network and package cache state, and CLI exit status for each case. Keep these results with the draft. For VirtualBox start from a clean Ubuntu Desktop snapshot with 6 vCPUs, 4.3 GiB RAM, and 25 GiB disk. Record available disk across `/`, `/opt` and `/var/tmp` before, during, and after each install to capture peak disk use. Keep the installer timing lines for download, verification, extraction, package installation, and onboarding. Target under five minutes for the cached core phase and record a cold installation separately.
 
 | Case | Result to record |
 | --- | --- |
-| Full from a clean desktop | Signed `.run` verifies and installs without Go, Podman, `uv`, or HF credentials. Use test documents and a web page to verify Word, Excel and browser reading. Reboot to the graphical login and open the wallet. |
-| Quick from the same clean snapshot | It completes without installing the optional document or browser tools. |
-| Repeat Full | Working LibreOffice and the matching Chromium executable are reused. |
+| Install from a clean desktop | Signed `.run` verifies and installs without Go, Podman, `uv`, or HF credentials. Use test documents and a web page to verify document and browser reading. Reboot to the graphical login and open the wallet. |
+| Repeat install | The matching Chromium executable is reused, and no staged archives remain under `/opt/garuda/.downloads`. |
 | Interrupted run and retry | Resume pending onboarding, then verify the setgid wallet, real policy-engine socket, sandboxed pipeline hello, and a read-only testnet request. |
 | Resource constraints | Insufficient disk stops early. Under memory pressure, swap cleanup leaves active Garuda swap available and gives a retry command. |
 | Build handoff and authentication | Paste the emitted command at the repo root. With a rejected shared HF token, the build stops at the named repository and prompts at most once. |

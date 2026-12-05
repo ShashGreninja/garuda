@@ -88,7 +88,7 @@ func TestUnpackTarGz(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D246
+// regression: policy-engine D253
 func TestUnpackReplacesRunningExecutable(t *testing.T) {
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
@@ -419,7 +419,7 @@ func TestTorWorksOnlyWhenACircuitOpens(t *testing.T) {
 	}
 }
 
-// regression: policy-engine D248
+// regression: policy-engine D254
 func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -432,5 +432,25 @@ func TestTorWaitBoundsUnresponsiveHandshake(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatal("the SOCKS handshake exceeded the Tor wait deadline")
+	}
+}
+
+// regression: policy-engine D259
+func TestCompletedInstallDropsStagedArchives(t *testing.T) {
+	old := downloads
+	downloads = filepath.Join(t.TempDir(), ".downloads")
+	t.Cleanup(func() { downloads = old })
+	stage := filepath.Join(downloads, "stage", "sha", "core.tar.gz")
+	if err := os.MkdirAll(filepath.Dir(stage), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stage, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeStagedArchives(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(downloads); !os.IsNotExist(err) {
+		t.Fatalf("the staged archives were kept after completion: %v", err)
 	}
 }

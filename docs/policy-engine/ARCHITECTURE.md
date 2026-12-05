@@ -171,7 +171,7 @@ wallet (TUI) ── `/` commands: the parser (pipeline.rs); words: the pipeline 
   - a progress handler that stops the query after 2 seconds;
   - one statement (rusqlite refuses a second), `stmt.readonly()` checked, at most 1000 rows.
 - **`query caps`** comes from `store.json`'s ledger (the source of the weekly cap, D66), plus what live mandates can still collect, read from the history DB (`Reader::reserved`, D85).
-- **`rate`** (D143, D183) is answered by `rates.rs`: `cast call` against Uniswap V3's QuoterV2 on Sepolia, the most liquid fee tier, refused when another liquid tier is over 5% apart, an exact-integer `effective_rate`, a 15 s cache for reads only. ETH, USDC and USDT are pinned in `tokens.rs`. Other networks answer `unsupported`.
+- **`rate`** (D247) is answered by `daemon/market.rs` using public Kraken USD tickers for ETH, USDC and USDT. It works across the supported testnets, follows the engine’s Tor preference, and caches a valid price snapshot for 15 s. Sepolia execution quotes remain in `rates.rs` (D143, D183).
 - **Not built:** `query recent` with `results: true` is answered `unsupported`.
 - **`directory`** is previewed on a copy of the store (`config::preview`; any failure refuses the whole request), shown as `prompt.confirm`, then saved after the password where needed. Tags go into the history.
 - The shapes and the pipeline's side are in [../PIPELINE-OUTPUT.md](../PIPELINE-OUTPUT.md) sections 3.2 and 8.
@@ -339,6 +339,10 @@ The packaged Ubuntu companion installs `ef-wallet-anvil.service` on Linux and WS
 - Addresses go to `cast` as full checksummed `0x` strings and values as integer wei. `cast` never resolves a name or parses a float here.
 - `cast` runs through `std::process::Command` with an argument array, never through a shell. It must be on `PATH`.
 - A provider can lie about what it reads back (balance, gas) and sees our IP, but it can't alter a signed transaction. The chain ID is part of the signature, which blocks replay on other networks.
+
+## Payment simulation (D223)
+
+The engine simulates one-off payments before approval and again before signing. It treats EIP-7708 system transfer logs and `eth_simulateV1` synthetic ETH traces as native ETH. When a call returns both, the transfer lists must agree and the engine counts them once. A disagreement stops the simulation. The engine still compares the simulated amounts, assets, recipients and approvals with the requested payment.
 
 ## Token payments (USDC and USDT, D187, D188)
 
