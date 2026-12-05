@@ -18,4 +18,4 @@ Start Ollama and load a local model such as `qwen2.5:7b-instruct`. From `source/
 
 The demo uses loopback port 8545. The pipeline environment has historically used about 420 MB of disk space. Budget separately for Rust build output, Chromium, OCR tools, classifier weights, and the chosen Ollama model. The 7B model listed above occupies about 4.7 GB on disk in the test environment.
 
-See the [component roles](components.md), [architecture diagram](../diagram/5109_architecture.svg), [failure analysis](failure_analysis.md), and [security flow reference](../source/docs/SECURITY-FLOWS.md).
+See the [component roles](components.md), [architecture diagram](../diagram/5709_architecture.svg), [failure analysis](failure_analysis.md), and [security flow reference](../source/docs/SECURITY-FLOWS.md).

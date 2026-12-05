@@ -89,9 +89,9 @@ The harness returns outcome codes to the agent. Read balances and history in the
 
 ## How a payment works
 
-![Garuda architecture showing both front ends, the sandboxed pipeline, local signing, and optional external connections](../diagram/5109_architecture.svg)
+![Garuda architecture showing both front ends, the sandboxed pipeline, local signing, and optional external connections](../diagram/5709_architecture.svg)
 
-[Open the interactive diagram](../diagram/5109_architecture.svg). From GitHub, download the SVG and open it in a browser to select a block and see its details.
+[Open the interactive diagram](../diagram/5709_architecture.svg). From GitHub, download the SVG and open it in a browser to select a block and see its details.
 
 1. The front end starts the sandboxed pipeline. For terminal and Chrome chat, the **Planner** reads the request and permitted wallet context. It asks for missing details in chat or writes a plan for the restricted interpreter. With the harness, the external agent writes the plan and submits it to the terminal wallet through MCP.
 2. If the plan needs an invoice value, the **Extractor** reads prepared text from the document. The interpreter queues a proposal. The release gate checks where the fields came from and can ask you to confirm an extracted value before the front end sends the proposal to the engine.

@@ -15,4 +15,4 @@
 - [CaMeL pipeline and model roles](../source/docs/pipeline/ARCHITECTURE.md)
 - [Browser extension and native host](../source/docs/policy-engine/EXTENSION-CAMEL.md)
 - [Information boundaries and security checks](../source/docs/SECURITY-FLOWS.md)
-- [Interactive architecture diagram](../diagram/5109_architecture.svg)
+- [Interactive architecture diagram](../diagram/5709_architecture.svg)
