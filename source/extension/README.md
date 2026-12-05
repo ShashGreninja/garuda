@@ -109,6 +109,8 @@ Write what you want in plain words, for example:
 
 Everything you type goes to the pipeline, which plans it the same way it does for the terminal wallet. One message can hold several requests, and each payment still gets its own approval card.
 
+Press Esc while the assistant is working to cancel the prompt. The panel shows "Request cancelled." and your next prompt starts a fresh session. Answer any open confirmation or payment card in the approval window.
+
 To attach invoices, use the attach button: up to 8 files, 600 KB in all. The pipeline checks them for hidden instructions before any model reads them.
 
 The menu's buttons cover batch mode, mandates, deposits, clearing pending payments, the watchdog, removing a tag and RPC providers. Each button sends a fixed request. The engine then asks for the policy password, a confirmation or an approval card, exactly as it does in the terminal.

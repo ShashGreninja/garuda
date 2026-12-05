@@ -39,7 +39,7 @@ When no wallet answers on the agent socket, the server opens one in its own term
 | Check | Connect to the socket (`inbox.socket_path()`). Something answers: nothing to do. A file left by a crashed wallet doesn't count |
 | Lock | `flock` on `<tempdir>/garuda-launch-<uid>/launch.lock` (0700 directory), then check again: one window, however many calls or MCP servers ask at once |
 | Script | `open-wallet.command` (macOS) or `open-wallet.sh` (Linux) in that directory, 0700: `exec <wallet> --agent --agent-socket <the socket this server uses>`. Nothing in it comes from the agent |
-| Window | macOS: `open -a Terminal <script>` (no Automation permission needed, unlike `osascript`). Linux: `$TERMINAL`, else the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `kitty`, `alacritty`, `foot`, `wezterm`, `xterm`; refused with no `DISPLAY` or `WAYLAND_DISPLAY`. The terminal starts in a new session with stdin, stdout and stderr on `/dev/null`, so it never touches the MCP stream |
+| Window | macOS: `open -a Terminal <script>` (no Automation permission needed, unlike `osascript`). WSL (`WSL_DISTRO_NAME` set): `wt.exe wsl.exe -d <distro> -e <script>`, else `cmd.exe /c start "" wsl.exe -d <distro> -e <script>`, so a Windows window runs the wallet in the same distro without a Linux terminal or WSLg. Linux: `$TERMINAL`, else the first of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `kitty`, `alacritty`, `foot`, `wezterm`, `xterm`; refused with no `DISPLAY` or `WAYLAND_DISPLAY`. The terminal starts in a new session with stdin, stdout and stderr on `/dev/null`, so it never touches the MCP stream |
 | Wait | Up to 15 s for the socket to answer |
 | Failure | `E_WALLET_UNAVAILABLE` with the reason and the command to run by hand (`wallet --agent`, plus `--agent-socket` when `PIPELINE_AGENT_SOCKET` is set) |
 
@@ -53,7 +53,7 @@ The wallet is the terminal's child, not this server's: closing the agent leaves 
 
 ## Garuda skill (D116)
 
-`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. Use `/garuda` in Claude Code, Antigravity, and Gemini CLI after setup. The agent calls `wallet_context`, writes the script, calls `check_script` and sends `submit_script` with the user's wallet request verbatim. It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
+`agent-skill/garuda/SKILL.md` defines the workflow. In Codex, choose **garuda** from the `$` mention picker. Use `/garuda` in Claude Code, Antigravity, and Gemini CLI after setup. The agent calls `wallet_context` once per chat, writes the script and sends `submit_script` with the user's wallet request verbatim; `submit_script` runs `check_script`'s checks first, so a separate check would only cost a model turn. The agent's catalog lists only what it may use: no document, web or condition tools (D130, D89). It calls `get_result` while the request is pending. The wallet checks the script against `user_text` and shows approvals and balances in its terminal.
 
 Install (copy the folder; the MCP server must be added as `ef-wallet`, below):
 

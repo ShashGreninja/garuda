@@ -35,4 +35,4 @@ Request to approval ends when the engine opens the approval prompt. Approval inp
 - Invoice preparation remains unmeasured. The required document classifier weights were unavailable. `pipeline.reader` starts at admission, after fetch, extraction, OCR, and classification. A complete invoice run should measure attachment submission through readiness before deciding whether to time those stages individually.
 - `engine.unlock` covers keystore unlock. Transaction signing has no separate span, so the payment traces cannot isolate its duration.
 
-See [Observability at the tested commit](https://github.com/ShashGreninja/EthereumFoundation/blob/31143475/docs/OBSERVABILITY.md) for the local stack, span names, and metric definitions.
+See [Observability](OBSERVABILITY.md) (as of the tested commit, `31143475`) for the local stack, span names, and metric definitions.

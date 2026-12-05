@@ -21,8 +21,8 @@ log = logging.getLogger("pipeline.mcp")
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "ethereum-wallet-planner", "version": "0.1.0"}
 MAX_LINE = 1_000_000
-INSTRUCTIONS = ("Plans wallet actions on test networks for the user. Call wallet_context first, write a "
-                "script, check it with check_script, then submit_script with the user's own words: the "
+INSTRUCTIONS = ("Plans wallet actions on test networks for the user. Call wallet_context once per chat, write a "
+                "script, then submit_script with the user's own words (it checks the script first): the "
                 "user's running wallet checks it and the user approves every payment there.")
 
 _SCRIPT = {"type": "string", "description": "The script, in the language wallet_context describes."}

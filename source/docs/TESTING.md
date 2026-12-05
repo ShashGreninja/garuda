@@ -144,12 +144,12 @@ Compare classifier figures against the recorded [web evaluation](pipeline/DECISI
 
 Run from the repository root after `uv sync --locked`. By default this feeds a neutral verdict into the paste reader for six clean synthetic inputs. It measures clean-input availability at the reader and uses no model weights or wallet connection.
 
-For the same-input comparison, ask the model repository owners for read access to `goohhhhhhh/649` and `goohhhhhhh/2.9`. Sign in locally with your own authorized Hugging Face account, then download the pinned snapshots:
+For the same-input comparison, download the pinned snapshots of the legacy document model (`649`) and the web model (`2.9`) from the project's Hugging Face organization. Both repositories are public, so no Hugging Face login is needed:
 
 ```sh
 uv sync --locked --extra cpu --extra webdata
-uv run hf auth login
-LEGACY_CLASSIFIER_DIR=$(uv run hf download goohhhhhhh/649 --revision 89c8fc5ad56e245f0455fc48d955753408346314 \
+HF_ORG=$(uv run python -c 'from pipeline.injection.download import MODEL; print(MODEL.split("/")[0])')
+LEGACY_CLASSIFIER_DIR=$(uv run hf download $HF_ORG/649 --revision 89c8fc5ad56e245f0455fc48d955753408346314 \
   config.json model.safetensors tokenizer.json tokenizer_config.json --quiet)
 export LEGACY_CLASSIFIER_DIR
 uv run python -m pipeline.injection.web_download

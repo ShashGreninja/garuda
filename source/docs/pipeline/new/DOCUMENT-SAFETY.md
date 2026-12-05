@@ -8,7 +8,7 @@
 
 **The web model (2026-12-01, D95, D104-D106):** web pages and pastes are always scored by their own model (the web model, kept loaded in a worker); documents keep their own model (v3.3 until D117, then the document model below). It gives the same verdict (flagged lines, W, M, chunk scores), so the variables, formula, levels and bands below are unchanged. The one difference: the M term fires at the model's calibrated cutoff (`m_cutoff` in its `calibration.json`) instead of 0.4; the term keeps its name `m*[M>=0.4]` in reports and traces.
 
-Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (project contributor's `doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
+Branch `f010103_pllm_interpreter`, 2026-11-14. The extractor and the injection classifier come from branch `f010102_ocr_injection` (`doc_tools/`), copied into this pipeline's layout and changed as described here. Decisions D36-D40.
 
 ## Where it runs
 
@@ -155,4 +155,4 @@ The gate's confirmation also names the line: `payees[0] = 0x15d3… (read from b
 
 Removed: the old adapter, detector, combined score, address-override rule (dropped as agreed) and the Horizon model download. `schemas/doc/document.schema.json` is generated from `DocMessage` (a test keeps them in step).
 
-Model: the document model (D117; v3.3, `goohhhhhhh/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is public: the download is anonymous (D146).
+Model: the document model (D117; v3.3, `<hf-org>/649@89c8fc5a`, until then), `uv run python -m pipeline.injection.download` once: three pinned files (`model_int8.onnx`, `tokenizer.json`, `calibration.json`) checked against SHA-256 pins. The repository is public: the download is anonymous (D146).

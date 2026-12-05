@@ -173,6 +173,6 @@ While the isolated collector was stopped, a terminal slash-command payment settl
 
 ## Evidence and related runs
 
-The measurement summary, Jaeger trace JSON, and resource samples were saved in the original WSL run directory at `/home/ashmit/ef-obs-doc1.pbkTKW/`. The tables above retain the reported measurements and example trace IDs.
+The measurement summary, Jaeger trace JSON, and resource samples were saved in the original WSL run directory, which is not committed. The tables above retain the reported measurements and example trace IDs.
 
 The [December 3 baseline](OBSERVABILITY-TEST-REPORT.md) records the earlier spot checks. Use the [observability guide](OBSERVABILITY.md) to start the stack and look up span and metric definitions.

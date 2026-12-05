@@ -2,6 +2,7 @@
 # Smoke-test the signed handoff with a small bundle. No sudo or model downloads.
 set -euo pipefail
 cd "$(dirname "$0")"
+export GARUDA_RELEASE_REPOSITORY=example/garuda   # the real one comes from git's origin
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bundle=$tmp/bundle

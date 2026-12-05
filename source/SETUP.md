@@ -2,7 +2,7 @@
 
 ## Install with Garuda on Linux
 
-The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
+The Garuda bundle installs the wallet and its service on x86-64 Linux. It supports Ubuntu 22.04 and 24.04, Debian 13, Fedora 44 and newer releases of those distributions. Those distro versions only say which binaries run. The installed wallet also needs Landlock ABI 4, which first shipped in Linux 6.7 (check with `uname -r`). On WSL 2 the kernel comes from WSL, not from the distro, so switching distros doesn't change it. See the [Garuda installation guide](docs/policy-engine/GARUDA-INSTALL.md) for how to build the bundle and what it contains.
 
 On the Garuda website, open **Try the demo** and copy the Linux install command. It downloads the bundle, checks its SHA-256 checksum, and starts the installer.
 
@@ -14,9 +14,25 @@ tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
 
 Follow the installer prompts. When setup finishes, run `wallet` and follow the [first-run instructions](#7-first-run-in-the-wallet).
 
-## macOS
+## Install with Garuda on macOS
 
-The macOS installer bundle is coming soon. From a checkout, the wallet, engine and extension host already run on macOS; [section 6](#6-macos) covers the dev run and what Garuda for macOS installs.
+From a clone on macOS (with Xcode Command Line Tools, Git, Go, Rust, and `uv`), run one command from the repo root to build and install Garuda:
+
+```sh
+installer-mac/install.sh
+```
+
+It downloads the pinned classifiers, builds and verifies the bundle, and starts `sudo ./garuda`. Pass `--build-only` to save the archive and its `.sha256` checksum in `installer-mac/dist/` without installing.
+
+All three macOS setup paths ([setup-mac.md](setup-mac.md) and [section 6](#6-macos)):
+
+| Way | What you need | What to run |
+|---|---|---|
+| Installer script (`installer-mac/install.sh`) | A clone on macOS with Xcode Command Line Tools, Git, Go, Rust, and `uv` | `installer-mac/install.sh` (or `--build-only` to build the bundle without installing) |
+| Finished bundle | A `garuda-RELEASE.tar` archive for `arm64` or `amd64`, and an administrator account | `tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda` |
+| Build from scratch (dev run) | Same build tools as above | [Sections 1 to 3](#1-what-you-need), then the three terminals in [section 6](#6-macos) |
+
+After Garuda finishes, open a new terminal and run `garuda`.
 
 ## Build from source
 
@@ -26,11 +42,11 @@ Follow sections 1 to 3 before running the demo or setting up the service manuall
 |---|---|---|
 | [The demo](#4-path-a-the-demo-no-root) | No | Trying it out. Everything runs as you, in a temporary folder that is deleted when the wallet closes. |
 | [The service](#5-path-b-the-service) | Yes, once | Daily use. The policy engine runs as its own OS user under systemd, so your programs can't read its store, history or keystores. |
-| [macOS](#6-macos) | No for the dev run, yes once for Garuda | A dev run from the checkout while the bundle is coming soon, then the same setgid setup under launchd. |
+| [macOS](#6-macos) | No for the dev run, yes once for Garuda | Build from scratch for a dev run, or install the setgid launchd setup with `installer-mac/install.sh` or a finished bundle. |
 
 ## 1. What you need
 
-Linux needs Landlock (kernel 5.13 or newer; check with `uname -r`), which the wallet uses to sandbox the pipeline. macOS needs Seatbelt, which it calls through `sandbox_init`; every supported macOS version has it. WSL works on the Linux filesystem.
+Linux with Landlock. `setgid` mode, which Garuda installs, needs Landlock ABI 4, first in kernel 6.7 (check with `uname -r`); on an older kernel it refuses to start the pipeline. `dev` mode runs on any kernel and warns you about what the sandbox is missing: ABI 1 to 3 can't limit network connections. macOS needs Seatbelt, which it calls through `sandbox_init`; every supported macOS version has it. WSL works on the Linux filesystem.
 
 | Tool | What for | Linux | macOS |
 |---|---|---|---|
@@ -137,7 +153,7 @@ uv sync
 
 This downloads Python 3.14 if you don't have it and creates `.venv/` (about 420 MB; the injection classifiers run on onnxruntime, with no PyTorch). The wallet runs `.venv/bin/python` from this checkout (dev mode). On macOS the pipeline runs in a Seatbelt sandbox, so there is nothing else to install for it.
 
-Install the document classifier for attachments. Web pages and pasted text use a separate model. Both model downloads require authorized Hugging Face access. Web pages also need Playwright Chromium.
+Three downloads are needed once, for attachments, pasted text and web pages:
 
 ```sh
 uv run python -m pipeline.injection.download      # the document injection model, about 680 MB
@@ -145,13 +161,14 @@ uv run python -m pipeline.injection.web_download  # the web and paste model
 uv run playwright install chromium                # the browser for reading web pages
 ```
 
-Without the classifier the pipeline blocks every attached document (it fails closed). The classifier goes in `pipeline/injection/models/` and Chromium in `~/.cache/ms-playwright/`.
+Without the document model the pipeline blocks every attached document, and without the web model it blocks every web page and pasted text (both fail closed). Both models are private, so the downloads ask for a Hugging Face token. The document model goes in `pipeline/injection/models/` and Chromium in `~/.cache/ms-playwright/`.
 
 ### Check
 
 ```sh
 cd policy-engine && cargo test --workspace && cd ..   # needs anvil and forge on PATH
 cargo test --manifest-path policy-engine/bridge/Cargo.toml   # the extension's host, a separate workspace
+uv sync --extra cpu --extra webdata                   # the full suite also collects training/ tests (PyTorch)
 uv run pytest                                         # offline, fake models
 ```
 
@@ -273,11 +290,11 @@ It asks for the policy password, then the keystore password, and copies the keys
 
 ## 6. macOS
 
-The wallet, the engine and `wallet-host` build and run on macOS. The pipeline's sandbox is Seatbelt instead of Landlock, the daemon runs from a LaunchDaemon instead of systemd, and the engine's account is made with `dscl`. Apple Silicon and Intel Macs both work. A Mac gets the Regular and Enhanced privacy levels; Maximum needs zkAPI, which has no macOS build yet.
+The wallet, the engine and `wallet-host` build and run on macOS. The pipeline's sandbox is Seatbelt instead of Landlock, the daemon runs from a LaunchDaemon instead of systemd, and the engine's account is made with `dscl`. Apple Silicon and Intel Macs both work. Apple Silicon supports Regular, Enhanced (Tor), and Maximum (zkAPI over Tor, when Seatbelt works and the bundle includes zkAPI); Intel Macs support Regular and Enhanced.
 
 ### Garuda for macOS
 
-`installer-mac/` is the macOS installer. It reads the Mac, suggests an installation map you can change, asks which privacy level you want, and installs the same setgid setup as the Linux service:
+`installer-mac/` is the macOS installer ([installer-mac/README.md](installer-mac/README.md)). It reads the Mac, suggests an installation map you can change, asks which privacy level you want, and installs the same setgid setup as the Linux service:
 
 | Linux | macOS |
 |---|---|
@@ -286,17 +303,32 @@ The wallet, the engine and `wallet-host` build and run on macOS. The pipeline's 
 | systemd unit | LaunchDaemon `org.ethereumfoundation.policy-engine` |
 | `/run/policy-engine/engine.sock` | `/usr/local/var/policy-engine/engine.sock` |
 | `setfacl` on `wallet` | `chmod +a` on `wallet` and `wallet-host` |
-| Native host under `~/.config/<browser>/NativeMessagingHosts` | `~/Library/Application Support/<browser>/NativeMessagingHosts` |
+| Native host under `~/.config/<browser>/NativeMessagingHosts` | `/Library/Google/Chrome/NativeMessagingHosts/com.ef.wallet.json` and `~/Library/Application Support/<browser>/NativeMessagingHosts` |
 
-Garuda needs Go, at the version in `installer-mac/go.mod` (`GOTOOLCHAIN=auto` downloads it). The manifest built into it is a demo: its URLs, checksums and sizes are placeholders, so run it with `--demo` to walk the flow without changing anything:
+There are three ways to set up macOS (the full bundle and custom-asset walkthrough is in [setup-mac.md](setup-mac.md)):
 
-```sh
-cd installer-mac
-go build -o garuda .
-./garuda --demo
-```
+1. Build and install from a clone with `installer-mac/install.sh`. On a Mac of the target architecture with Xcode Command Line Tools, Git, Go, Rust, and `uv`, run from the repo root:
 
-A real install needs a published manifest, and the bundle is still waiting for one: `./garuda --manifest real.json` asks for sudo, downloads what the map lists, creates the account, installs the daemon, asks for the policy password and starts the service. When setup finishes, run `garuda` in a new terminal to open the wallet.
+   ```sh
+   installer-mac/install.sh                # downloads classifiers, builds the bundle, verifies SHA-256, runs sudo ./garuda
+   installer-mac/install.sh --build-only   # saves the verified archive and .sha256 in installer-mac/dist/ without sudo
+   ```
+
+   Set `GARUDA_BUNDLE_DIST` to write the build output to another directory. To supply your own release archives or a local zkAPI checkout on Apple Silicon, use `installer-mac/build-bundle.sh` as shown in [setup-mac.md](setup-mac.md#build-with-custom-assets). To dry-run the installer screens without changing the machine, run:
+
+   ```sh
+   cd installer-mac && go build -o garuda . && ./garuda --demo
+   ```
+
+2. Install from a finished bundle (no Git checkout, Homebrew, Go, Rust, `uv`, or Hugging Face token needed). Unpack the `garuda-RELEASE.tar` archive for your Mac (`arm64` or `amd64`), open Terminal in the folder holding `garuda` and `manifest.json`, and run:
+
+   ```sh
+   tar xf garuda-RELEASE.tar && cd garuda-RELEASE && sudo ./garuda
+   ```
+
+   Run it from the administrator account that will use the wallet. When setup finishes, open a new terminal and run `garuda`.
+
+3. Build from scratch (the checkout dev run below) after following [sections 1 to 3](#1-what-you-need).
 
 ### A dev run from the checkout
 
@@ -417,7 +449,7 @@ It can't open a web link, read an attachment, or use an `if` condition or an `in
 
 It gets the outcome (`sent`, `partial`, `denied`, `cancelled`, `busy` or `error`) and one code per request, never a balance, history or other read result. Each agent process gets a new key when it starts, so restarting the agent asks you again, and closing the wallet forgets every agent. `/agent` lists and revokes them, `/agent off` and `/agent on` pause them, and `/agent log` shows what they sent.
 
-On macOS the bundle and the Garuda agent setup are still coming, so in the dev run start the wallet with `--agent` yourself and register the server with `uv run` as above.
+On macOS, Garuda offers the same coding-client setup during installation (`claude`, `codex`, `antigravity`, and `gemini`), or you can run `/opt/ef-pipeline/venv/bin/python -I /opt/ef-pipeline/app/installer/connect-agent.py claude --wallet=savings --install-client` afterwards and run `garuda --agent`. In a dev run from the checkout, start the wallet with `--agent` yourself and register `uv run --directory <repo> python -I -m pipeline.mcp` as above.
 
 ## 9. Where things live
 
@@ -435,7 +467,7 @@ On macOS the bundle and the Garuda agent setup are still coming, so in the dev r
 | Pipeline log | `pipeline.log` in the wallet's session folder `/tmp/wallet-<pid>-*`, removed when the wallet exits | same |
 | Agent socket (`wallet --agent`) | the path in `PIPELINE_AGENT_SOCKET`; the socket is off without `--agent` | the path in `PIPELINE_AGENT_SOCKET`, or `$XDG_RUNTIME_DIR/ef-wallet/agent.sock` |
 | Flow trace (only with `FLOWTRACE=1`, `dev` mode) | `~/.local/state/ethereum-wallet/flowtrace/run-*.jsonl` and `.html` | same |
-| Model settings and API keys | `~/.config/wallet/models.json` | same |
+| Model settings and API keys | `~/.config/wallet/models.json`; keys in `~/.config/wallet/<provider>.key` | same |
 | Store of `policy-engine password set` / `access-mode` run without `--store` | `~/.config/policy-engine/` | not used: the service's store is under `/var/lib/policy-engine` |
 | History exports (`export history`) | `~/wallet-exports/history-*.csv` / `.json` | same |
 
@@ -453,7 +485,7 @@ On macOS the bundle and the Garuda agent setup are still coming, so in the dev r
 | Binaries | `/usr/local/bin/{garuda,policy-engine,wallet,wallet-host,cast}` | `policy-engine/target/release/` |
 | Pipeline | `/opt/ef-pipeline` | this checkout's `.venv` |
 | Model settings and API keys | `~/.config/wallet/models.json` | same |
-| Extension native host | `~/Library/Application Support/<browser>/NativeMessagingHosts/com.ef.wallet.json` | not installed |
+| Extension and native host | `/opt/garuda/chrome`; `/Library/Google/Chrome/NativeMessagingHosts/com.ef.wallet.json` (and `~/Library/Application Support/<browser>/NativeMessagingHosts/com.ef.wallet.json`) | not installed |
 
 The pipeline log, flow trace and history exports are where the table above says. The agent socket is the path you set in `PIPELINE_AGENT_SOCKET`.
 
@@ -465,15 +497,16 @@ The pipeline log, flow trace and history exports are where the table above says.
 | `Something already answers on 127.0.0.1:8545` (demo) | An old anvil is still running | `pkill anvil`, or find it with `ss -ltnp \| grep 8545` |
 | `no .../.venv/bin/python: run uv sync` | The pipeline isn't installed | `uv sync` in the checkout |
 | The wallet says the pipeline stopped, and the mock answers | The pipeline crashed or isn't installed | Read the `pipeline.log` it names; check `uv sync` worked |
-| `I couldn't get an answer from a model` | The model backend isn't reachable | `model ping`; `ollama list`; check the API key with `model` |
+| `I couldn't get an answer from a model` | The model backend isn't reachable | Open Preferences (F6 or `/prefs`) and check the provider, model and API key; for a local model, `ollama list` |
 | Every attached document is blocked | The injection classifier isn't downloaded | `uv run python -m pipeline.injection.download` |
-| Reading a web page fails | Chromium isn't installed | `uv run playwright install chromium` |
+| Reading a web page fails | Chromium isn't installed, or the system lacks libraries it needs | `uv run playwright install chromium`; if it still can't start, `sudo .venv/bin/python -m playwright install-deps chromium` |
+| Every web page or pasted text is blocked | The web and paste model isn't downloaded | `uv run python -m pipeline.injection.web_download` |
 | `pipeline reads are off` | `dev` mode keeps reads closed until you open them | `/allow reads` in the wallet |
 | The agent says `the wallet isn't listening for agents` | The wallet isn't running with `--agent`, or the two sides use different socket paths | Start the wallet with `--agent` or `--agent-socket PATH`, and give the server the same `PIPELINE_AGENT_SOCKET` |
 | The agent says the socket's directory isn't private | The folder holding the socket has group or other permissions | `chmod 700` that folder |
 | The agent gets `agents are paused in this wallet` | You ran `/agent off` | `/agent on` in the wallet |
 | The agent's plan is refused with `E_PLAN_REJECTED` | It asked for something outside its list, or used a web link, an `if` or an `insight` question | Ask for that in the wallet instead |
-| `this kernel has no Landlock` | `setgid` mode needs Landlock | Use a newer kernel, or `--mode dev` |
+| `Landlock ABI 3 has no network rules` or `Landlock is not enforced on this kernel` | `setgid` mode needs Landlock ABI 4 (kernel 6.7 or newer) | Use a newer kernel, or `--mode dev` |
 | The wallet refuses to start the pipeline in `setgid` mode (ownership) | Something under `/opt/ef-pipeline` isn't root-owned | `sudo policy-engine/scripts/setup-engine-user.sh` |
 | `missing .../target/release/...` from the setup script | Not built | `(cd policy-engine && cargo build --release)` |
 | `cast not found at ...` from the setup script | `cast` isn't in `~/.foundry/bin` | Pass its path as the last argument |
@@ -492,7 +525,7 @@ The pipeline log, flow trace and history exports are where the table above says.
 | `connecting to the policy engine at /usr/local/var/policy-engine/engine.sock` | The LaunchDaemon is down | `sudo launchctl print system/org.ethereumfoundation.policy-engine`; `sudo tail -50 /var/db/policy-engine/daemon.log`; `sudo launchctl kickstart -k system/org.ethereumfoundation.policy-engine` |
 | The wallet refuses the pipeline and names Seatbelt | A managed Mac blocks `sandbox_init` | Garuda warns before it installs and quits by default. Use a Mac that allows it, or the dev run, which warns and runs without the sandbox |
 | A build fails in `cc` or the linker | The Command Line Tools are missing | `xcode-select --install` |
-| `garuda` says the built-in manifest is a demo | No real manifest is published yet | Use the dev run in [section 6](#6-macos) |
+| `garuda` says the built-in manifest is a demo | Ran `garuda` outside an unpacked bundle without a real manifest | Run `sudo ./garuda` from an unpacked bundle, or build and install with `installer-mac/install.sh` |
 | Forgot the policy password | It can't be reset in place | Reset the engine's data (level 3 below) |
 
 ## 11. Start over with a clean slate
@@ -510,13 +543,13 @@ Pick the smallest level that fixes your problem. Each level lists exactly what i
 
 ### Level 1: model settings
 
-Deletes your model choices and API keys. The next `wallet` start runs the model setup again.
+Deletes your model choices and the API keys you saved in Preferences. A key in an env var such as `OPENROUTER_API_KEY` still applies. The next `wallet` start keeps the pipeline off until you pick models in Preferences (F6).
 
 ```sh
-rm -f ~/.config/wallet/models.json
+rm -f ~/.config/wallet/models.json ~/.config/wallet/*.key
 ```
 
-Inside the wallet, `setup models` does the same without deleting the file.
+To change models without deleting anything, open Preferences with F6 or `/prefs`.
 
 ### Level 2: the build and the pipeline
 
@@ -529,10 +562,11 @@ rm -rf /tmp/wallet-demo.*                                     # demo folders kep
 rm -rf .venv pipeline/injection/models
 uv sync
 uv run python -m pipeline.injection.download
+uv run python -m pipeline.injection.web_download
 uv run playwright install chromium
 ```
 
-If the service is installed, run `sudo policy-engine/scripts/setup-engine-user.sh` afterwards so it picks up the new binaries. On macOS, run Garuda again with the same manifest so it copies the new binaries into `/usr/local/bin`. The first two lines are for the Linux demo; on macOS, stop the dev run's terminals and delete `~/ef-demo` instead.
+If the service is installed, run `sudo policy-engine/scripts/setup-engine-user.sh` afterwards so it picks up the new binaries. On macOS, rerun `sudo ./garuda` from the bundle (or rerun `installer-mac/install.sh`) so it updates the binaries under `/usr/local/bin`. The first two lines are for the Linux demo; on macOS, stop the dev run's terminals and delete `~/ef-demo` instead.
 
 ### Level 3: the engine's data (keeps the install)
 
@@ -552,7 +586,7 @@ On a Mac installed with Garuda, the engine's home is `/var/db/policy-engine` and
 sudo cp -a /var/db/policy-engine/.foundry/keystores ~/pe-keystores-backup && sudo chown -R "$USER": ~/pe-keystores-backup
 sudo launchctl bootout system/org.ethereumfoundation.policy-engine
 sudo rm -rf /var/db/policy-engine/.config/policy-engine /var/db/policy-engine/.local
-./garuda --manifest <your manifest>   # Garuda again (it asks for sudo): recreates the folders, asks for a new policy password, starts the engine
+sudo ./garuda                        # from the unpacked bundle (or installer-mac/install.sh): recreates the folders, asks for a new policy password, starts the engine
 ```
 
 In the dev run, delete `~/ef-demo` and start the three terminals again.
