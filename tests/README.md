@@ -1,10 +1,10 @@
 # Generate the offline test report
 
-From the source checkout, run as a non-root Linux user:
+From the submission root, run as a non-root Linux user:
 
 ```sh
-python3 tests/run.py
-python3 tests/run.py --check
+uv run --no-project python tests/run.py
+uv run --no-project python tests/run.py --check
 ```
 
 Prepare the tools and caches once. Use the tool versions in the saved report,
@@ -16,6 +16,7 @@ its standard Foundry cache. Set `FOUNDRY_SOLC` to an absolute path so it still
 works when a test creates a temporary home.
 
 ```sh
+cd source
 uv sync --locked --extra cpu --extra webdata
 uv run --no-sync playwright install --with-deps chromium
 uv run --no-sync python -m pipeline.injection.download
@@ -37,6 +38,6 @@ writes the fresh candidate to the log directory.
 
 Live tests, native macOS behavior and the separate security audit runs have
 explicit entries under `not_run`. The offline report includes the wallet
-ambiguity and Chromium approval E2Es. The [test index](../docs/TEST-INDEX.md)
+ambiguity and Chromium approval E2Es. The [test index](../source/docs/TEST-INDEX.md)
 maps the rest of the cases to product areas. Keep the historical audit
 reports alongside their original model and source metadata.

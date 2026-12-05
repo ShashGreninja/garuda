@@ -1,0 +1,13 @@
+.git
+**/.git
+**/node_modules
+**/.env*
+**/.vercel
+.github
+.context
+target
+**/target
+**/*.db
+**/*.sqlite
+**/*.cursor
+demo-state

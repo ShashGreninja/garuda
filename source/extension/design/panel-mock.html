@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Wallet panel mock</title>
+    <link rel="stylesheet" href="tokens.css">
+    <style>
+        .frame { max-width: 420px; margin: 0 auto; position: relative; }
+        .composer { max-width: 420px; margin: 0 auto; }
+    </style>
+</head>
+
+<body data-state="approval">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="lock" viewBox="0 0 16 16"><path fill="currentColor" d="M8 1a3.5 3.5 0 0 0-3.5 3.5V6H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-.5V4.5A3.5 3.5 0 0 0 8 1Zm2 5H6V4.5a2 2 0 1 1 4 0V6Z"/></symbol>
+        <symbol id="menu" viewBox="0 0 16 16"><path fill="currentColor" d="M2 4h12v1.5H2zm0 3.25h12v1.5H2zm0 3.25h12V12H2z"/></symbol>
+        <symbol id="clip" viewBox="0 0 16 16"><path fill="currentColor" d="M11.5 3a3 3 0 0 0-2.1.9L3.8 9.5a2 2 0 0 0 2.8 2.8l4.9-4.9-1-1-4.9 4.9a.6.6 0 0 1-.8-.8l5.6-5.6a1.6 1.6 0 0 1 2.3 2.3L7 12.6l1 1 5.6-5.6A3 3 0 0 0 11.5 3Z"/></symbol>
+        <symbol id="up" viewBox="0 0 16 16"><path fill="currentColor" d="M8 2.5 13.5 8l-1.06 1.06L8.75 5.37V13.5h-1.5V5.37L3.56 9.06 2.5 8 8 2.5Z"/></symbol>
+    </svg>
+
+    <div class="frame">
+        <header class="top">
+            <div class="top-row">
+                <span class="brand">AI Wallet</span>
+                <span class="pill testnet"><span class="dot"></span>Sepolia · testnet</span>
+                <button class="icon-btn" aria-label="Menu"><svg width="16" height="16"><use href="#menu" /></svg></button>
+            </div>
+        </header>
+
+        <div class="needs" role="status">
+            <span>1 payment waiting for you</span>
+            <button class="btn">Review</button>
+        </div>
+
+        <section class="hero">
+            <h1>Pay, check,<br>ask.</h1>
+            <p>Say what you want in plain words. Your wallet checks every payment before anything moves.</p>
+            <div class="strip">
+                <span class="pill">savings · 1.2480 ETH</span>
+                <span class="pill">rahul: 0.45 of 1 ETH left</span>
+                <span class="pill ok"><span class="dot"></span>Engine connected</span>
+            </div>
+        </section>
+
+        <main class="thread" aria-live="polite">
+
+            <div class="msg assistant-wrap">
+                <div class="name">Assistant</div>
+                <div class="assistant">Hi. I can send payments, check balances and history, manage payees, and ask others to pay you.</div>
+            </div>
+
+            <div class="msg user-wrap">
+                <div class="name">You</div>
+                <div class="user">pay rahul 0.01 for rent</div>
+            </div>
+
+            <div class="msg assistant-wrap">
+                <div class="name">Assistant</div>
+                <div class="assistant">I'll send 0.01 ETH to rahul. You'll approve it before anything is sent.</div>
+            </div>
+
+            <!-- engine approval summary -->
+            <div class="msg engine">
+                <div class="card">
+                    <div class="card-head">
+                        <span class="title">Payment to approve</span>
+                        <span class="chip-s pending">Waiting</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="big">0.01 ETH</div>
+                        <div class="row"><span class="k">To</span><span class="v">rahul <span class="chip-s ok">saved</span></span></div>
+                        <div class="row"><span class="k">Address</span><span class="v mono">0x71C7…976F</span></div>
+                        <div class="row"><span class="k">From</span><span class="v">savings</span></div>
+                        <div class="row"><span class="k">Tag</span><span class="v">rent <span class="muted">(linked)</span></span></div>
+                        <div class="row"><span class="k">Gas up to</span><span class="v mono">0.00021 ETH</span></div>
+                        <div class="muted" style="font-size:12.5px;margin-top:6px">Weekly cap: 0.55 of 1 ETH used after this payment</div>
+                        <div class="actions">
+                            <button class="btn primary">Review and sign</button>
+                            <button class="btn">Decline</button>
+                        </div>
+                    </div>
+                </div>
+                <span class="tag-engine"><svg><use href="#lock" /></svg>Wallet engine</span>
+            </div>
+
+            <!-- result -->
+            <div class="msg engine">
+                <div class="card">
+                    <div class="card-head"><span class="title">Payment sent</span><span class="chip-s ok">Sent</span></div>
+                    <div class="card-body">
+                        Sent 0.01 ETH to rahul from savings on sepolia, for rent. rahul has 0.45 ETH of the 1 ETH weekly cap left.
+                        <div class="row" style="margin-top:6px"><span class="k">Transaction</span><span class="v mono"><a class="link" href="#">0x9f3a…c21b</a></span></div>
+                    </div>
+                </div>
+                <span class="tag-engine"><svg><use href="#lock" /></svg>Wallet engine</span>
+            </div>
+
+            <div class="msg user-wrap">
+                <div class="name">You</div>
+                <div class="user">how much can I still pay rahul this week, and what did I send last month?</div>
+            </div>
+
+            <!-- caps read -->
+            <div class="msg engine">
+                <div class="card">
+                    <div class="card-head"><span class="title">Caps</span></div>
+                    <div class="card-body">
+                        <div class="row"><span class="k">rahul · weekly</span><span class="v">0.45 left of 1 ETH</span></div>
+                        <div class="meter"><i style="width:55%"></i></div>
+                        <div class="row" style="margin-top:8px"><span class="k">parth · weekly</span><span class="v">0.02 left of 0.5 ETH</span></div>
+                        <div class="meter warn"><i style="width:96%"></i></div>
+                    </div>
+                </div>
+                <span class="tag-engine"><svg><use href="#lock" /></svg>Wallet engine</span>
+            </div>
+
+            <!-- history read -->
+            <div class="msg engine">
+                <div class="card">
+                    <div class="card-head"><span class="title">History · last month</span></div>
+                    <div class="card-body">
+                        <ul class="list">
+                            <li>Sent 0.4 ETH to rahul from savings on sepolia, for rent.<div class="when">2026-10-28 · <span class="chip-s ok">Sent</span></div></li>
+                            <li>Sent 0.05 ETH to parth from savings on sepolia, for food.<div class="when">2026-10-14 · <span class="chip-s ok">Sent</span></div></li>
+                            <li>0.2 ETH to a new address was not mined.<div class="when">2026-10-03 · <span class="chip-s bad">Reverted</span></div></li>
+                        </ul>
+                    </div>
+                </div>
+                <span class="tag-engine"><svg><use href="#lock" /></svg>Wallet engine</span>
+            </div>
+
+            <div class="msg user-wrap">
+                <div class="name">You</div>
+                <div class="user">pay vinay 5 eth</div>
+            </div>
+
+            <!-- error card -->
+            <div class="msg engine">
+                <div class="card" style="border-color: var(--bad)">
+                    <div class="card-head" style="background: var(--bad-soft); color: var(--bad)"><span class="title">Not sent</span><span class="chip-s bad">Refused</span></div>
+                    <div class="card-body">
+                        Nothing was sent. vinay isn't a saved payee, so this would go to a new address, and 5 ETH is over your per-payment limit.
+                        <div class="actions"><button class="btn">Add vinay as a payee</button></div>
+                    </div>
+                    <div class="card-foot">policy_denied</div>
+                </div>
+                <span class="tag-engine"><svg><use href="#lock" /></svg>Wallet engine</span>
+            </div>
+        </main>
+
+        <footer class="composer">
+            <div class="chips">
+                <button class="chip">Pay someone</button>
+                <button class="chip">Balance and caps</button>
+                <button class="chip">History</button>
+                <button class="chip">Request money</button>
+                <button class="chip">Add payee</button>
+            </div>
+            <div class="input-row">
+                <button class="icon-btn" aria-label="Attach an invoice"><svg width="18" height="18"><use href="#clip" /></svg></button>
+                <input type="text" placeholder="Pay rahul 0.01 for rent" aria-label="Message">
+                <button class="send" aria-label="Send"><svg width="18" height="18"><use href="#up" /></svg></button>
+            </div>
+            <div class="consent">Your text and payee names go to the model. Approvals are checked by your wallet, not the assistant.</div>
+        </footer>
+    </div>
+</body>
+
+</html>
