@@ -13,16 +13,9 @@ npm run dev
 
 For the production preview, run `npm run build` followed by `npm run preview`. Open the local URL printed by Astro. Deploy the contents of `dist/` at a domain root.
 
-## Publish the Linux installer
+## The installers
 
-Build the Linux bundle using the [installer guide](../installer/README.md#the-offline-bundle). From this directory, copy the archive to the downloads folder under its public name and generate its checksum with that name:
-
-```sh
-cp ../installer/dist/garuda-RELEASE.tar public/downloads/garuda-linux-amd64.tar
-(cd public/downloads && sha256sum garuda-linux-amd64.tar > garuda-linux-amd64.tar.sha256)
-```
-
-Replace `RELEASE` with the archive's suffix. The deployed site must serve the archive and its checksum at `/downloads/` alongside `install-linux.sh`. If the host serves the large files separately, route those two URLs to the file host.
+The bundles are shared from Google Drive. Build the Linux one with `installer/build-bundle.sh` (see the [installer guide](../installer/README.md#the-offline-bundle)), upload `garuda-RELEASE.tar`, share it with anyone who has the link, and set `linux.id` and `linux.sha256` at the top of `src/pages/demo.astro`. The ID is the part after `/file/d/` in the share link, and the hash is the first field of `garuda-RELEASE.tar.sha256`. Set `mac.id` the same way for the macOS bundle. Until an ID is set, the page says that download is coming soon.
 
 ## Project
 

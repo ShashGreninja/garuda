@@ -1,13 +1,22 @@
 ---
 import InnerHero from '../components/InnerHero.astro';
 import Layout from '../layouts/Layout.astro';
+
+// The bundles are shared from Google Drive. Fill in each file's ID (from its share link,
+// drive.google.com/file/d/ID/view) and, for Linux, the hash (first field) in garuda-RELEASE.tar.sha256.
+const linux = { id: '', sha256: '' };
+const mac = { id: '' };
+const drive = (id) => `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+const installCommand =
+  linux.id && linux.sha256 &&
+  `curl -fL -o garuda.tar '${drive(linux.id)}' && echo '${linux.sha256}  garuda.tar' | sha256sum -c && tar xf garuda.tar && cd garuda-*/ && sudo ./garuda`;
 ---
 
-<Layout title="Try the demo">
+<Layout title="Get Garuda">
   <InnerHero
     class="demo-hero"
     title="Give it a spin."
-    lead="Open Garuda’s side panel using the Chrome extension."
+    lead="Install the wallet, then open its side panel in Chrome."
   >
     <div class="demo-launch" slot="actions">
       <button type="button" class="ticket" id="open-chrome-wallet">
@@ -27,33 +36,57 @@ import Layout from '../layouts/Layout.astro';
   <article class="reading paper">
     <h2>Install on Linux</h2>
     <p>
-      Use the Garuda bundle to install the wallet on x86-64 Linux. See the
-      <a href="https://github.com/ShashGreninja/EthereumFoundation/blob/MVP/installer/README.md#the-offline-bundle">
-        Linux installer guide
-      </a>
-      for supported systems and how to build the bundle.
+      Garuda installs the wallet on x86-64 Ubuntu 22.04 and 24.04, Debian 13,
+      Fedora 44 and Ubuntu on WSL 2. The machine needs systemd and Landlock
+      ABI 4, which most current kernels have. Run it from the account that will
+      own the wallet; it asks for sudo when it needs it.
     </p>
-    <p>Run this command in a Linux terminal:</p>
-    <pre><code id="linux-install-command">Loading the install command…</code></pre>
-    <div class="copy-action" data-copy-command="linux-install-command">
-      <button type="button" class="ticket copy-button" hidden>
-        Copy Linux install command
-      </button>
-      <span role="status" class="copy-status"></span>
-    </div>
-    <p>Follow the installer prompts, then run <code>wallet</code>.</p>
+    {
+      installCommand ? (
+        <>
+          <p>Run this command in a Linux terminal:</p>
+          <pre><code id="linux-install-command">{installCommand}</code></pre>
+          <div class="copy-action" data-copy-command="linux-install-command">
+            <button type="button" class="ticket copy-button" hidden>
+              Copy Linux install command
+            </button>
+            <span role="status" class="copy-status"></span>
+          </div>
+          <p>
+            It downloads the bundle (about 1.1 GB), checks its SHA-256, unpacks
+            it and starts the installer. Follow the prompts, then run
+            <code>garuda</code>. You can also
+            <a href={`https://drive.google.com/file/d/${linux.id}/view`}>download the bundle</a>
+            and run <code>tar xf</code> on it, then <code>sudo ./garuda</code> in the unpacked folder.
+          </p>
+        </>
+      ) : (
+        <p>The Linux download is coming soon.</p>
+      )
+    }
 
     <h2>macOS</h2>
-    <p>The macOS installer is coming soon.</p>
+    {
+      mac.id ? (
+        <p>
+          <a href={`https://drive.google.com/file/d/${mac.id}/view`}>Download the macOS bundle</a>.
+        </p>
+      ) : (
+        <p>The macOS installer is coming soon.</p>
+      )
+    }
 
-    <h2>Run the terminal demo</h2>
+    <h2>Run the demo from source</h2>
     <p>
-      Open the wallet repository in a Bash shell with Rust, Foundry and Python 3
-      installed. Use WSL on Windows.
+      Run this in a Bash shell with Rust, Foundry, uv and git installed. Use WSL
+      on Windows.
     </p>
     <pre>
-<code id="demo-command">cd policy-engine
-bash scripts/demo.sh</code>
+<code id="demo-command">git clone https://github.com/ShashGreninja/EthereumFoundation.git
+cd EthereumFoundation
+git switch MVP
+uv sync
+policy-engine/scripts/demo.sh</code>
 </pre>
     <p>
       The script starts a fresh Anvil chain with test ETH, creates a disposable
@@ -71,13 +104,6 @@ bash scripts/demo.sh</code>
 </Layout>
 
 <script>
-  const installCommand = document.getElementById('linux-install-command');
-  const origin = window.location.origin;
-  if (installCommand) {
-    installCommand.textContent =
-      `curl -fsSLo garuda-install.sh '${origin}/downloads/install-linux.sh' && bash garuda-install.sh '${origin}'`;
-  }
-
   const button = document.getElementById('open-chrome-wallet');
   const help = document.getElementById('open-chrome-wallet-help');
   button?.addEventListener('click', (event) => {

@@ -1,8 +1,6 @@
 node_modules/
 .astro/
 dist/
-/public/downloads/garuda-linux-amd64.tar
-/public/downloads/garuda-linux-amd64.tar.sha256
 .vercel/
 
 .vercel

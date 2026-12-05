@@ -44,7 +44,7 @@ export const networks = [
     summary:
       'Start a disposable local chain and try the wallet with seeded payees and funds.',
     detail:
-      'The repository demo starts Anvil, creates a temporary keystore, seeds example payees and launches the wallet. It needs Bash, Rust, Foundry and Python 3.',
+      'The repository demo starts Anvil, creates a temporary keystore, seeds example payees and launches the wallet. It needs Bash, git, Rust, Foundry and uv.',
   },
   {
     slug: 'mainnet',
