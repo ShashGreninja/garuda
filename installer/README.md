@@ -58,7 +58,7 @@ After wallet setup and any zkAPI prompts, choose No to finish or Yes to connect 
 | AMD cards, video memory, ROCm target | `/sys/class/drm/*/device/mem_info_vram_total`, the KFD topology |
 | Free disk | `/opt` |
 | Landlock | the kernel itself (`landlock_create_ruleset`) |
-| LibreOffice, Ollama, the headless browser | `PATH` and `/opt/garuda/browsers` |
+| Ollama, the headless browser | `PATH` and `/opt/garuda/browsers` |
 
 ## The installation map
 
@@ -112,7 +112,7 @@ You set the network and the remote model's API key on the wallet's first run. Wh
 | A distribution package | `packages.deb`, `packages.rpm`; `new\|old` names alternatives | `apt-get install` or `dnf install`, using the first alternative the distribution has |
 | A model | `model` | `ollama pull` |
 
-`when` selects a component for a map, and every key must match. The keys are `accel`, `office`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
+`when` selects a component for a map, and every key must match. The keys are `accel`, `browser`, `family`, `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel` (see `Plan.Facts` in `plan.go`). A real manifest (`"demo": false`) also needs `extension_id`, the ID the Chrome Web Store assigned to the extension. The native host accepts only that ID. An archive entry that would land outside `dest` stops the install.
 
 When the harness changes, edit the manifest. Garuda's code stays the same.
 

@@ -732,7 +732,7 @@ func engineCmd(args ...string) error {
 }
 
 // Uninstall removes what Garuda installed and keeps the wallet's data: the engine's home, its
-// account and group, the owner's ~/.config/wallet, and LibreOffice in /Applications.
+// account and group, and the owner's ~/.config/wallet.
 func Uninstall() error {
 	rec, _ := loadRecord()
 	_ = run("launchctl", "bootout", "system/"+daemonLabel)

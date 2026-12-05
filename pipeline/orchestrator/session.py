@@ -37,7 +37,7 @@ from ..readers.paste.terminal import Segment
 from ..ui import UI
 from .intake import split_input
 
-SUPPORTED_DOCS = {".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp",
+SUPPORTED_DOCS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp",
                   ".txt", ".md", ".csv", ".tsv"}
 WEB_TIMEOUT = 180.0
 PASTE_TIMEOUT = 300.0

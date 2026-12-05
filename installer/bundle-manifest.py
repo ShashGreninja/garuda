@@ -86,8 +86,6 @@ def main() -> None:
                    "libXrandr mesa-libgbm libxcb libxkbcommon alsa-lib"}),
         c("browser", "Chromium headless shell", release, dest=f"{P}/browsers", when={"browser": "install"},
           run=["/bin/sh", "-c", browser_check], **ours("browsers.tar.gz")),
-        c("libreoffice", "LibreOffice", "distro", when={"office": "install"}, size_mb=400,
-          packages={"deb": "libreoffice-writer libreoffice-calc", "rpm": "libreoffice-writer libreoffice-calc"}),
         c("vulkan", "Vulkan runtime", "distro", when={"accel": "vulkan", "ollama": "yes"}, size_mb=30,
           packages={"deb": "mesa-vulkan-drivers", "rpm": "mesa-vulkan-drivers"}),
         c("ollama", "Ollama", OLLAMA_VERSION, dest="/opt/garuda/ollama", when={"ollama": "yes"}, size_mb=1700,

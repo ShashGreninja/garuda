@@ -1710,3 +1710,10 @@ Garuda installs missing Claude Code and Antigravity CLIs with the vendor install
 ### D246. Relay the fixed history SELECT for payment replay (`MVP-PenultimateFixes`) (2026-12-04)
 
 The terminal and browser host allow the existing SQL query only when it matches the checked-in payment history template with numeric chain and offset values. The daemon applies the existing reads preference and its read-only SQL sandbox. The replay itself is a regular new payment with the full policy and approval path.
+
+### D251. Garuda no longer installs LibreOffice (`without_libre_office`) (2026-12-05)
+- **Choice (the developer's, Abhilash Kulkarni):** the pipeline no longer supports docx and xlsx (pipeline D143) and nothing in the repository calls LibreOffice, so both installers drop it. Linux: no `libreoffice-writer libreoffice-calc` packages, no "LibreOffice (docx, xlsx)" row on the map, no `soffice` detection, no `office` key in `Plan.Facts` or the manifests' `when`, and uninstall's "Keeps" list no longer names it. macOS: the same, and no LibreOffice disk image copied into `/Applications`. Supersedes the LibreOffice parts of D192 (map row, distribution packages), D195 (the disk image) and D225 (uninstall keeps it).
+- **Kept:** the macOS installer's general `.dmg` support (mount read-only, `ditto`, unmount); LibreOffice was its only user, but nothing in it depends on LibreOffice.
+- **Effect:** about 350 MB less on Linux and 330 MB less on macOS. A machine that already has LibreOffice keeps it; Garuda never removed it.
+- **Tests:** `installer/` and `installer-mac/` `plan_test.go`, `ui_test.go`, `manifest_test.go` no longer expect LibreOffice; `go vet` and `go test` pass for both.
+

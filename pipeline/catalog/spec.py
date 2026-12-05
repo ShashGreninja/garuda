@@ -226,7 +226,7 @@ class ToolSpec:
 
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in (
     ToolSpec("parse_document", 'parse_document("$doc1")', "Doc",
-             "An attached file ($docN: pdf, docx, xlsx, image, txt, md, csv) or pasted text ($pasteN), "
+             "An attached file ($docN: pdf, image, txt, md, csv) or pasted text ($pasteN), "
              "already OCR'd and scanned for prompt injection when it came in. Only the lines that passed "
              "are kept. You never see its content.", untrusted_output=True),
     ToolSpec("qllm_extract", 'qllm_extract(doc, "invoice")', "Record (or list of Records if the schema has many=true)",

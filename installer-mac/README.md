@@ -27,7 +27,7 @@ Keys: arrows (or `h j k l`) move and change values, `m` shows the suggested mode
 | Memory (unified on Apple Silicon) | `sysctl hw.memsize` |
 | Free disk | `/opt` |
 | The sandbox (Seatbelt) | runs `/usr/bin/true` under a deny-by-default `sandbox-exec` profile |
-| LibreOffice, Ollama, the headless browser | `/Applications/LibreOffice.app`, `PATH`, `/opt/garuda/browsers` |
+| Ollama, the headless browser | `PATH`, `/opt/garuda/browsers` |
 
 ## The installation map
 
@@ -56,7 +56,7 @@ Maximum needs zkAPI, which has no macOS build yet, so its card is greyed out. En
 
 ## The manifest
 
-`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so LibreOffice comes as its signed disk image: Garuda mounts it read-only, copies the app into `/Applications` with `ditto` (which keeps its code signature), and unmounts it. `when` keys are `accel`, `office`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
+`manifest.mac.demo.json` is built into the binary. Each component is either a file (`url`, `sha256`, then `dest` and/or `run`) or an Ollama model (`model`). A Mac has no distribution packages, so an app can come as its signed disk image (`.dmg`). Garuda mounts the image read-only, copies the app into `dest` with `ditto`, which keeps its code signature, and unmounts it. `when` keys are `accel`, `browser`, `arch` (`arm64` or `amd64`), `ollama`, `qllm`, `pllm`, `qmodel` and `pmodel`.
 
 ## The system setup
 

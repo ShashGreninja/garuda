@@ -28,7 +28,7 @@ Each has a regression unit test (`installer-mac/setup_test.go`, `install_test.go
 - **The `pydeps` step depends on the owner's `uv`** (`/Users/<owner>/.local/bin/uv sync …`). A release needs a hash-checked wheel set or a bundled `uv`.
 - **Python** came from uv's own python-build-standalone copy; a release should pin and host it.
 - **Signing and notarization.** Locally built binaries run on the machine that built them; distributed ones need Apple signing and notarization or Gatekeeper blocks them.
-- **Components never installed on a Mac:** injection and web models, Tesseract, LibreOffice (disk image path), the headless browser, Ollama and its models.
+- **Components never installed on a Mac:** injection and web models, Tesseract, the headless browser, Ollama and its models.
 - **Never tested:** `garuda uninstall`, Intel Macs, a Mac without Homebrew, a managed Mac where Seatbelt is blocked.
 
 ## 3. Missing compared with the Linux installer (`MVP-garuda-installer`)

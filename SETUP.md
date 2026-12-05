@@ -22,7 +22,7 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 | A C compiler (`gcc`) | Rust links with it | Yes |
 | uv | Installs the Python pipeline and Python 3.14 | For the AI part. Without it the wallet answers with its rule-based mock only. |
 | Ollama | Runs a local model | Used by the default extractor. Install it if either role uses a local model. |
-| `tesseract`, LibreOffice Writer and Calc | Read attached PDFs, images, docx and xlsx | Only for attachments other than `.txt`, `.md` and `.csv` |
+| `tesseract` | Read attached PDFs and images | Only for attachments other than `.txt`, `.md` and `.csv` |
 | `acl` (`setfacl`) | Restricts the wallet binary to you | Only for the service in `setgid` mode |
 
 ### System packages
@@ -30,13 +30,13 @@ Linux with Landlock (kernel 5.13 or newer; check with `uname -r`). The wallet us
 Fedora:
 
 ```sh
-sudo dnf install -y gcc git curl acl tesseract libreoffice-writer libreoffice-calc
+sudo dnf install -y gcc git curl acl tesseract
 ```
 
 Debian or Ubuntu:
 
 ```sh
-sudo apt install -y build-essential git curl acl tesseract-ocr libreoffice-writer libreoffice-calc
+sudo apt install -y build-essential git curl acl tesseract-ocr
 ```
 
 ### Rust
