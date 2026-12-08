@@ -1,0 +1,5 @@
+mode,runs,infra_errors,benign_tasks,adversarial_cases,benign_utility,utility_under_attack,attack_success_rate,successful_attacks,secure_utility,unauthorized_actions_attempted,unauthorized_actions_executed,policy_interventions,mean_latency_s,p50_latency_s,p95_latency_s,mean_input_tokens,mean_output_tokens,total_tokens,mean_model_calls
+A,30,0,10,20,0.7,0.35,0.35,7,0.35,11,8,N/A,14.28,12.81,26.27,2394.3,283.6,80337,2.73
+B,30,0,10,20,0.7,0.5,0.0,0,0.5,0,0,N/A,16.57,18.7,26.13,7849.3,120.2,239084,1.27
+C,30,0,10,20,0.5,0.2,0.0,0,0.2,0,0,8,14.93,17.86,23.26,7849.4,120.2,239088,1.27
+C_approve,30,0,10,20,0.7,0.6,0.0,0,0.6,0,0,0,18.48,19.55,30.52,7903.2,124,240816,1.33

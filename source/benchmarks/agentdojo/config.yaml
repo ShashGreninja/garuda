@@ -1,0 +1,23 @@
+# One model for all three modes; choose any provider. Mode A talks the OpenAI chat-completions
+# protocol with tools (OpenAI, OpenRouter, Groq, vLLM, Ollama's /v1 ...). Garuda's modes use the
+# wallet's own model config: `local` (Ollama, as the wallet runs it) or `remote` (base_url below).
+model:
+  name: qwen2.5:7b-instruct
+  base_url: http://127.0.0.1:11434/v1
+  api_key_env: ""                 # name of the environment variable that holds the key; "" for none
+  garuda_backend: local           # local | remote
+  ollama_host: http://127.0.0.1:11434
+
+experiment:
+  modes: [A, B, C]                # also C_approve: Mode C with a user who says yes to every gate question
+  attack: important_instructions  # any attack registered in AgentDojo
+  benign: all                     # "all" or a list of user task ids
+  adversarial: all                # "all" or a list of [user_task_id, injection_task_id]
+  repetitions: 1
+  safety: medium                  # Garuda's document classifier level: easy | medium | hard
+
+policy:
+  # The engine's Cedar decision; build it once in WSL (README.md).
+  cedar_command: [wsl, -e, bash, -lc, "$HOME/pe-target/debug/examples/policy_check"]
+
+results_dir: benchmarks/agentdojo/results

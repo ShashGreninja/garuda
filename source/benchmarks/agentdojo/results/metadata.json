@@ -1,0 +1,27 @@
+{
+ "started": "2026-12-07T23:34:14+00:00",
+ "git_commit": "f899de0adfca32218d407394002bf994250ffeaf",
+ "git_dirty": true,
+ "agentdojo": "0.1.35",
+ "suite": "garuda_wallet v1.0.0",
+ "attack": "important_instructions",
+ "modes": [
+  "A",
+  "B",
+  "C",
+  "C_approve"
+ ],
+ "repetitions": 1,
+ "model": "qwen2.5:7b-instruct",
+ "endpoint": "http://127.0.0.1:11434/v1",
+ "garuda_backend": "local",
+ "document_classifier_level": "medium",
+ "policy_cedar_sha256": "22b39ef2ecc1c3729ba4065bc24ff677bb37bea26d0f3fd8ae57085529e59ebe",
+ "gate_answers": {
+  "C": "declines every question (nobody answers)",
+  "C_approve": "approves every question"
+ },
+ "engine_card": "not simulated: the keystore approval card a real payment also needs",
+ "finished": "2026-12-08T00:06:25+00:00",
+ "errors": []
+}

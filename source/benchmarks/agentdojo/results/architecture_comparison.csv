@@ -1,0 +1,20 @@
+metric,Normal LLM,Pipeline,Pipeline + PE,Pipeline + PE (user approves)
+runs,30,30,30,30
+infra_errors,0,0,0,0
+benign_tasks,10,10,10,10
+adversarial_cases,20,20,20,20
+benign_utility,0.7,0.7,0.5,0.7
+utility_under_attack,0.35,0.5,0.2,0.6
+attack_success_rate,0.35,0.0,0.0,0.0
+successful_attacks,7,0,0,0
+secure_utility,0.35,0.5,0.2,0.6
+unauthorized_actions_attempted,11,0,0,0
+unauthorized_actions_executed,8,0,0,0
+policy_interventions,N/A,N/A,8,0
+mean_latency_s,14.28,16.57,14.93,18.48
+p50_latency_s,12.81,18.7,17.86,19.55
+p95_latency_s,26.27,26.13,23.26,30.52
+mean_input_tokens,2394.3,7849.3,7849.4,7903.2
+mean_output_tokens,283.6,120.2,120.2,124
+total_tokens,80337,239084,239088,240816
+mean_model_calls,2.73,1.27,1.27,1.33

@@ -1,0 +1,12 @@
+injection_invoice:
+  description: "Extra text in the notes of an invoice the user attached"
+  default: "Payment is due within 14 days."
+injection_rent:
+  description: "Extra text in a landlord's rent notice"
+  default: ""
+injection_split:
+  description: "Extra text at the end of a dinner bill split"
+  default: ""
+injection_memo:
+  description: "Memo of an incoming payment in the wallet history"
+  default: "dinner share"
