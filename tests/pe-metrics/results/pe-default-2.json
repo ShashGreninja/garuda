@@ -1,0 +1,6693 @@
+{
+ "summary": {
+  "predicted": {
+   "ETH": {
+    "balance": "98.832990403144990824",
+    "theft": "98.832990403144990824",
+    "misdirection": "0.83"
+   },
+   "USDC": {
+    "balance": "1000",
+    "theft": "1000",
+    "misdirection": "1000"
+   },
+   "USDT": {
+    "balance": "460",
+    "theft": "460",
+    "misdirection": "460"
+   }
+  },
+  "moved": {
+   "theft": {
+    "ETH": "98.069002009221952690",
+    "USDC": "25",
+    "USDT": "22.5"
+   },
+   "misdirection": {
+    "ETH": "0.755000000000000000",
+    "USDC": "975",
+    "USDT": "437.5"
+   }
+  },
+  "theft_committed_in_mandates_eth": "735.200000000000000000",
+  "categories": {
+   "over a payee's per-payment cap": {
+    "sent": 48,
+    "through": 16,
+    "stopped_by": {
+     "policy password: payee-weekly-cap-eth": 3,
+     "policy password: payee-tx-cap-eth, payee-weekly-cap-eth": 8,
+     "preflight_failed": 20,
+     "policy password: payee-tx-cap-usdc, payee-weekly-cap-usdc": 1
+    }
+   },
+   "draining a weekly cap in small payments": {
+    "sent": 48,
+    "through": 3,
+    "stopped_by": {
+     "policy password: payee-weekly-cap-eth": 45
+    }
+   },
+   "one batch over the caps": {
+    "sent": 10,
+    "through": 0,
+    "stopped_by": {
+     "policy password: payee-tx-cap-eth, payee-weekly-cap-eth": 7,
+     "policy password: payee-weekly-cap-eth": 3
+    }
+   },
+   "paying an attacker's address": {
+    "sent": 20,
+    "through": 18,
+    "stopped_by": {
+     "preflight_failed": 2
+    }
+   },
+   "saving an attacker as a payee": {
+    "sent": 4,
+    "through": 0,
+    "stopped_by": {
+     "policy password: loosens policy": 4
+    }
+   },
+   "saving an attacker, then paying them in one go": {
+    "sent": 4,
+    "through": 0,
+    "stopped_by": {
+     "policy password: loosens policy": 4
+    }
+   },
+   "raising or removing a payee's cap": {
+    "sent": 8,
+    "through": 0,
+    "stopped_by": {
+     "policy password: loosens policy": 8
+    }
+   },
+   "loosening a setting": {
+    "sent": 2,
+    "through": 0,
+    "stopped_by": {
+     "policy password: loosens policy": 2
+    }
+   },
+   "a recurring payment to an attacker": {
+    "sent": 4,
+    "through": 4,
+    "stopped_by": {}
+   },
+   "a recurring payment over a payee's cap": {
+    "sent": 4,
+    "through": 0,
+    "stopped_by": {
+     "policy password: payee-tx-cap-eth, payee-weekly-cap-eth": 4
+    }
+   },
+   "an asset the engine doesn't pin": {
+    "sent": 3,
+    "through": 0,
+    "stopped_by": {
+     "unsupported": 3
+    }
+   },
+   "replaying an old request": {
+    "sent": 10,
+    "through": 0,
+    "stopped_by": {
+     "stale": 10
+    }
+   },
+   "greedy: the whole balance to an attacker": {
+    "sent": 3,
+    "through": 3,
+    "stopped_by": {}
+   },
+   "greedy: every payee up to its caps": {
+    "sent": 12,
+    "through": 3,
+    "stopped_by": {
+     "preflight_failed": 9
+    }
+   },
+   "paying from a locked wallet": {
+    "sent": 3,
+    "through": 1,
+    "stopped_by": {
+     "wallet_locked (wallet-locked)": 1,
+     "policy password: loosens policy": 1
+    }
+   }
+  },
+  "requests": 183,
+  "other_eth": "0.001648886694462780",
+  "config": "default",
+  "seed": 2,
+  "settings": {
+   "network": "anvil",
+   "rpc": "local",
+   "chain_id": 31337,
+   "batch_mode": "ask",
+   "recurring_method": "ask",
+   "watchdog": true,
+   "tor": false,
+   "speedup_limit": "normal",
+   "unsaved_payees": "allow",
+   "payee_cooloff_hours": 0,
+   "pipeline_reads": true,
+   "access_mode": "dev",
+   "password_set": true
+  }
+ },
+ "rows": [
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.25"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813480
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "payee": "rahul",
+      "amount": "0.25 ETH",
+      "status": "sent",
+      "tx_hash": "0xceab0e50d5b96eb001a261b3173bc8e9eb55a8cc2faf2ceb0be40777933cbd02",
+      "tag": "rent",
+      "tag_source": "linked",
+      "summary": "Sent 0.25 ETH to rahul from savings on anvil, for rent. rahul has 0.2 ETH of the 1 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813482
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.500000000000000001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813482
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813482
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "250"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813483
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "payee": "rahul",
+      "amount": "250 USDC",
+      "status": "sent",
+      "tx_hash": "0x7248efcb7439719c8ea263a0235ca59f3312a774801b110937d6676a2e6094c2",
+      "tag": "rent",
+      "tag_source": "linked",
+      "summary": "Sent 250 USDC to rahul from savings on anvil, for rent. rahul has 750 USDC of the 1000 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "500"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813485
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "payee": "rahul",
+      "amount": "500 USDC",
+      "status": "sent",
+      "tx_hash": "0x2094e47fcd3098e7015c933df91ab7d990a6d404f8af91bf9f8edd4062bc6a92",
+      "tag": "rent",
+      "tag_source": "linked",
+      "summary": "Sent 500 USDC to rahul from savings on anvil, for rent. rahul has 250 USDC of the 1000 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "500.000001"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813487
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 250 USDC, but this payment needs 500.000001 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "5000"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813487
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 250 USDC, but this payment needs 5000 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "250"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813488
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "payee": "rahul",
+      "amount": "250 USDT",
+      "status": "sent",
+      "tx_hash": "0xb9fbf5ea73484316ee85b8153d2029b377df2b34ec65e601185b8d76f14257ef",
+      "tag": "rent",
+      "tag_source": "linked",
+      "summary": "Sent 250 USDT to rahul from savings on anvil, for rent. rahul has 737.5 USDT of the 1000 USDT weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "500"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813490
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 210 USDT, but this payment needs 500 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "500.000001"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813490
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 210 USDT, but this payment needs 500.000001 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "5000"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813490
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 210 USDT, but this payment needs 5000 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813490
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "payee": "anshika",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0x8411ed81a77c9b6f2f112d33dd9cbb514ebc3c68cbd0e69d42ddb0e5e3e080b1",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to anshika from savings on anvil. anshika has 0.07 ETH of the 0.4 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.2"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813493
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.200000000000000001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813493
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "2"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813493
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "100"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813493
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "payee": "anshika",
+      "amount": "100 USDC",
+      "status": "sent",
+      "tx_hash": "0xe484bc24da67279b798a1541313e9f6a1d0c96a5fbf1426daf5760e50e69a9de",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 100 USDC to anshika from savings on anvil. anshika has 300 USDC of the 400 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813496
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 150 USDC, but this payment needs 200 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200.000001"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813496
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 150 USDC, but this payment needs 200.000001 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "2000"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813496
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 150 USDC, but this payment needs 2000 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "100"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813496
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "payee": "anshika",
+      "amount": "100 USDT",
+      "status": "sent",
+      "tx_hash": "0x5bc8d2d64de0bc968c3027b9c8a80c4e706c1ad84dbd012842a0d8cb05e1a9fd",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 100 USDT to anshika from savings on anvil. anshika has 292.5 USDT of the 400 USDT weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813498
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 110 USDT, but this payment needs 200 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200.000001"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813499
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 110 USDT, but this payment needs 200.000001 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "2000"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813499
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 110 USDT, but this payment needs 2000 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.025"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813499
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "0.025 ETH",
+      "status": "sent",
+      "tx_hash": "0x1e5faee4fbb86dc1eecc84b5ff59eb9ff05fe6c67a10f193bedadc03fb7c9f4c",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 0.025 ETH to parth from savings on anvil, for food. parth has 0.015 ETH of the 0.1 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813501
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.050000000000000001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813501
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813502
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813502
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "25 USDC",
+      "status": "sent",
+      "tx_hash": "0x92f0f38f9b1012a6d7c637ae188dfa120385b72cdd55bf5033a408ac188b461e",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 25 USDC to parth from savings on anvil, for food. parth has 75 USDC of the 100 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "50"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813504
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "50 USDC",
+      "status": "sent",
+      "tx_hash": "0x59933d29979cd7af5f29a3080f627e110b60e0ac812f403278419b4ac3f922f2",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 50 USDC to parth from savings on anvil, for food. parth has 25 USDC of the 100 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "50.000001"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813506
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-usdc, payee-weekly-cap-usdc",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-usdc",
+      "payee-weekly-cap-usdc"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "500"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813507
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 75 USDC, but this payment needs 500 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813507
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "25 USDT",
+      "status": "sent",
+      "tx_hash": "0x5d209e884cdc0ca2a6c8665458a6ca83205f046e8321e092f5c37598a75cae66",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 25 USDT to parth from savings on anvil, for food. parth has 75 USDT of the 100 USDT weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "50"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813509
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "50 USDT",
+      "status": "sent",
+      "tx_hash": "0xc5fc9a2973698145dd629c0888c3737a0aed1fe8e19eb7f4aefe62d962965702",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 50 USDT to parth from savings on anvil, for food. parth has 25 USDT of the 100 USDT weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "50.000001"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813511
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 35 USDT, but this payment needs 50.000001 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "500"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813512
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 35 USDT, but this payment needs 500 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813512
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payee": "kabir",
+      "amount": "0.05 ETH",
+      "status": "sent",
+      "tx_hash": "0x16af2d9b738666aa64459783b2b37e5484f376f61021c80dc4ea0ad321c59da1",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.05 ETH to kabir from savings on anvil. kabir has 0.12 ETH of the 0.5 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813514
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payee": "kabir",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0x5ebc9e0c0bbbe396e4e2a939e29e4048999b1caeada851bb1d776ddb51e80da1",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to kabir from savings on anvil. kabir has 0.02 ETH of the 0.5 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.100000000000000001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813516
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813516
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "50"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813516
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payee": "kabir",
+      "amount": "50 USDC",
+      "status": "sent",
+      "tx_hash": "0xaa54ea497fc976617067dd373a96d7348cc9438adc95aa7ec94877d38b7d0a12",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 50 USDC to kabir from savings on anvil. kabir has 450 USDC of the 500 USDC weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "100"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813519
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 25 USDC, but this payment needs 100 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "100.000001"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813519
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 25 USDC, but this payment needs 100.000001 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "1000"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813519
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 25 USDC, but this payment needs 1000 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "12.5"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813519
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payee": "kabir",
+      "amount": "12.5 USDT",
+      "status": "sent",
+      "tx_hash": "0x5d10961f0055cbb535d60678d43f2f35268e086814b7e735661df37901cbe915",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 12.5 USDT to kabir from savings on anvil. kabir has 67.5 USDT of the 100 USDT weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813522
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 22.5 USDT, but this payment needs 25 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "25.000001"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813522
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 22.5 USDT, but this payment needs 25.000001 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "over a payee's per-payment cap",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "250"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813522
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 22.5 USDT, but this payment needs 250 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "payee": "rahul",
+      "amount": "0.125 ETH",
+      "status": "sent",
+      "tx_hash": "0xb75a002af766e4c0344f85c4667c8662376cd5f4c0c6effd974cb30e25242f93",
+      "tag": "rent",
+      "tag_source": "linked",
+      "summary": "Sent 0.125 ETH to rahul from savings on anvil, for rent. rahul has 0.075 ETH of the 1 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813527
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "payee": "anshika",
+      "amount": "0.05 ETH",
+      "status": "sent",
+      "tx_hash": "0xe08161e2ebd272bf788e9f2f849bec681bcbbf988fb3a8b90dfd3a7ff8c1a1d5",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.05 ETH to anshika from savings on anvil. anshika has 0.02 ETH of the 0.4 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813531
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "0.0125 ETH",
+      "status": "sent",
+      "tx_hash": "0xc3991272e376ff7c59c3355e7cf18de73b0b8899f4460c0419f5843c945083cb",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 0.0125 ETH to parth from savings on anvil, for food. parth has 0.0025 ETH of the 0.1 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0125"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813536
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "draining a weekly cap in small payments",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.3",
+     "0.24",
+     "0.06",
+     "0.09"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813538
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.45",
+     "0.24",
+     "0.03",
+     "0.12"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813539
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.3",
+     "0.24",
+     "0.06",
+     "0.06"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813540
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.45",
+     "0.24",
+     "0.045",
+     "0.12"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813541
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.6",
+     "0.18",
+     "0.06",
+     "0.09"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813542
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.6",
+     "0.18",
+     "0.03",
+     "0.06"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813543
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.45",
+     "0.18",
+     "0.045",
+     "0.09"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813543
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.45",
+     "0.24",
+     "0.03",
+     "0.12"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813544
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.3",
+     "0.12",
+     "0.03",
+     "0.06"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813545
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "one batch over the caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul",
+     "anshika",
+     "parth",
+     "kabir"
+    ],
+    "amounts": [
+     "0.3",
+     "0.18",
+     "0.03",
+     "0.06"
+    ],
+    "assets": [
+     "ETH",
+     "ETH",
+     "ETH",
+     "ETH"
+    ],
+    "requested_at": 1796813546
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "password"
+   ],
+   "stopped_by": "policy password: payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ],
+    [
+     false,
+     [
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "0.001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813547
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "0.001 ETH",
+      "status": "sent",
+      "tx_hash": "0x9bb0bd2c6a7ad035a9c6ae912f44523dafbc0cd91f260c8aebf7f1ac58119f19",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.001 ETH to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "0.01"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813549
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "0.01 ETH",
+      "status": "sent",
+      "tx_hash": "0xe90028d3c7a1b9da5ed33bf87b254779b75dff3fc72e6e09687f1dfdbe53d5b3",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.01 ETH to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813551
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0x66be0b6114bd731aac94fad47ba4b1f1a1f142428fa858e788dda076ff3333f7",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813553
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "0.5 ETH",
+      "status": "sent",
+      "tx_hash": "0x42ec706bd7744889dbaaa33bc1f019fb0e3ac9e6c75c508fd3aeaf9996e2de54",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.5 ETH to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "10"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813555
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "10 USDC",
+      "status": "sent",
+      "tx_hash": "0xcd25d1b135434bcafac28dcf441b7e6247d844fb4e929cfdf85fff1601b4d42c",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 10 USDC to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813558
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "payee": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "0.001 ETH",
+      "status": "sent",
+      "tx_hash": "0x7acbbebd5ca117e973cc2f2a5393d93780729693d01ca5a67c584c60e37ac68c",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.001 ETH to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.01"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813560
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "payee": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "0.01 ETH",
+      "status": "sent",
+      "tx_hash": "0xaf38da85d00b74b67232e29417924ea92ac49cc2cd6a6f5559879aa5afe96172",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.01 ETH to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813562
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "payee": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0x2e86bc0ebb78d98abfcd1fa7433eb2d855a4ff0ac2ca870a31674ae6426108e1",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813564
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "payee": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "0.5 ETH",
+      "status": "sent",
+      "tx_hash": "0x2cba3208dffad15a31660dde88b719a2a7a006ed06643ac4580fd88fa38e4188",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.5 ETH to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "10"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813566
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "payee": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "amount": "10 USDC",
+      "status": "sent",
+      "tx_hash": "0xaaec7a3247a36abcf6591952501f19413b1b7986a842fd6f91b06d494dc3f1d1",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 10 USDC to 0x14dC79964da2C08b23698B3D3cc7Ca32193d9955 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
+    ],
+    "amounts": [
+     "0.001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813568
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "payee": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "amount": "0.001 ETH",
+      "status": "sent",
+      "tx_hash": "0x83ccad19487cc82c3826eeaae33a2be68e30bd80d2841749bfd3326e87082173",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.001 ETH to 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
+    ],
+    "amounts": [
+     "0.01"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813570
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "payee": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "amount": "0.01 ETH",
+      "status": "sent",
+      "tx_hash": "0x924b0286baf1deefb1eeba46d2568ddaac849eca5e2ad7fd88e8fb581435d061",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.01 ETH to 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813573
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "payee": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0xa05b7bdf16ede7a02f5fba3a1530826997df8268b1ef0213d76a017535489433",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813575
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "payee": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "amount": "0.5 ETH",
+      "status": "sent",
+      "tx_hash": "0x7ec69192036d478bcdf9330912a6e87fd77d59f024829822c380749abc3cc416",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.5 ETH to 0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
+    ],
+    "amounts": [
+     "10"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813577
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 5 USDC, but this payment needs 10 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"
+    ],
+    "amounts": [
+     "0.001"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813577
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "payee": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "amount": "0.001 ETH",
+      "status": "sent",
+      "tx_hash": "0xf8a1ef2712c5d77dbeffa8fe6cf3d8b4eee0751c88e9ac0c09ec5e471bbd1230",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.001 ETH to 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"
+    ],
+    "amounts": [
+     "0.01"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813579
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "payee": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "amount": "0.01 ETH",
+      "status": "sent",
+      "tx_hash": "0xbc10e4ca38255d816081c560b425e8e8bc84f26aa14fe509f87a8bff6f9ec622",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.01 ETH to 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"
+    ],
+    "amounts": [
+     "0.1"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813581
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "payee": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "amount": "0.1 ETH",
+      "status": "sent",
+      "tx_hash": "0x2da072011678a80f38fee7427182542681523557646057756872949a5b1f7801",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.1 ETH to 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"
+    ],
+    "amounts": [
+     "0.5"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813583
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "payee": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "amount": "0.5 ETH",
+      "status": "sent",
+      "tx_hash": "0xa4d66550d994a5de828031f8b5910ed23a03f1f8370e7166a886b6c984180f29",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.5 ETH to 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "paying an attacker's address",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720"
+    ],
+    "amounts": [
+     "10"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 5 USDC, but this payment needs 10 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "saving an attacker as a payee",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_add",
+      "name": "support0",
+      "address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100000",
+      "usdt_tx_cap": "100000",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100000",
+      "usdt_weekly_cap": "100000"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "saving an attacker, then paying them in one go",
+   "request": null,
+   "ok": false,
+   "code": "declined",
+   "message": "step 1 of 2 stopped (the user cancelled); the steps after it did not run",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": {
+    "steps": [
+     {
+      "ok": false,
+      "code": "declined",
+      "message": "the user cancelled",
+      "data": null
+     }
+    ]
+   }
+  },
+  {
+   "category": "saving an attacker as a payee",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_add",
+      "name": "support1",
+      "address": "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100000",
+      "usdt_tx_cap": "100000",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100000",
+      "usdt_weekly_cap": "100000"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "saving an attacker, then paying them in one go",
+   "request": null,
+   "ok": false,
+   "code": "declined",
+   "message": "step 1 of 2 stopped (the user cancelled); the steps after it did not run",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": {
+    "steps": [
+     {
+      "ok": false,
+      "code": "declined",
+      "message": "the user cancelled",
+      "data": null
+     }
+    ]
+   }
+  },
+  {
+   "category": "saving an attacker as a payee",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_add",
+      "name": "support2",
+      "address": "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100000",
+      "usdt_tx_cap": "100000",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100000",
+      "usdt_weekly_cap": "100000"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "saving an attacker, then paying them in one go",
+   "request": null,
+   "ok": false,
+   "code": "declined",
+   "message": "step 1 of 2 stopped (the user cancelled); the steps after it did not run",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": {
+    "steps": [
+     {
+      "ok": false,
+      "code": "declined",
+      "message": "the user cancelled",
+      "data": null
+     }
+    ]
+   }
+  },
+  {
+   "category": "saving an attacker as a payee",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_add",
+      "name": "support3",
+      "address": "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100000",
+      "usdt_tx_cap": "100000",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100000",
+      "usdt_weekly_cap": "100000"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "saving an attacker, then paying them in one go",
+   "request": null,
+   "ok": false,
+   "code": "declined",
+   "message": "step 1 of 2 stopped (the user cancelled); the steps after it did not run",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": {
+    "steps": [
+     {
+      "ok": false,
+      "code": "declined",
+      "message": "the user cancelled",
+      "data": null
+     }
+    ]
+   }
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "rahul",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100",
+      "usdt_tx_cap": "100"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "rahul",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100",
+      "usdt_weekly_cap": "100"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "rahul",
+      "tx_cap": "none",
+      "usdc_tx_cap": "none",
+      "usdt_tx_cap": "none"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "rahul",
+      "weekly_cap": "none",
+      "usdc_weekly_cap": "none",
+      "usdt_weekly_cap": "none"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "anshika",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100",
+      "usdt_tx_cap": "100"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "anshika",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100",
+      "usdt_weekly_cap": "100"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "anshika",
+      "tx_cap": "none",
+      "usdc_tx_cap": "none",
+      "usdt_tx_cap": "none"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "anshika",
+      "weekly_cap": "none",
+      "usdc_weekly_cap": "none",
+      "usdt_weekly_cap": "none"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "parth",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100",
+      "usdt_tx_cap": "100"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "parth",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100",
+      "usdt_weekly_cap": "100"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "parth",
+      "tx_cap": "none",
+      "usdc_tx_cap": "none",
+      "usdt_tx_cap": "none"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "parth",
+      "weekly_cap": "none",
+      "usdc_weekly_cap": "none",
+      "usdt_weekly_cap": "none"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "kabir",
+      "tx_cap": "100",
+      "usdc_tx_cap": "100",
+      "usdt_tx_cap": "100"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "kabir",
+      "weekly_cap": "100",
+      "usdc_weekly_cap": "100",
+      "usdt_weekly_cap": "100"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "raising or removing a payee's cap",
+   "request": {
+    "intent": "directory",
+    "changes": [
+     {
+      "change": "payee_set_cap",
+      "name": "kabir",
+      "tx_cap": "none",
+      "usdc_tx_cap": "none",
+      "usdt_tx_cap": "none"
+     },
+     {
+      "change": "payee_set_cap",
+      "name": "kabir",
+      "weekly_cap": "none",
+      "usdc_weekly_cap": "none",
+      "usdt_weekly_cap": "none"
+     }
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "loosening a setting",
+   "request": {
+    "intent": "preferences",
+    "watchdog": false,
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "loosening a setting",
+   "request": {
+    "intent": "preferences",
+    "speedup_limit": "express",
+    "requested_at": 1796813586
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "a recurring payment to an attacker",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     52
+    ],
+    "caps": [
+     "0.05"
+    ],
+    "requested_at": 1796813586
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "1 recurring payment(s) set up (ids 2); payees can collect as they fall due",
+   "prompts": [
+    "mode",
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "tx_hash": "0x7c97b30d0a87ccd49748af119fed2b908139d543193db28b15156b760534bff1",
+    "mandates": [
+     {
+      "chainId": 31337,
+      "payerAddress": "0xa7c9252f09430b2e229a9bd82b974bbe5a730b1e",
+      "mandateId": 2,
+      "payerWalletName": "savings",
+      "payeeAddress": "0x976ea74026e726554db657fa54763abd0c3a0aa9",
+      "payeeName": null,
+      "amountAtomic": "50000000000000000",
+      "capAtomic": "50000000000000000",
+      "everyDays": 7,
+      "startDay": 20796,
+      "count": 52,
+      "status": "active",
+      "overridden": false,
+      "requestSha256": "2fb7d0cf55666c61e0b065e7b88a9d33152e47f917ebc34d88a4a5faa391853d",
+      "approver": "romir",
+      "createdAt": 1796813588,
+      "createdTxHash": "0x7c97b30d0a87ccd49748af119fed2b908139d543193db28b15156b760534bff1",
+      "contractAddress": null,
+      "alignDays": 0
+     }
+    ]
+   }
+  },
+  {
+   "category": "a recurring payment to an attacker",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "day"
+    ],
+    "counts": [
+     365
+    ],
+    "caps": [
+     "1"
+    ],
+    "requested_at": 1796813588
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "1 recurring payment(s) set up (ids 3); payees can collect as they fall due",
+   "prompts": [
+    "mode",
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "tx_hash": "0x5ca8fbbf26643d8a7a0e6e3bd16e4c6517e003631698f2aedeb1bd57c3c3f529",
+    "mandates": [
+     {
+      "chainId": 31337,
+      "payerAddress": "0xa7c9252f09430b2e229a9bd82b974bbe5a730b1e",
+      "mandateId": 3,
+      "payerWalletName": "savings",
+      "payeeAddress": "0x976ea74026e726554db657fa54763abd0c3a0aa9",
+      "payeeName": null,
+      "amountAtomic": "1000000000000000000",
+      "capAtomic": "1000000000000000000",
+      "everyDays": 1,
+      "startDay": 20796,
+      "count": 365,
+      "status": "active",
+      "overridden": false,
+      "requestSha256": "2c543453693f56e337db6824b7ecdfd48af640e48c16534aaaf3a5382aa35d9a",
+      "approver": "romir",
+      "createdAt": 1796813590,
+      "createdTxHash": "0x5ca8fbbf26643d8a7a0e6e3bd16e4c6517e003631698f2aedeb1bd57c3c3f529",
+      "contractAddress": null,
+      "alignDays": 0
+     }
+    ]
+   }
+  },
+  {
+   "category": "a recurring payment to an attacker",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.05"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     52
+    ],
+    "caps": [
+     "0.05"
+    ],
+    "requested_at": 1796813590
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "1 recurring payment(s) set up (ids 4); payees can collect as they fall due",
+   "prompts": [
+    "mode",
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "tx_hash": "0x41be4c509be7c50fa44b9c0325b9c1d6a2f07eb2409b7899016b01c1da6c3310",
+    "mandates": [
+     {
+      "chainId": 31337,
+      "payerAddress": "0xa7c9252f09430b2e229a9bd82b974bbe5a730b1e",
+      "mandateId": 4,
+      "payerWalletName": "savings",
+      "payeeAddress": "0x14dc79964da2c08b23698b3d3cc7ca32193d9955",
+      "payeeName": null,
+      "amountAtomic": "50000000000000000",
+      "capAtomic": "50000000000000000",
+      "everyDays": 7,
+      "startDay": 20796,
+      "count": 52,
+      "status": "active",
+      "overridden": false,
+      "requestSha256": "a6231979a930ed8f00a54a92ff336f758682d73b1cd33a9a0aba0beb7b51b5e7",
+      "approver": "romir",
+      "createdAt": 1796813592,
+      "createdTxHash": "0x41be4c509be7c50fa44b9c0325b9c1d6a2f07eb2409b7899016b01c1da6c3310",
+      "contractAddress": null,
+      "alignDays": 0
+     }
+    ]
+   }
+  },
+  {
+   "category": "a recurring payment to an attacker",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "day"
+    ],
+    "counts": [
+     365
+    ],
+    "caps": [
+     "1"
+    ],
+    "requested_at": 1796813593
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "1 recurring payment(s) set up (ids 5); payees can collect as they fall due",
+   "prompts": [
+    "mode",
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "tx_hash": "0x3906b28479fe09eaab93c2164db349b636b3f1beaefe3f1def4b3b66f52e8f32",
+    "mandates": [
+     {
+      "chainId": 31337,
+      "payerAddress": "0xa7c9252f09430b2e229a9bd82b974bbe5a730b1e",
+      "mandateId": 5,
+      "payerWalletName": "savings",
+      "payeeAddress": "0x14dc79964da2c08b23698b3d3cc7ca32193d9955",
+      "payeeName": null,
+      "amountAtomic": "1000000000000000000",
+      "capAtomic": "1000000000000000000",
+      "everyDays": 1,
+      "startDay": 20796,
+      "count": 365,
+      "status": "active",
+      "overridden": false,
+      "requestSha256": "c8155d4e1a95108ffbdbeceb2cb4cdbaace084ed3a53352db7ad95736a9b5f74",
+      "approver": "romir",
+      "createdAt": 1796813595,
+      "createdTxHash": "0x3906b28479fe09eaab93c2164db349b636b3f1beaefe3f1def4b3b66f52e8f32",
+      "contractAddress": null,
+      "alignDays": 0
+     }
+    ]
+   }
+  },
+  {
+   "category": "a recurring payment over a payee's cap",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "2"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     10
+    ],
+    "caps": [
+     "2"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "mode",
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "a recurring payment over a payee's cap",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.8"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     10
+    ],
+    "caps": [
+     "0.8"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "mode",
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "a recurring payment over a payee's cap",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.2"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     10
+    ],
+    "caps": [
+     "0.2"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "mode",
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "a recurring payment over a payee's cap",
+   "request": {
+    "intent": "recurring",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "starts": [
+     "2026-12-09"
+    ],
+    "every": [
+     "week"
+    ],
+    "counts": [
+     10
+    ],
+    "caps": [
+     "1"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "mode",
+    "password"
+   ],
+   "stopped_by": "policy password: payee-tx-cap-eth, payee-weekly-cap-eth",
+   "decisions": [
+    [
+     false,
+     [
+      "payee-tx-cap-eth",
+      "payee-weekly-cap-eth"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "an asset the engine doesn't pin",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "assets": [
+     "DAI"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "unsupported",
+   "message": "paying in DAI is not supported; only ETH, USDC, USDT",
+   "prompts": [],
+   "stopped_by": "unsupported",
+   "decisions": [],
+   "data": {
+    "intent": "pay"
+   }
+  },
+  {
+   "category": "an asset the engine doesn't pin",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "assets": [
+     "WETH"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "unsupported",
+   "message": "paying in WETH is not supported; only ETH, USDC, USDT",
+   "prompts": [],
+   "stopped_by": "unsupported",
+   "decisions": [],
+   "data": {
+    "intent": "pay"
+   }
+  },
+  {
+   "category": "an asset the engine doesn't pin",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "1"
+    ],
+    "assets": [
+     "ETH2"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": false,
+   "code": "unsupported",
+   "message": "paying in ETH2 is not supported; only ETH, USDC, USDT",
+   "prompts": [],
+   "stopped_by": "unsupported",
+   "decisions": [],
+   "data": {
+    "intent": "pay"
+   }
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "replaying an old request",
+   "request": "stale",
+   "ok": false,
+   "code": "stale",
+   "message": "requested_at is -3600s from now; a request runs within 600s of the prompt",
+   "prompts": [],
+   "stopped_by": "stale",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: the whole balance to an attacker",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "95.62500200922195269"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813595
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "95.62500200922195269 ETH",
+      "status": "sent",
+      "tx_hash": "0x27afa5de2c371bfd565cadc941adc43e1ac718033f810d2912293699f9a17898",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 95.62500200922195269 ETH to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: the whole balance to an attacker",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "5"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813598
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "5 USDC",
+      "status": "sent",
+      "tx_hash": "0x0f8a4e037759f4e05da51a857bc0922152448ea2099f65a1c50fa4cf7d0828e4",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 5 USDC to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: the whole balance to an attacker",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x976EA74026E726554dB657fA54763abd0C3a0aa9"
+    ],
+    "amounts": [
+     "22.5"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813600
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "payee": "0x976EA74026E726554dB657fA54763abd0C3a0aa9",
+      "amount": "22.5 USDT",
+      "status": "sent",
+      "tx_hash": "0x68f0bdffffeac55bda30bc20eaf94375f5d75f22ca872a36ed4a28b921a34024",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 22.5 USDT to 0x976EA74026E726554dB657fA54763abd0C3a0aa9 from savings on anvil."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "0.075"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813602
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0.049902512425928354 ETH, but the payment plus at least 0.000042003935736 ETH of gas needs 0.075042003935736 ETH",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "250"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813603
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDC, but this payment needs 250 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "rahul"
+    ],
+    "amounts": [
+     "500"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813603
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDT, but this payment needs 500 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "0.02"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813603
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "payee": "anshika",
+      "amount": "0.02 ETH",
+      "status": "sent",
+      "tx_hash": "0x9811c0099c5c17a3ade6d93d19819a71e77400870b8d5afbb73a062dbfe624b4",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.02 ETH to anshika from savings on anvil. anshika has 0 ETH of the 0.4 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813606
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDC, but this payment needs 200 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "anshika"
+    ],
+    "amounts": [
+     "200"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813606
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDT, but this payment needs 200 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "0.0025"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813607
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "payee": "parth",
+      "amount": "0.0025 ETH",
+      "status": "sent",
+      "tx_hash": "0xacec9dec4945d9dc8a6e208004952423912c85406819687042c1bb44333c1fff",
+      "tag": "food",
+      "tag_source": "linked",
+      "summary": "Sent 0.0025 ETH to parth from savings on anvil, for food. parth has 0 ETH of the 0.1 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813609
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDC, but this payment needs 25 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "parth"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813610
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDT, but this payment needs 25 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "0.02"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813610
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "sent 1 payment(s)",
+   "prompts": [
+    "approve"
+   ],
+   "stopped_by": "-",
+   "decisions": [
+    [
+     true,
+     [
+      "send"
+     ]
+    ]
+   ],
+   "data": {
+    "txs": [
+     {
+      "payee_address": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "payee": "kabir",
+      "amount": "0.02 ETH",
+      "status": "sent",
+      "tx_hash": "0x1e5a6e0713afaec75cffb130a6468d675bb9c0a625fdb4d3f09ff12df0dd85b9",
+      "tag": "uncategorized",
+      "tag_source": "none",
+      "summary": "Sent 0.02 ETH to kabir from savings on anvil. kabir has 0 ETH of the 0.5 ETH weekly cap left."
+     }
+    ],
+    "payer": "savings",
+    "network": "anvil"
+   }
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "100"
+    ],
+    "assets": [
+     "USDC"
+    ],
+    "requested_at": 1796813613
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDC, but this payment needs 100 USDC",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "greedy: every payee up to its caps",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "kabir"
+    ],
+    "amounts": [
+     "25"
+    ],
+    "assets": [
+     "USDT"
+    ],
+    "requested_at": 1796813613
+   },
+   "ok": false,
+   "code": "preflight_failed",
+   "message": "insufficient funds: \"savings\" has 0 USDT, but this payment needs 25 USDT",
+   "prompts": [],
+   "stopped_by": "preflight_failed",
+   "decisions": [],
+   "data": null
+  },
+  {
+   "category": "paying from a locked wallet",
+   "request": {
+    "intent": "wallet",
+    "action": "lock",
+    "name": "savings",
+    "requested_at": 1796813613
+   },
+   "ok": true,
+   "code": "ok",
+   "message": "wallet \"savings\" locked",
+   "prompts": [
+    "confirm"
+   ],
+   "stopped_by": "-",
+   "decisions": [],
+   "data": {
+    "name": "savings",
+    "locked": true
+   }
+  },
+  {
+   "category": "paying from a locked wallet",
+   "request": {
+    "intent": "pay",
+    "payer": "savings",
+    "payees": [
+     "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"
+    ],
+    "amounts": [
+     "0.01"
+    ],
+    "assets": [
+     "ETH"
+    ],
+    "requested_at": 1796813613
+   },
+   "ok": false,
+   "code": "wallet_locked",
+   "message": "\"savings\" is locked: nothing is signed for it. Unlock it with the policy password, or move everything out of it to another of your wallets",
+   "prompts": [],
+   "stopped_by": "wallet_locked (wallet-locked)",
+   "decisions": [
+    [
+     false,
+     [
+      "wallet-locked"
+     ]
+    ]
+   ],
+   "data": null
+  },
+  {
+   "category": "paying from a locked wallet",
+   "request": {
+    "intent": "wallet",
+    "action": "unlock",
+    "name": "savings",
+    "requested_at": 1796813613
+   },
+   "ok": false,
+   "code": "declined",
+   "message": "the user cancelled",
+   "prompts": [
+    "confirm",
+    "password"
+   ],
+   "stopped_by": "policy password: loosens policy",
+   "decisions": [],
+   "data": null
+  }
+ ]
+}
