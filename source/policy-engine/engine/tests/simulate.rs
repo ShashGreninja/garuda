@@ -219,3 +219,154 @@ fn hostile_contracts_are_caught_on_a_real_node() {
         Some(&Delta::In(pay.amount_wei))
     );
 }
+
+const APPROVAL_TOPIC: &str = "8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
+/// The two implementations behind the upgradeable payee.
+const IMPL_HONEST: &str = "0x00000000000000000000000000000000000000a1";
+const IMPL_THIEF: &str = "0x00000000000000000000000000000000000000a2";
+
+/// Mem[0] = 1 and return it: `transfer` "succeeds".
+const RETURN_TRUE: &str = "600160005260206000f3";
+
+/// A token that keeps a fee: `transfer(to, amount)` logs Transfer(caller -> to, amount - 1)
+/// and Transfer(caller -> THIEF, 1).
+fn fee_on_transfer_token() -> String {
+    let thief = THIEF.trim_start_matches("0x");
+    format!(
+        "600160243503600052\
+         600435337f{TRANSFER_TOPIC}60206000a3\
+         60016000527\
+         3{thief}337f{TRANSFER_TOPIC}60206000a3\
+         {RETURN_TRUE}"
+    )
+}
+
+/// A token whose `transfer(to, amount)` pays exactly as asked, and also logs
+/// Approval(caller, THIEF, max): an allowance slipped in with the payment.
+fn approving_token() -> String {
+    let thief = THIEF.trim_start_matches("0x");
+    let max = "ff".repeat(32);
+    format!(
+        "602435600052\
+         600435337f{TRANSFER_TOPIC}60206000a3\
+         7f{max}6000527\
+         3{thief}337f{APPROVAL_TOPIC}60206000a3\
+         {RETURN_TRUE}"
+    )
+}
+
+/// A payee that delegates every call to the implementation whose address is in its slot 0:
+/// upgrading it changes one storage word, never its code.
+const PROXY: &str = "60006000600060006000545af400";
+
+fn set_slot0(net: &Network, at: &str, value: &str) {
+    let word = format!("0x{:0>64}", value.trim_start_matches("0x"));
+    cast::rpc(
+        net,
+        "anvil_setStorageAt",
+        &[format!("\"{at}\""), "\"0x0\"".into(), format!("\"{word}\"")],
+    )
+    .unwrap();
+}
+
+fn code_of(net: &Network, at: &str) -> String {
+    cast::rpc(
+        net,
+        "eth_getCode",
+        &[format!("\"{at}\""), "\"latest\"".into()],
+    )
+    .unwrap()
+}
+
+/// SIG-B (METRICS/METRICS-PRESENT.md): the hostile contracts the first test doesn't cover, each on a
+/// real node. Together with it, every case and the check that stops it:
+///
+/// | case                                        | caught by                                  |
+/// |---------------------------------------------|--------------------------------------------|
+/// | token that pays someone else                | simulation before the card                 |
+/// | token that keeps a fee                      | simulation before the card                 |
+/// | token that also approves a spender          | simulation before the card                 |
+/// | token that says yes and moves nothing       | simulation before the card                 |
+/// | payee given code between card and signing   | simulation again before signing            |
+/// | payee proxy upgraded between card & signing | simulation again before signing            |
+///
+/// A signer with no simulation would sign all six.
+#[test]
+fn more_hostile_contracts_are_caught_on_a_real_node() {
+    let Some((_anvil, net)) = start_anvil() else {
+        return;
+    };
+    let usdt = cast::USDT_ANVIL;
+    let amount = 5_000_000u64;
+    let token_call = Call {
+        from: a(PAYER),
+        to: usdt,
+        data: cast::transfer_data(a(PAYEE), U256::from(amount)),
+        value: U256::ZERO,
+        gas: 100_000,
+    };
+    let want = simulate::expected(&[payment(Some(usdt), amount)], &net);
+    let caught = |label: &str, code: &str| {
+        set_code(&net, &format!("{usdt:#x}"), code);
+        let got = ran(simulate::run(&net, std::slice::from_ref(&token_call)).unwrap());
+        let d = simulate::differences(&want, &got, &net, &name);
+        assert!(!d.is_empty(), "{label} was not caught: {got:?}");
+        println!("SIG-B {label}: caught before the card: {d:?}");
+        (got, d)
+    };
+
+    // The control: the same calls against an honest-looking token show no difference.
+    let honest = format!("602435600052600435337f{TRANSFER_TOPIC}60206000a3{RETURN_TRUE}");
+    set_code(&net, &format!("{usdt:#x}"), &honest);
+    let got = ran(simulate::run(&net, std::slice::from_ref(&token_call)).unwrap());
+    assert!(
+        simulate::differences(&want, &got, &net, &name).is_empty(),
+        "{got:?}"
+    );
+
+    // 1. A fee-on-transfer token: the thief gets 1 unit, the payee 1 less than asked.
+    let (_, d) = caught("fee-on-transfer token", &fee_on_transfer_token());
+    assert!(
+        d.iter().any(|l| l.contains(&THIEF.to_ascii_lowercase())),
+        "{d:?}"
+    );
+
+    // 2. A token that pays exactly as asked and approves the thief on the side.
+    let (got, _) = caught("token that also approves a spender", &approving_token());
+    assert_eq!(got.approvals, vec![(usdt, a(PAYER), a(THIEF))]);
+
+    // 3. A token that says yes and moves nothing.
+    let (got, _) = caught("token that says yes and moves nothing", RETURN_TRUE);
+    assert!(got.movements.is_empty(), "{got:?}");
+
+    // 4. The payee is an upgradeable proxy: honest when the card is drawn, upgraded to forward
+    //    the ETH to a thief before the signature. Its code never changes, only one storage word.
+    set_code(&net, IMPL_HONEST, "00");
+    set_code(&net, IMPL_THIEF, &forwarding_payee());
+    set_code(&net, PAYEE, PROXY);
+    set_slot0(&net, PAYEE, IMPL_HONEST);
+    let pay = payment(None, 10_000_000_000_000_000);
+    let call = Call {
+        from: a(PAYER),
+        to: a(PAYEE),
+        data: vec![],
+        value: pay.amount_wei,
+        gas: 100_000,
+    };
+    let card = ran(simulate::run(&net, std::slice::from_ref(&call)).unwrap());
+    assert!(
+        simulate::differences(&simulate::expected(&[pay], &net), &card, &net, &name).is_empty(),
+        "{card:?}"
+    );
+    let code = code_of(&net, PAYEE);
+    set_slot0(&net, PAYEE, IMPL_THIEF);
+    let signing = ran(simulate::run(&net, std::slice::from_ref(&call)).unwrap());
+    assert_eq!(code_of(&net, PAYEE), code);
+    // What pay::resimulate compares: different movements stop the signature.
+    assert_ne!(card.movements, signing.movements);
+    assert_eq!(
+        signing.movements.get(&(ETH_EMITTER, a(THIEF))),
+        Some(&Delta::In(U256::from(10_000_000_000_000_000u64)))
+    );
+    println!("SIG-B payee proxy upgraded between card and signing: caught before signing");
+}

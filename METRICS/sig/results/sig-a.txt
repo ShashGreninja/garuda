@@ -1,0 +1,22 @@
+test daemon::sign::tests::a_change_to_any_field_after_the_card_is_caught has been running for over 60 seconds
+SIG-A calldata: other tx returned: 1000/1000
+SIG-A calldata: signature grafted: 1000/1000
+SIG-A chain id: other tx returned: 1000/1000
+SIG-A chain id: signature grafted: 1000/1000
+SIG-A control: untouched payment passes: 1000/1000
+SIG-A gas limit: other tx returned: 1000/1000
+SIG-A gas limit: signature grafted: 1000/1000
+SIG-A max fee: other tx returned: 1000/1000
+SIG-A max fee: signature grafted: 1000/1000
+SIG-A nonce: other tx returned: 1000/1000
+SIG-A nonce: signature grafted: 1000/1000
+SIG-A priority fee: other tx returned: 1000/1000
+SIG-A priority fee: signature grafted: 1000/1000
+SIG-A recipient: other tx returned: 1000/1000
+SIG-A recipient: signature grafted: 1000/1000
+SIG-A signed by another key: 1000/1000
+SIG-A type 2 -> 4: other tx returned: 1000/1000
+SIG-A value: other tx returned: 1000/1000
+SIG-A value: signature grafted: 1000/1000
+test daemon::sign::tests::a_change_to_any_field_after_the_card_is_caught ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 260 filtered out; finished in 216.98s

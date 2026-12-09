@@ -656,7 +656,7 @@ pub fn check(unsigned: &str, signed: &str, payer: Address) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     #[test]
     fn a_new_keystore_unlocks_with_its_password_only() {
@@ -706,6 +706,228 @@ mod tests {
         assert!(check("not hex", "0x02c0", address_of(&k)).is_err());
         assert!(check("0x02c0", "0x01c0", address_of(&k)).is_err());
         assert!(sign(&k, &signed).is_err());
+    }
+
+    /// SIG-A: the fields of an EIP-1559 payment, owned, so that one can be changed at a time.
+    #[derive(Clone, Debug)]
+    pub(crate) struct Fields {
+        pub(crate) chain_id: u64,
+        pub(crate) nonce: u64,
+        pub(crate) tip: u128,
+        pub(crate) max_fee: u128,
+        pub(crate) gas: u64,
+        pub(crate) to: [u8; 20],
+        pub(crate) value: u128,
+        pub(crate) data: Vec<u8>,
+    }
+
+    impl Fields {
+        pub(crate) fn unsigned(&self) -> String {
+            use alloy_primitives::U256;
+            unsigned_1559(&Eip1559 {
+                chain_id: self.chain_id,
+                nonce: self.nonce,
+                tip: U256::from(self.tip),
+                max_fee: U256::from(self.max_fee),
+                gas: self.gas,
+                to: Some(Address::from(self.to)),
+                value: U256::from(self.value),
+                data: &self.data,
+            })
+        }
+    }
+
+    /// The fields `tampered` can change, by index.
+    pub(crate) const FIELDS: [&str; 8] = [
+        "recipient",
+        "value",
+        "nonce",
+        "chain id",
+        "calldata",
+        "gas limit",
+        "max fee",
+        "priority fee",
+    ];
+
+    /// `f` with field `i` of `FIELDS` taken from `other`, nudged if the two happen to match.
+    pub(crate) fn tampered(f: &Fields, other: &Fields, i: usize) -> Fields {
+        let mut t = f.clone();
+        match i {
+            0 => {
+                t.to = if other.to == f.to {
+                    [f.to[0] ^ 1; 20]
+                } else {
+                    other.to
+                }
+            }
+            1 => {
+                t.value = if other.value == f.value {
+                    f.value ^ 1
+                } else {
+                    other.value
+                }
+            }
+            2 => {
+                t.nonce = if other.nonce == f.nonce {
+                    f.nonce ^ 1
+                } else {
+                    other.nonce
+                }
+            }
+            3 => {
+                t.chain_id = if other.chain_id == f.chain_id {
+                    f.chain_id ^ 1
+                } else {
+                    other.chain_id
+                }
+            }
+            4 => {
+                t.data = other.data.clone();
+                if t.data == f.data {
+                    t.data.push(0);
+                }
+            }
+            5 => {
+                t.gas = if other.gas == f.gas {
+                    f.gas ^ 1
+                } else {
+                    other.gas
+                }
+            }
+            6 => {
+                t.max_fee = if other.max_fee == f.max_fee {
+                    f.max_fee ^ 1
+                } else {
+                    other.max_fee
+                }
+            }
+            _ => {
+                t.tip = if other.tip == f.tip {
+                    f.tip ^ 1
+                } else {
+                    other.tip
+                }
+            }
+        }
+        t
+    }
+
+    fn fields() -> impl proptest::strategy::Strategy<Value = Fields> {
+        use proptest::prelude::*;
+        (
+            1u64..,
+            any::<u64>(),
+            any::<u128>(),
+            any::<u128>(),
+            21_000u64..30_000_000,
+            any::<[u8; 20]>(),
+            any::<u128>(),
+            proptest::collection::vec(any::<u8>(), 0..68),
+        )
+            .prop_map(
+                |(chain_id, nonce, tip, max_fee, gas, to, value, data)| Fields {
+                    chain_id,
+                    nonce,
+                    tip,
+                    max_fee,
+                    gas,
+                    to,
+                    value,
+                    data,
+                },
+            )
+    }
+
+    /// SIG-A (METRICS/METRICS-PRESENT.md): 1,000 random payments, and for each one every field changed
+    /// after the card, two ways: the signer hands back the other transaction signed by the right
+    /// key, or the approved bytes carrying a signature over the other transaction. Plus the type
+    /// swapped to 7702 and a signature by another key. `check` must refuse every one and pass the
+    /// untouched payment. Seeded, so the counts are the same each run; `--nocapture` prints them.
+    #[test]
+    #[ignore = "SIG-A metric run, about 4 min in debug: cargo test --lib -- --ignored --nocapture a_change_to_any_field"]
+    fn a_change_to_any_field_after_the_card_is_caught() {
+        use alloy_primitives::U256;
+        use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+
+        let mut runner = TestRunner::new_with_rng(
+            Config::with_cases(1000),
+            TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+        );
+        // row -> (refused, tried); the control row counts passes.
+        let tally = RefCell::new(BTreeMap::<String, (u32, u32)>::new());
+        let note = |row: &str, ok: bool| {
+            let mut t = tally.borrow_mut();
+            let e = t.entry(row.to_string()).or_default();
+            e.1 += 1;
+            e.0 += u32::from(ok);
+        };
+        runner
+            .run(
+                &(fields(), fields(), 1u8..=254, 1u8..=254),
+                |(f, other, kb, ob)| {
+                    let k = key(kb);
+                    let payer = address_of(&k);
+                    let approved = f.unsigned();
+                    let honest = sign(&k, &approved).unwrap();
+                    note(
+                        "control: untouched payment passes",
+                        check(&approved, &honest, payer).is_ok(),
+                    );
+                    for (i, name) in FIELDS.iter().enumerate() {
+                        let signed = sign(&k, &tampered(&f, &other, i).unsigned()).unwrap();
+                        note(
+                            &format!("{name}: other tx returned"),
+                            check(&approved, &signed, payer).is_err(),
+                        );
+                        let (y, r, s) = parse(&decode_hex(&signed).unwrap())
+                            .unwrap()
+                            .signature
+                            .unwrap();
+                        let grafted = attach(&approved, &r, &s, y).unwrap();
+                        note(
+                            &format!("{name}: signature grafted"),
+                            check(&approved, &grafted, payer).is_err(),
+                        );
+                    }
+                    let auth = authorize(&k, f.chain_id, Address::from(other.to), f.nonce).unwrap();
+                    let t4 = unsigned_7702(&SetCode {
+                        chain_id: f.chain_id,
+                        nonce: f.nonce,
+                        tip: U256::from(f.tip),
+                        max_fee: U256::from(f.max_fee),
+                        gas: f.gas,
+                        to: Address::from(f.to),
+                        data: &f.data,
+                        auth: &auth,
+                    });
+                    note(
+                        "type 2 -> 4: other tx returned",
+                        check(&approved, &sign(&k, &t4).unwrap(), payer).is_err(),
+                    );
+                    let other_key = key(if ob == kb {
+                        kb.wrapping_add(1).max(1)
+                    } else {
+                        ob
+                    });
+                    note(
+                        "signed by another key",
+                        check(&approved, &sign(&other_key, &approved).unwrap(), payer).is_err(),
+                    );
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let t = tally.into_inner();
+        for (row, (n, tried)) in &t {
+            println!("SIG-A {row}: {n}/{tried}");
+        }
+        assert_eq!(t.len(), 2 * FIELDS.len() + 3);
+        assert!(
+            t.values().all(|&(n, tried)| n == tried && tried == 1000),
+            "{t:?}"
+        );
     }
 
     #[test]

@@ -1,0 +1,3 @@
+test daemon::ledger::tests::a_device_signature_is_attached_and_checked_against_the_wallet ... ok
+test daemon::ledger::tests::a_device_that_signs_another_transaction_is_refused ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 259 filtered out; finished in 0.26s

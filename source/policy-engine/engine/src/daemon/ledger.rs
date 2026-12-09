@@ -408,6 +408,8 @@ mod tests {
         key: k256::ecdsa::SigningKey,
         v_offset: u8,
         got: Vec<u8>,
+        /// A hostile device: signs this payload instead of the one it was sent.
+        swap: Option<Vec<u8>>,
     }
 
     impl Transport for FakeLedger {
@@ -418,7 +420,8 @@ mod tests {
             if apdu[1] != INS_SIGN || apdu.len() - 5 == MAX_APDU_DATA {
                 return Ok(vec![]);
             }
-            let payload = &self.got[path_bytes(DEFAULT_PATH).unwrap().len()..];
+            let sent = &self.got[path_bytes(DEFAULT_PATH).unwrap().len()..];
+            let payload = self.swap.as_deref().unwrap_or(sent);
             let (sig, id) = self
                 .key
                 .sign_prehash_recoverable(alloy_primitives::keccak256(payload).as_slice())
@@ -450,6 +453,7 @@ mod tests {
                 key: key.clone(),
                 v_offset,
                 got: vec![],
+                swap: None,
             };
             let signed = sign_tx(&mut dev, DEFAULT_PATH, &unsigned, address).unwrap();
             assert!(sign::check(&unsigned, &signed, address).is_ok());
@@ -459,7 +463,51 @@ mod tests {
             key: key.clone(),
             v_offset: 0,
             got: vec![],
+            swap: None,
         };
         assert!(sign_tx(&mut dev, DEFAULT_PATH, &unsigned, Address::repeat_byte(9)).is_err());
+    }
+
+    /// SIG-A on the Ledger path: a device that signs a transaction with any one field changed
+    /// from the approved one is refused, and nothing comes back to broadcast.
+    #[test]
+    fn a_device_that_signs_another_transaction_is_refused() {
+        use sign::tests::{FIELDS, Fields, tampered};
+        let (json, address) = sign::new_keystore("pw").unwrap();
+        let key = sign::unlock(&json, "pw").unwrap().unwrap();
+        let f = Fields {
+            chain_id: 11155111,
+            nonce: 3,
+            tip: 1_000_000_000,
+            max_fee: 30_000_000_000,
+            gas: 21_000,
+            to: [2; 20],
+            value: 10u128.pow(16),
+            data: vec![],
+        };
+        let other = Fields {
+            chain_id: 1,
+            nonce: 4,
+            tip: 2_000_000_000,
+            max_fee: 31_000_000_000,
+            gas: 60_000,
+            to: [9; 20],
+            value: 10u128.pow(18),
+            data: vec![0xa9, 0x05, 0x9c, 0xbb],
+        };
+        let unsigned = f.unsigned();
+        let device = |swap| FakeLedger {
+            key: key.clone(),
+            v_offset: 0,
+            got: vec![],
+            swap,
+        };
+        assert!(sign_tx(&mut device(None), DEFAULT_PATH, &unsigned, address).is_ok());
+        for (i, name) in FIELDS.iter().enumerate() {
+            let swap = sign::signing_payload(&tampered(&f, &other, i).unsigned()).unwrap();
+            let err =
+                sign_tx(&mut device(Some(swap)), DEFAULT_PATH, &unsigned, address).unwrap_err();
+            assert!(err.to_string().contains("doesn't recover"), "{name}: {err}");
+        }
     }
 }

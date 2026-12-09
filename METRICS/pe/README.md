@@ -85,6 +85,6 @@ python3 -I scripts/pe_replay.py <demo>/engine.sock <demo>/engine/history.db defa
 It asks for the demo keystore password. Use a new demo for each configuration and seed. `recommended` applies its settings itself, and `--wallet-weekly ETH USDC USDT` changes the wallet limit. For PE-3, from the repo root:
 
 ```sh
-python3 tests/pe-metrics/cedar_latency.py tx-traces/traces/*.json
-python3 tests/pe-metrics/cedar_latency.py 'http://127.0.0.1:16686/api/traces?service=policy-engine&operation=engine.cedar&limit=5000'
+python3 METRICS/pe/cedar_latency.py tx-traces/traces/*.json
+python3 METRICS/pe/cedar_latency.py 'http://127.0.0.1:16686/api/traces?service=policy-engine&operation=engine.cedar&limit=5000'
 ```

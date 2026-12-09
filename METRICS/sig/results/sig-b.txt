@@ -1,0 +1,7 @@
+SIG-B fee-on-transfer token: caught before the card: ["0x70997970c51812dc3a010c7d01b50e0d17dc79c8 would change by +4.999999 USDT, not +5 USDT", "0x9999999999999999999999999999999999999999 would change by +0.000001 USDT, not nothing"]
+SIG-B token that also approves a spender: caught before the card: ["0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 would let 0x9999999999999999999999999999999999999999 spend its USDT"]
+SIG-B token that says yes and moves nothing: caught before the card: ["0x70997970c51812dc3a010c7d01b50e0d17dc79c8 would move nothing, not +5 USDT", "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266 would move nothing, not −5 USDT"]
+test hostile_contracts_are_caught_on_a_real_node ... ok
+SIG-B payee proxy upgraded between card and signing: caught before signing
+test more_hostile_contracts_are_caught_on_a_real_node ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s

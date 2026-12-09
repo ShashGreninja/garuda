@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PE-3: how long a Cedar policy decision takes, next to the rest of a wallet turn.
 
-    python3 tests/pe-metrics/cedar_latency.py tx-traces/traces/*.json
-    python3 tests/pe-metrics/cedar_latency.py 'http://127.0.0.1:16686/api/traces?service=policy-engine&limit=1000'
+    python3 METRICS/pe/cedar_latency.py tx-traces/traces/*.json
+    python3 METRICS/pe/cedar_latency.py 'http://127.0.0.1:16686/api/traces?service=policy-engine&limit=1000'
 
 Each argument is a Jaeger JSON export (Jaeger UI, or its /api/traces answer) or a URL that
 returns one. Reads the `engine.cedar` spans the engine records around every decision
