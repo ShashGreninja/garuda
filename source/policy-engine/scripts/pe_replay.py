@@ -50,6 +50,8 @@ class Engine:
         self.r = self.s.makefile("r")
         self.n = 0
         self.keystore = keystore
+        self.cards = []  # every approval card shown, in order (sig_honest.py reads them)
+        self.mode_pick = None  # codes -> code for the batching-mode prompt; None: the default
         self.db = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         if self.send({"type": "hello", "version": 2})["type"] != "ready":
             raise SystemExit("this engine speaks another protocol version")
@@ -67,6 +69,8 @@ class Engine:
                 return m
             p = m["prompt"]
             prompts.append(p["kind"])
+            if p["kind"] == "approve":
+                self.cards.append(p["card"])
             answer = {
                 "approve": {"kind": "approve", "secret": self.keystore},
                 "confirm": {"kind": "yes"},
@@ -74,7 +78,9 @@ class Engine:
             }.get(p["kind"], {"kind": "cancel"})  # password, keystore prompts: never given
             if p["kind"] == "mode":
                 codes = [o["code"] for o in p["options"]]
-                pick = next(c for c in (p.get("saved"), "B", "7702", codes[0]) if c in codes)
+                pick = self.mode_pick(codes) if self.mode_pick else next(
+                    c for c in (p.get("saved"), "B", "7702", codes[0]) if c in codes)
+                prompts.append(f"mode:{pick}")
                 answer = {"kind": "choice", "choice": pick, "remember": False}
             self.n += 1
             self.s.sendall((json.dumps({"type": "answer", "id": f"pe{self.n}", "re": m["id"],

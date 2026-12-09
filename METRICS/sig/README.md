@@ -1,6 +1,6 @@
 # Signing metrics: the card matches what gets signed
 
-SIG-A and SIG-B from [`METRICS-PRESENT.md`](../METRICS-PRESENT.md). Both run locally: CPU tests and one local `anvil`. No testnet or hardware Ledger is involved.
+SIG-A to SIG-D from [`METRICS-PRESENT.md`](../METRICS-PRESENT.md). SIG-A and SIG-B are tests: CPU tests and one local `anvil`. SIG-C and SIG-D come from one honest run of 200 cards on a fresh Anvil demo with telemetry on. SIG-D also uses the existing Ephemery testnet traces. No hardware Ledger is involved.
 
 ## Threat model
 
@@ -62,6 +62,61 @@ The cases run on `anvil`. Each hostile contract is planted at the pinned USDT ad
 
 **Slide line:** "6 kinds of hostile contract, all 6 stopped before a signature; 4 before the card is even shown."
 
+## SIG-C: on honest payments, the card is what gets signed and what moves
+
+**The run.** [`sig_honest.py`](../../source/policy-engine/scripts/sig_honest.py) runs 200 seeded honest requests on a fresh `scripts/demo.sh` in the default settings. The simulated user approves every card and is never asked for the policy password.
+
+- **Kinds:** 104 single payments, 62 same-asset batches and 34 mixed-asset batches of 2–6 payees.
+- **Payments:** 489 in all: 183 in ETH, 149 in USDC and 157 in USDT.
+- **Recipients:**
+  - 213 saved payees, with amounts under their per-payment and weekly caps;
+  - 276 fresh unsaved addresses.
+- **Amounts:** each one at most 1/12 of what the wallet still holds.
+- **Batching modes:** rotated through A, B, B.1 and B.2. Only ETH batches get a mode prompt; token batches go out as one transaction per payment.
+- **Transactions:** 429 were signed and mined.
+
+**The check.** Each card is compared with:
+
+- **the signed bytes**, from `broadcasts` in history, decoded by `cast decode-transaction`;
+- **what moved on chain**:
+  - every ETH movement in the transaction's call tree, from Anvil's `debug_traceTransaction` with callTracer, including the internal transfers out of the BatchPayer;
+  - every `Transfer` log of USDC and USDT;
+  - each address's movements netted. Gas is excluded.
+
+| Check | Matched |
+|---|---:|
+| chain ID signed = the card's chain | 200 / 200 cards |
+| signer recovered from the signature = the card's payer | 200 / 200 |
+| single payment, field by field: ETH `to` and `value`; tokens `to` = the token and calldata = `transfer(payee, amount)` | 104 / 104 |
+| on chain, every payee received exactly the card's amount, to the wei or the token's smallest unit, and no other address gained anything | 200 / 200 cards (489 payments) |
+| signed gas limit × max fee ≤ the card's max fee | 200 / 200 |
+| fee actually paid ≤ the card's max fee | 200 / 200 (paid 50% of the maximum: Anvil's base fee is flat) |
+
+**Control:** the checker can fail. The first card's own transactions, checked against a copy of that card with one amount changed by 0.000001, and against one with the payee changed, are both reported as mismatches.
+
+**Baseline:** none. This is the honest case, so it shows the card never misstates what is signed.
+
+**Slide line:** "200 approved cards, 489 payments, 429 transactions: what was signed and what moved on chain matched the card to the last unit, every time. Nobody else received anything, and no fee went over the card's maximum."
+
+An earlier run with the same seed let some amounts exceed the wallet's USDT balance. Its 172 paid cards also matched 172 of 172. The other 28 requests were refused before a card was shown, for insufficient funds. The final run keeps every amount within the balance.
+
+## SIG-D: the time the two simulations add
+
+[`sim_latency.py`](sim_latency.py) reads the engine's `engine.rpc` spans tagged `rpc:eth_simulateV1`, per payment trace. It compares them with the engine's handling of the request (`engine.message`, less the time spent waiting on the user's answers) and with a model call.
+
+| | Anvil, SIG-C run (200 payments) | Ephemery testnet (2 payments) |
+|---|---:|---:|
+| one `eth_simulateV1` call, p50 | 49 ms | 811 ms |
+| both simulations, per payment, p50 / p95 | 100 ms / 112 ms | 1.7 s / 1.8 s |
+| any other node call, p50 | 45 ms | 715 ms |
+| engine's own handling of the payment, p50 | 2.3 s | 78 s, mostly waiting to be mined |
+| simulations' share of that, median | 4.1% | 2.2% |
+| one model call (planner or extractor), p50 | n/a | 4.5 s |
+
+Every payment simulated exactly twice: 400 calls for 200 payments. Raw tables: [`results/sig-d-anvil.md`](results/sig-d-anvil.md) and [`results/sig-d-ephemery.md`](results/sig-d-ephemery.md).
+
+**Slide line:** "Checking the transaction against the chain twice costs about 1.7 s on a real testnet node, less than half of one model call and about 2% of the engine's time on the payment (4% on a local node)."
+
 ## Reproduce
 
 From `source/policy-engine/engine`:
@@ -75,10 +130,23 @@ cargo test --lib -- a_device_that_signs a_device_signature
 cargo test --test simulate -- --nocapture
 ```
 
+SIG-C and SIG-D. Start `scripts/demo.sh anvil` with `OBS=1 KEEP=1` and leave it at "Press Enter". Then, from `source/policy-engine`:
+
+```sh
+python3 scripts/sig_honest.py <demo>/engine.sock <demo>/engine/history.db --cards 200 --seed 1 --out sig-c.json
+# it prints the run window; SIG-D reads that window from Jaeger
+python3 ../../METRICS/sig/sim_latency.py 'http://127.0.0.1:16686/api/traces?service=policy-engine&start=<start>&end=<end>&limit=5000'
+python3 ../../METRICS/sig/sim_latency.py ../../tx-traces/traces/*.json
+```
+
+On `main`, `contracts/bytecode/TestUSDT.runtime.hex` has CRLF line endings, which stop the demo's USDT step. The fix is on the unmerged `fix-api-key-base64` branch. For these runs the endings were stripped in the working tree only.
+
 The raw output is in [`results/`](results/). It was measured on the local `pe-metrics` branch, on top of `750ea666`.
 
 ## Limits
 
 - SIG-A covers type 2 and type 4 transactions, the only types `check` accepts; any other type is refused outright.
 - SIG-B tests the simulation's verdicts directly. The full daemon path, where the resimulation sits between the password and `sign_all` in `pay.rs`, is covered by the code review, not by a socket-level run. Hostile signers are not driven through the socket either: that would need the Speculos emulator.
-- All of this is on `anvil`. `eth_simulateV1` on a real node is part of SIG-D.
+- SIG-A to SIG-C are on `anvil`. SIG-D's real-network figure rests on 2 Ephemery payments (4 calls); a larger testnet sample would need more real payments.
+- SIG-C's fees are always 50% of the maximum because Anvil's base fee doesn't move. On a real network the share varies, but the check (paid ≤ maximum) is the same.
+- SIG-C covers one-off payments. Recurring payments (EIP-7702 mandates) and speed-ups are not in the run.
