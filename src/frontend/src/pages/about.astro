@@ -1,0 +1,67 @@
+---
+import PaymentSlip from '../components/PaymentSlip.astro';
+import InnerHero from '../components/InnerHero.astro';
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Our wallet">
+  <InnerHero
+    title="Before you sign."
+    lead="Follow a test payment from a plain-language request to a receipt."
+  />
+  <section class="about paper">
+    <article class="purpose-row">
+      <div class="prop">
+        <div class="note-paper">
+          Saved payee
+          <br />
+          <b>Rahul</b>
+          <br />
+          <em>Limit per payment ✓</em>
+        </div>
+      </div>
+      <div>
+        <h2>Set the rules.</h2>
+        <p>
+          Save payees and set per-payment and weekly caps. The policy engine
+          uses these settings when a payment request arrives.
+        </p>
+      </div>
+    </article>
+    <article class="purpose-row">
+      <div class="prop">
+        <PaymentSlip />
+      </div>
+      <div>
+        <h2>Review the payment.</h2>
+        <p>
+          The review screen shows the resolved amount and destination. Enter the
+          keystore password to authorize the transfer in the local signer.
+        </p>
+      </div>
+    </article>
+    <article class="purpose-row">
+      <div class="prop">
+        <div class="machine">
+          <div class="node-top">GARUDA / RPC</div>
+          <div class="rack">
+            Execution <b>● ●</b>
+          </div>
+          <div class="rack">
+            Consensus <b>● ●</b>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h2>Follow the receipt.</h2>
+        <p>
+          Use a self-hosted node or a configured RPC provider. The engine checks
+          the chain ID before sending and keeps the result in payment history.
+        </p>
+      </div>
+    </article>
+    <a class="ticket" href="/demo/">
+      Get the wallet <b aria-hidden="true">↗</b>
+    </a>
+  </section>
+</Layout>

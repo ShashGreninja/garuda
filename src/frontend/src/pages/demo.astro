@@ -1,0 +1,127 @@
+---
+import InnerHero from '../components/InnerHero.astro';
+import Layout from '../layouts/Layout.astro';
+
+// The bundles are shared from Google Drive. Fill in each file's ID (from its share link,
+// drive.google.com/file/d/ID/view) and, for Linux, the hash (first field) in garuda-RELEASE.tar.sha256.
+const linux = { id: '', sha256: '' };
+const mac = { id: '1ArKmkABbPP3wD-742_EbVJsqel914ULL' }; // garuda-20261205-6890ee53-darwin-arm64-maximum.tar
+const drive = (id) => `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+const installCommand =
+  linux.id && linux.sha256 &&
+  `curl -fL -o garuda.tar '${drive(linux.id)}' && echo '${linux.sha256}  garuda.tar' | sha256sum -c && tar xf garuda.tar && cd garuda-*/ && sudo ./garuda`;
+const macCommand =
+  mac.id && `curl -fL -o garuda-mac.tar '${drive(mac.id)}' && tar xf garuda-mac.tar && cd garuda-*/ && sudo ./garuda`;
+---
+
+<Layout title="Get Garuda">
+  <InnerHero
+    class="demo-hero"
+    title="Give it a spin."
+    lead="Install the wallet, then open its side panel in Chrome."
+  >
+    <div class="demo-launch" slot="actions">
+      <button type="button" class="ticket" id="open-chrome-wallet">
+        Open Chrome wallet
+      </button>
+      <div aria-live="polite">
+        <p id="open-chrome-wallet-help" hidden>
+          Open AI Wallet from Chrome’s Extensions menu, or
+          <a href="https://github.com/ShashGreninja/EthereumFoundation/blob/MVP/docs/policy-engine/EXTENSION-RELEASE.md">
+            install the extension and companion
+          </a>
+          .
+        </p>
+      </div>
+    </div>
+  </InnerHero>
+  <article class="reading paper">
+    <h2>Install on Linux</h2>
+    <p>
+      Garuda installs the wallet on x86-64 Ubuntu 22.04 and 24.04, Debian 13,
+      Fedora 44 and Ubuntu on WSL 2. The machine needs systemd and Landlock
+      ABI 4, which most current kernels have. Run it from the account that will
+      own the wallet; it asks for sudo when it needs it.
+    </p>
+    {
+      installCommand ? (
+        <>
+          <p>Run this command in a Linux terminal:</p>
+          <pre><code id="linux-install-command">{installCommand}</code></pre>
+          <div class="copy-action" data-copy-command="linux-install-command">
+            <button type="button" class="ticket copy-button" hidden>
+              Copy Linux install command
+            </button>
+            <span role="status" class="copy-status"></span>
+          </div>
+          <p>
+            It downloads the bundle (about 1.1 GB), checks its SHA-256, unpacks
+            it and starts the installer. Follow the prompts, then run
+            <code>garuda</code>. You can also
+            <a href={`https://drive.google.com/file/d/${linux.id}/view`}>download the bundle</a>
+            and run <code>tar xf</code> on it, then <code>sudo ./garuda</code> in the unpacked folder.
+          </p>
+        </>
+      ) : (
+        <p>The Linux download is coming soon.</p>
+      )
+    }
+
+    <h2>macOS</h2>
+    {
+      macCommand ? (
+        <>
+          <p>On an Apple silicon Mac, run this command in Terminal:</p>
+          <pre><code id="mac-install-command">{macCommand}</code></pre>
+          <div class="copy-action" data-copy-command="mac-install-command">
+            <button type="button" class="ticket copy-button" hidden>
+              Copy macOS install command
+            </button>
+            <span role="status" class="copy-status"></span>
+          </div>
+          <p>
+            It downloads the bundle, unpacks it and starts the installer. You
+            can also
+            <a href={`https://drive.google.com/file/d/${mac.id}/view`}>download the macOS bundle</a>,
+            unpack it and run <code>sudo ./garuda</code> in the unpacked folder.
+          </p>
+        </>
+      ) : (
+        <p>The macOS installer is coming soon.</p>
+      )
+    }
+
+    <h2>Run the demo from source</h2>
+    <p>
+      Run this in a Bash shell with Rust, Foundry, uv and git installed. Use WSL
+      on Windows.
+    </p>
+    <pre>
+<code id="demo-command">git clone https://github.com/ShashGreninja/EthereumFoundation.git
+cd EthereumFoundation
+git switch MVP
+uv sync
+policy-engine/scripts/demo.sh</code>
+</pre>
+    <p>
+      The script starts a fresh Anvil chain with test ETH, creates a disposable
+      wallet and seeds example payees. Follow the terminal prompts to set its
+      temporary passwords. In the wallet, enter <code>/status</code> to see the
+      demo accounts.
+    </p>
+    <div class="copy-action" data-copy-command="demo-command">
+      <button type="button" class="ticket copy-button" hidden>
+        Copy terminal commands
+      </button>
+      <span role="status" class="copy-status"></span>
+    </div>
+  </article>
+</Layout>
+
+<script>
+  const button = document.getElementById('open-chrome-wallet');
+  const help = document.getElementById('open-chrome-wallet-help');
+  button?.addEventListener('click', (event) => {
+    if (help && !event.defaultPrevented) help.hidden = false;
+  });
+</script>
